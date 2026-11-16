@@ -49,6 +49,8 @@ class Config:
                       run defaults (threshold: a gap is the reference worse
                       by more than this fraction and its own noise)
     ab_metrics        the metrics `nbench ab` prints beside the primary one
+    machine           the machine's name in results (default: NBENCH_MACHINE,
+                      else the host's short name); --machine overrides it
     """
 
     def __init__(self, *, name=None, suites=(), metrics=(), variant=None,
@@ -57,7 +59,7 @@ class Config:
                  reports="build/nbench/reports", cache="build/nbench/cache",
                  repetitions=2, min_time="0.1s", quick_repetitions=3,
                  threshold=0.03, ab_metrics=("cycles", "instructions"),
-                 root=None):
+                 machine=None, root=None):
         self.name, self.suites = name, list(suites)
         self.metrics = Metrics(list(metrics) +
                                [m for d in derive for m in d.metrics])
@@ -71,6 +73,7 @@ class Config:
         self.repetitions, self.min_time = repetitions, min_time
         self.quick_repetitions, self.threshold = quick_repetitions, threshold
         self.ab_metrics = list(ab_metrics)
+        self.machine = machine
         self.root = Path(root) if root else None
         names = [s.name for s in self.suites] + [d.name for d in self.derive]
         duplicate = {n for n in names if names.count(n) > 1}

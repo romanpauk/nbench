@@ -25,6 +25,8 @@ nbench run -v base=git:main -v new=cmake:     # builds both with the config's bu
 nbench run --quick --filter 'larson|rolling'
 nbench ab -v old=/tmp/old.so -v new=build/libx.so -c 'case/a;case/b' -r 5
 nbench diff build/nbench/reports/latest build/nbench/reports/2026-11-16-1200-abc1234
+nbench run --machine zen5 --tag governor=performance
+nbench import ../ci-artifacts/reports      # runs of other machines, on one page
 ```
 
 ## A config
@@ -123,9 +125,8 @@ group; a run with more threads than a group, or marked alone, takes the machine.
 interleaved, and prints the best of each; it is how one change is judged on a
 host whose speed drifts between minutes.
 
-The report directory (`build/nbench/reports/DATE-COMMIT/`, `latest` links the
-last full run) holds `report.md`, `report.html` (one page: geometric means, every
-case with every metric, absolute or relative to a chosen variant),
+A run's directory (`build/nbench/reports/DATE-COMMIT/`, `latest` links the last
+full run) holds `report.md`, `report.html` (the explorer of that run),
 `results.json` (aggregates, metric definitions, the run), `results.csv` (every
 run) and `raw/` (every run's output). The markdown report gives the variants and
 host, a summary, the **gaps** (cases where the reference's best is worse than
@@ -133,13 +134,39 @@ another variant's by more than the threshold and its own noise, with the
 counters where it spends more), every suite by group and metric section, scaling
 over `threads:N`, views, disagreements, noisy cases, failures and skipped cases.
 
-`history.html` in the reports directory, rewritten after every run (or by
-`nbench history`), puts every run on one page: a metric of a case over the
-runs, a line per variant, and a table of every case over the runs that colors
-a value that moved past the metric's noise since the case's previous run.
-Values can be absolute or relative to the reference variant of each run, which
-cancels most of a host's drift between sessions. Each report links to it. The
-pages load nothing from the network.
+### The explorer
+
+`explorer.html` in the reports directory, rewritten after every run (and by
+`nbench explore`), is one page of every run there. Every result is a variant in
+a run, with **dimensions**: the run's `machine` (`--machine NAME`, the config's
+`machine`, `NBENCH_MACHINE`, else the host's short name), `branch`, `commit` and
+tags (`--tag governor=performance`), and the variant's name (`variant`), its
+matrix cell (`compiler=clang++`) and its own `Variant(dims={...})`; `git:REF`
+adds `ref`. The bar above the tabs picks the run, suite, metric and case filter,
+and the scope: machine, branch, the last N runs, quick runs.
+
+- **Overview**: one run as the report shows it: the gaps, geometric means
+  against the reference, every case of a suite with every metric.
+- **Compare**: any dimension, against a baseline value, with the others held
+  equal: compilers in one checkout, machines, branches, allocators. By default
+  what the variant is is held equal and what the run is (machine, branch,
+  commit, tags) is not; each is a chip to switch. For each combination it takes
+  the latest run of each value, and gives values absolute, relative to the
+  baseline, or each relative to the reference of its own run first, which is
+  how times of different sessions and machines compare at all (the page says so
+  when the values come from more than one).
+- **Trend**: a metric of a case over the runs, a line per value of a dimension,
+  and every case over the runs as a table that colors a move past the metric's
+  noise.
+- **Case**: one case with every metric in the chosen run, and over the runs.
+- **Runs**: every run with its dimensions, its variants and its failures.
+
+The view is in the address (`#tab=compare&dim=compiler&...`), so a link shows it.
+The results are packed in the page (gzip, unpacked by the browser), and it loads
+nothing from the network. `nbench import PATH...` copies runs into the reports
+directory: run directories, `results.json` files, or another reports directory
+(another machine's, a CI artifact's), each once by its id, and rewrites the
+explorer.
 
 `nbench run --baseline latest` (or a report directory) lists what changed past
 each metric's noise since then; `--fail-on error|regression` sets the exit status

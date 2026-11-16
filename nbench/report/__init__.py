@@ -1,26 +1,17 @@
-"""report.md and report.html from a results document."""
+"""report.md and report.html of a run, and the explorer of a reports
+directory."""
 
 import json
-from importlib import resources
 from pathlib import Path
 
-from . import markdown
-
-
-def html(document):
-    page = resources.files(__package__).joinpath("page.html").read_text()
-    data = json.dumps(document, separators=(",", ":"), default=str)
-    data = data.replace("</", "<\\/")
-    title = f"{document['meta'].get('project', '')} bench".strip()
-    return (page.replace("__TITLE__", title.replace("<", "&lt;"))
-            .replace("__DATA__", data))
+from . import explorer, markdown
 
 
 def write(out, document, threshold=None):
+    """report.md and report.html (the explorer of this one run)."""
     out = Path(out)
     (out / "report.md").write_text(markdown.render(document, threshold))
-    (out / "report.html").write_text(html(document))
-    return out / "report.md", out / "report.html"
+    return out / "report.md", explorer.write_run(out, document)
 
 
 def load(path):

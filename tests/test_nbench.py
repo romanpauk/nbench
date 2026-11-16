@@ -273,17 +273,19 @@ class EndToEnd(unittest.TestCase):
                         "## Disagreements", "## costs"):
             self.assertIn(heading, report)
         page = (self.dir / "r1" / "report.html").read_text()
-        self.assertIn('"schema":1', page)
+        self.assertIn("const PACKED", page)
+        self.assertNotIn("https://", page)
         if shutil.which("node"):
             check = subprocess.run(["node", str(ROOT / "tests" /
-                                                "page_check.js"),
+                                                "explorer_check.js"),
                                     str(self.dir / "r1" / "report.html")],
                                    capture_output=True, text=True)
             self.assertEqual(check.returncode, 0, check.stdout)
 
         # the same run again differs in nothing past its noise
         self.nbench("run", "-C", str(self.config), "--out",
-                    str(self.dir / "r2"), "--quick", "-s", "work|compile")
+                    str(self.dir / "r2"), "--quick", "-s", "work|compile",
+                    "--machine", "other", "--tag", "governor=powersave")
         code, out, _ = self.nbench("diff", str(self.dir / "r1"),
                                    str(self.dir / "r2"), "--fail-on",
                                    "regression")
@@ -299,19 +301,35 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(diff.pairs(before, after, [("one", "two")]),
                          [("one", "two")])
 
-        # both runs on one history page, a value per run
-        from nbench.report import history
+        # both runs on one page, merged into a reports directory
+        from nbench.report import explorer
         (self.dir / "latest").symlink_to("r2")
-        out = history.write(self.dir, "test")
-        data = history.collect(history.runs(self.dir))
-        self.assertEqual([r["id"] for r in data["runs"]], ["r1", "r2"])
+        reports = self.dir / "reports"
+        code, out, _ = self.nbench("import", "--dir", str(reports),
+                                   str(self.dir / "r1"),
+                                   str(self.dir / "r2" / "results.json"))
+        self.assertIn("2 runs imported", out)
+        code, out, _ = self.nbench("import", "--dir", str(reports),
+                                   str(self.dir))
+        self.assertIn("0 runs imported", out)
+        data = explorer.collect(explorer.runs(reports))
+        self.assertEqual([r["href"] for r in data["runs"]], ["r1/", "r2/"])
+        self.assertEqual([(e["run"], e["name"], e["dims"]["machine"])
+                          for e in data["entries"]][2:],
+                         [(1, "one", "other"), (1, "two", "other")])
+        self.assertEqual(data["entries"][3]["dims"]["governor"], "powersave")
+        self.assertIn("governor", data["run_dims"])
+        self.assertNotIn("variant", data["run_dims"])
         work = next(s for s in data["suites"] if s["name"] == "work")
-        self.assertEqual(work["data"]["n3"]["one"]["work"], [3, 3])
+        self.assertEqual(work["data"]["n3"]["work"], {0: 3, 1: 6, 2: 3, 3: 6})
         compile_ = next(s for s in data["suites"] if s["name"] == "compile")
-        self.assertNotIn("repetitions", compile_["keys"])
+        self.assertNotIn("object/code_median", compile_["keys"])
+        page = reports / "explorer.html"
+        self.assertTrue(page.exists())
         if shutil.which("node"):
             check = subprocess.run(["node", str(ROOT / "tests" /
-                                                "history_check.js"), str(out)],
+                                                "explorer_check.js"),
+                                    str(page)],
                                    capture_output=True, text=True)
             self.assertEqual(check.returncode, 0, check.stdout)
 

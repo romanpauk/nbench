@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__TITLE__</title>
+<style>
+/* One page of every run: a run as the report shows it, any dimension
+   compared with the others held, and a metric over the runs. System fonts
+   only: the page loads nothing from the network. */
+:root {
+  --bg: #f4f6f8; --surface: #ffffff; --ink: #18212b; --muted: #596574;
+  --line: #dce1e7; --grid: #e8ecf0; --accent: #0a6c75; --accent-ink: #ffffff;
+  --good: #1c7d4d; --bad: #b8371f; --soft: #eaeef2; --warn: #8a5a00;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12171d; --surface: #1a2129; --ink: #e6eaef; --muted: #97a2b0;
+    --line: #2b343e; --grid: #252e38; --accent: #4cc2cc; --accent-ink: #0b1a1c;
+    --good: #46bb7d; --bad: #f08068; --soft: #232c36; --warn: #e0b04a;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12171d; --surface: #1a2129; --ink: #e6eaef; --muted: #97a2b0;
+  --line: #2b343e; --grid: #252e38; --accent: #4cc2cc; --accent-ink: #0b1a1c;
+  --good: #46bb7d; --bad: #f08068; --soft: #232c36; --warn: #e0b04a;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans);
+  margin: 0; padding-inline: 16px; padding-block: 0 48px; }
+header.top { padding-block: 20px 10px; display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: baseline; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+h3 { font-size: 13.5px; font-weight: 600; margin: 0 0 6px; }
+a { color: var(--accent); }
+.sub { color: var(--muted); font: 12.5px var(--mono); overflow-wrap: anywhere; }
+.bar { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line);
+  padding-block: 8px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.field { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.field > label, .lab { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+select, input[type="search"] { font: 13px var(--sans); color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; min-width: 0; max-width: 100%; }
+select { max-width: 28ch; }
+select:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.seg button, .tabs button, .chip { font: 13px var(--sans); color: var(--ink); background: var(--surface); border: 0; padding: 5px 11px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"], .tabs button[aria-selected="true"], .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); border-radius: 12px; padding: 3px 10px; font-size: 12.5px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; padding-block: 12px 0; border-bottom: 1px solid var(--line); }
+.tabs button { background: transparent; border-radius: 4px 4px 0 0; padding: 8px 14px; font-weight: 500; }
+main { display: flex; flex-direction: column; gap: 22px; padding-block: 18px; }
+p.note { color: var(--muted); margin: 0 0 10px; max-width: 86ch; font-size: 13px; }
+p.warn { color: var(--warn); margin: 0 0 10px; max-width: 86ch; font-size: 13px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; min-width: 0; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 10px; }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; min-width: 100%; }
+th, td { padding: 6px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1;
+  max-width: 48ch; overflow: hidden; text-overflow: ellipsis; }
+table.text td, table.text th { text-align: left; white-space: normal; position: static; max-width: none; }
+thead th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 500;
+  vertical-align: bottom; background: var(--surface); }
+thead th.plain { text-transform: none; letter-spacing: 0; }
+th.sortable { cursor: pointer; user-select: none; }
+tbody tr:last-child td { border-bottom: 0; }
+td.num { font-family: var(--mono); font-size: 12.5px; }
+td.name { font-family: var(--mono); font-size: 12.5px; }
+td.heat.good { background: color-mix(in srgb, var(--good) calc(var(--p) * 1%), transparent); }
+td.heat.bad { background: color-mix(in srgb, var(--bad) calc(var(--p) * 1%), transparent); }
+td.ref { color: var(--muted); }
+td.best { font-weight: 600; }
+tr.sec td { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; padding-top: 10px; }
+tr.gm td { font-weight: 600; border-top: 2px solid var(--line); }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--soft); }
+tr.on td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+tr.detail > td { background: var(--soft); padding: 12px 16px; position: static; max-width: none; }
+.muted { color: var(--muted); }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 640px), 1fr)); gap: 22px; }
+.cols > div { min-width: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i, .tip i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.plot { position: relative; }
+.plot svg { display: block; width: 100%; overflow: visible; }
+.plot text { font: 11.5px var(--sans); fill: var(--muted); }
+.plot text.end { fill: var(--ink); font-size: 12px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 8px 10px; font-size: 12.5px; box-shadow: 0 2px 10px rgb(0 0 0 / 0.12);
+  min-width: 190px; max-width: 340px; display: none; z-index: 2; }
+.tip .row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.tip .row span:first-child { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.tip .num { font-family: var(--mono); }
+dl.meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; margin: 0; font-size: 13px; }
+dl.meta dt { color: var(--muted); }
+dl.meta dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.count { color: var(--muted); font-size: 12.5px; }
+@media (max-width: 640px) { th, td { padding: 6px 7px; } }
+</style>
+</head>
+<body>
+<header class="top"><h1 id="title"></h1><div class="sub" id="span"></div><a class="sub" id="back" hidden>every run</a></header>
+<div class="bar" role="toolbar" aria-label="Scope">
+  <div class="field"><label for="run">Run</label><select id="run"></select></div>
+  <div class="field"><label for="suite">Suite</label><select id="suite"></select></div>
+  <div class="field"><label for="metric">Metric</label><select id="metric"></select></div>
+  <div class="field" id="scope-machine"><label for="machine">Machine</label><select id="machine"></select></div>
+  <div class="field" id="scope-branch"><label for="branch">Branch</label><select id="branch"></select></div>
+  <div class="field" id="scope-last"><label for="last">Runs</label><select id="last"></select></div>
+  <div class="field" id="scope-quick"><label><input type="checkbox" id="quick"> quick runs</label></div>
+  <div class="field"><label for="search">Filter</label><input id="search" type="search" placeholder="case name"></div>
+</div>
+<nav class="tabs" role="tablist" id="tabs"></nav>
+<main id="main"><p class="note">Unpacking the results…</p></main>
+<script>
+const PACKED = "__DATA__";
+(function () {
+"use strict";
+let D = null;
+const SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"];
+const state = { tab: "overview", run: 0, suite: "", metric: {}, search: "", machine: "", branch: "", last: 0,
+  quick: false, mode: "abs", dim: "", base: "", match: null, cmode: "base", by: "variant", line: "",
+  tmode: "abs", case: {}, sort: { col: null, dir: 1 }, open: new Set(), groups: new Set() };
+
+/* ---------- formatting ---------- */
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function sig(x, d) {
+  if (x === null || x === undefined || !isFinite(x)) return "–";
+  if (x === 0) return "0";
+  const a = Math.abs(x);
+  if (a >= 1e6) return x.toExponential(d - 1).replace("e+", "e");
+  if (a >= 1000) return Math.round(x).toLocaleString("en-US");
+  return Number(x.toPrecision(d)).toString();
+}
+const ratioText = r => r === null || !isFinite(r) ? "–" : (r === 0 ? "0" : sig(r, 3) + "×");
+function ratio(v, r) {
+  if (v === null || r === null || !isFinite(v) || !isFinite(r)) return null;
+  if (r === 0) return v === 0 ? 1 : null;
+  return v / r;
+}
+function heat(r, better, extra) {
+  const hot = better && r !== null && isFinite(r) && r > 0 && Math.abs(r - 1) >= 0.03;
+  const good = better === "higher" ? r > 1 : r < 1;
+  const cls = ["num", hot ? "heat " + (good ? "good" : "bad") : "", extra || ""].join(" ").replace(/\s+/g, " ").trim();
+  return hot ? `class="${cls}" style="--p:${Math.min(55, Math.abs(Math.log2(r)) * 38).toFixed(0)}"` : `class="${cls}"`;
+}
+function gmean(xs) { return xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : null; }
+function worseBy(v, best, better) {
+  if (better === "higher") return v ? best / v - 1 : Infinity;
+  return best ? v / best - 1 : (v === best ? 0 : Infinity);
+}
+
+/* ---------- the data ---------- */
+function meta(k) { return D.metrics[k] || { label: k, unit: "", better: null, section: "other", noise: null, abs_tol: 0, explain: null }; }
+function label(k) { const m = meta(k); return `${esc(m.label)}${m.unit ? ` <span class="muted">${esc(m.unit)}</span>` : ""}`; }
+const suite = () => D.suites.find(s => s.name === state.suite) || D.suites[0];
+function keysOf(s, all) {
+  return s.keys.filter(k => all || (meta(k).section !== "run" && !/_(noise|spread)$/.test(k)))
+    .sort((a, b) => (SECTIONS.indexOf(meta(a).section) - SECTIONS.indexOf(meta(b).section)) ||
+      ((meta(a).order || 0) - (meta(b).order || 0)) || a.localeCompare(b));
+}
+function metricOf(s) {
+  const keys = keysOf(s), m = state.metric[s.name];
+  return keys.includes(m) ? m : (keys.includes(s.primary) ? s.primary : keys[0]);
+}
+function val(s, c, k, e) {
+  const o = s.data[c] && s.data[c][k];
+  const v = o ? o[e] : undefined;
+  return v === undefined ? null : v;
+}
+function errorOf(s, c, e) { return s.errors[c] && s.errors[c][e]; }
+// The reference entry of an entry: its run's reference, in its matrix cell.
+function refOf(e) {
+  const en = D.entries[e], run = D.runs[en.run], es = D.byRun[en.run];
+  const exact = es.find(i => D.entries[i].name === run.reference);
+  if (exact !== undefined) return exact;
+  const suffix = en.name.slice(en.dims.variant.length);
+  const cell = es.find(i => D.entries[i].name === run.reference + suffix);
+  return cell === undefined ? null : cell;
+}
+function relToRef(s, c, k, e) { const r = refOf(e); return r === null ? null : ratio(val(s, c, k, e), val(s, c, k, r)); }
+const inSuite = (s, e) => s.present.has(e);
+function scopeRuns() {
+  let rs = D.runs.map((r, i) => i).filter(i => (!state.machine || D.runs[i].machine === state.machine) &&
+    (!state.branch || D.runs[i].branch === state.branch) && (state.quick || !D.runs[i].quick || i === state.run));
+  if (state.last) rs = rs.slice(-state.last);
+  return rs;
+}
+const dimValue = (e, d) => d === "run" ? D.runs[D.entries[e].run].label : (D.entries[e].dims[d] || "");
+const entryLabel = e => D.entries[e].name;
+
+/* ---------- overview: one run as the report shows it ---------- */
+function runEntries(s) { return D.byRun[state.run].filter(e => inSuite(s, e)); }
+function geoTable(s, es) {
+  const cases = s.cases.filter(visible(s));
+  const rows = keysOf(s).slice(0, 14).map(k => {
+    const m = meta(k);
+    const g = es.map(e => {
+      const r = refOf(e);
+      const xs = cases.map(c => ratio(val(s, c, k, e), r === null ? null : val(s, c, k, r))).filter(x => x !== null && x > 0);
+      return { g: gmean(xs), n: xs.length };
+    });
+    return `<tr><td>${label(k)}</td>${g.map((x, i) => `<td ${heat(x.g, m.better, refOf(es[i]) === es[i] ? "ref" : "")}>${ratioText(x.g)}</td>`).join("")}<td class="num muted">${Math.max(...g.map(x => x.n))}</td></tr>`;
+  });
+  return `<div class="scroll"><table><thead><tr><th>${esc(s.title)}</th>${es.map(e => `<th class="plain">${esc(entryLabel(e))}</th>`).join("")}<th>cases</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+}
+function gaps(s, R) {
+  const p = s.primary, m = meta(p);
+  if (!p || !m.better) return [];
+  const es = D.byRun[R].filter(e => inSuite(s, e)), run = D.runs[R], out = [];
+  for (const c of s.cases) {
+    for (const ref of es.filter(e => refOf(e) === e)) {
+      const ours = val(s, c, p, ref);
+      if (ours === null) continue;
+      const rivals = es.filter(e => e !== ref && refOf(e) === ref).map(e => [val(s, c, p, e), e]).filter(x => x[0] !== null);
+      if (!rivals.length) continue;
+      const best = rivals.reduce((a, b) => (m.better === "lower" ? b[0] < a[0] : b[0] > a[0]) ? b : a);
+      const worse = worseBy(ours, best[0], m.better);
+      const noise = Math.max(run.threshold || 0.03, m.noise || 0, val(s, c, p + "_noise", ref) || 0);
+      if (worse <= noise) continue;
+      const reasons = [];
+      for (const k of keysOf(s)) {
+        const km = meta(k);
+        if (k === p || km.explain === null || km.explain === undefined || !km.better) continue;
+        const a = val(s, c, k, ref), b = val(s, c, k, best[1]);
+        if (a === null || b === null) continue;
+        const more = km.better === "lower" ? a - b : b - a;
+        if (more > km.explain && worseBy(a, b, km.better) > 0.1) reasons.push(`${k} ${sig(a, 3)} vs ${sig(b, 3)}`);
+      }
+      out.push({ ratio: 1 + worse, c, ref, who: best[1], ours, theirs: best[0], reasons });
+    }
+  }
+  return out.sort((a, b) => b.ratio - a.ratio);
+}
+const visible = s => c => (!state.groups.size || state.groups.has(s.groups[c])) &&
+  (!state.search || c.toLowerCase().includes(state.search.toLowerCase()));
+function overview() {
+  const R = state.run, run = D.runs[R];
+  let h = `<section class="panel"><h2>${esc(run.label)}</h2><p class="note">${esc(run.machine)}${run.branch ? ", branch " + esc(run.branch) : ""}${run.quick ? ", quick" : ""};
+    every number from the best of ${run.repetitions || "?"} repetitions. Relative values are to ${esc(run.reference)} of this run, which is green where another is better.</p>`;
+  const all = [];
+  for (const s of D.suites) {
+    const es = runEntries(s);
+    if (!es.length) continue;
+    all.push(...gaps(s, R).map(g => ({ s, ...g })));
+  }
+  h += `<h3>${all.length} gaps: the reference behind another variant by more than its noise</h3>`;
+  if (all.length) h += `<div class="scroll"><table><thead><tr><th>case</th><th>suite</th><th>reference</th><th>value</th><th>best other</th><th>value</th><th>ratio</th><th class="plain">where the reference spends more</th></tr></thead><tbody>` +
+    all.slice(0, 60).map(g => `<tr class="click" data-suite="${esc(g.s.name)}" data-case="${esc(g.c)}"><td class="name" title="${esc(g.c)}">${esc(g.c)}</td><td>${esc(g.s.name)}</td><td>${esc(entryLabel(g.ref))}</td><td class="num">${sig(g.ours, 3)}</td><td>${esc(entryLabel(g.who))}</td><td class="num">${sig(g.theirs, 3)}</td><td class="num">${g.ratio.toFixed(2)}</td><td style="text-align:left">${esc(g.reasons.join("; ") || "no counter stands out")}</td></tr>`).join("") +
+    `</tbody></table></div>` + (all.length > 60 ? `<p class="note">${all.length - 60} more.</p>` : "");
+  h += `</section><section class="panel"><h2>Geometric means against the reference</h2><div class="cols">` +
+    D.suites.filter(s => runEntries(s).length > 1).map(s => `<div>${geoTable(s, runEntries(s))}</div>`).join("") + `</div></section>`;
+  return h + suiteTable(suite());
+}
+function suiteTable(s) {
+  const es = runEntries(s), k = metricOf(s), m = meta(k);
+  if (!es.length) return `<section class="panel"><p class="note">${esc(s.title)} did not run in this run.</p></section>`;
+  const groups = [...new Set(s.cases.map(c => s.groups[c]))].sort();
+  let rows = s.cases.filter(visible(s)).map(c => ({ c, vals: es.map(e => val(s, c, k, e)) }));
+  const ri = es.findIndex(e => refOf(e) === e), col = state.sort.col;
+  if (col !== null) {
+    const key = r => col === -1 ? r.c : (state.mode === "rel" ? ratio(r.vals[col], r.vals[ri]) : r.vals[col]);
+    rows.sort((x, y) => { const a = key(x), b = key(y); if (typeof a === "string") return state.sort.dir * a.localeCompare(b);
+      return state.sort.dir * ((a === null ? Infinity : a) - (b === null ? Infinity : b)); });
+  }
+  const si = c => state.sort.col === c ? (state.sort.dir > 0 ? " ▲" : " ▼") : "";
+  let h = `<section class="panel"><h2>${esc(s.title)} <span class="count">${rows.length} cases</span></h2>${s.description ? `<p class="note">${esc(s.description)}</p>` : ""}
+    <div class="controls"><div class="seg" role="group" aria-label="Values"><button data-mode="abs" aria-pressed="${state.mode === "abs"}">Absolute</button><button data-mode="rel" aria-pressed="${state.mode === "rel"}">Relative to the reference</button></div>
+    <span class="count">${label(k)}. Click a column to sort, a row for every metric.</span></div>
+    ${groups.length > 1 && groups.length < s.cases.length ? `<div class="chips" style="margin-bottom:10px">${groups.map(g => `<button class="chip" data-group="${esc(g)}" aria-pressed="${state.groups.has(g)}">${esc(g)}</button>`).join("")}</div>` : ""}
+    <div class="scroll"><table><thead><tr><th class="sortable" data-col="-1">case${si(-1)}</th>${es.map((e, i) => `<th class="sortable plain" data-col="${i}">${esc(entryLabel(e))}${si(i)}</th>`).join("")}</tr></thead><tbody>`;
+  for (const r of rows) {
+    const finite = r.vals.filter(v => v !== null);
+    const best = !m.better || finite.length < 2 ? null : (m.better === "lower" ? Math.min(...finite) : Math.max(...finite));
+    h += `<tr class="click case${r.c === state.case[s.name] ? " on" : ""}" data-case="${esc(r.c)}"><td class="name" title="${esc(r.c)}">${esc(r.c)}</td>`;
+    r.vals.forEach((v, i) => {
+      const err = v === null && errorOf(s, r.c, es[i]);
+      const rr = ri >= 0 ? ratio(v, r.vals[ri]) : null, extra = (i === ri ? "ref " : "") + (v !== null && v === best ? "best" : "");
+      h += err ? `<td class="num muted" title="${esc(err)}">error</td>` : state.mode === "rel" && i !== ri ? `<td ${heat(rr, m.better, extra)}>${ratioText(rr)}</td>` : `<td ${heat(null, null, extra)}>${sig(v, 3)}</td>`;
+    });
+    h += "</tr>";
+    if (state.open.has(s.name + "\u0000" + r.c)) h += `<tr class="detail"><td colspan="${es.length + 1}">${detail(s, r.c, es)}</td></tr>`;
+  }
+  return h + "</tbody></table></div></section>";
+}
+function detail(s, c, es) {
+  const ri = es.findIndex(e => refOf(e) === e);
+  let h = `<div class="scroll"><table><thead><tr><th>${esc(c)}</th>${es.map(e => `<th class="plain">${esc(entryLabel(e))}</th>`).join("")}</tr></thead><tbody>`;
+  for (const k of keysOf(s, true)) {
+    const vs = es.map(e => val(s, c, k, e));
+    if (vs.every(v => v === null)) continue;
+    const m = meta(k);
+    h += `<tr><td>${label(k)}</td>${vs.map((v, i) => `<td ${heat(ri >= 0 && i !== ri ? ratio(v, vs[ri]) : null, m.better, i === ri ? "ref" : "")}>${sig(v, 4)}${ri >= 0 && i !== ri && v !== null ? ` <span class="muted">${ratioText(ratio(v, vs[ri]))}</span>` : ""}</td>`).join("")}</tr>`;
+  }
+  const errs = es.filter(e => errorOf(s, c, e)).map(e => `${esc(entryLabel(e))}: ${esc(errorOf(s, c, e))}`);
+  const run = D.runs[state.run];
+  return h + `</tbody></table></div><p class="note" style="margin-top:8px">${s.threads[c] || 1} thread${s.threads[c] === 1 ? "" : "s"}.${errs.length ? " Errors: " + errs.join("; ") : ""}${run.href ? ` <a href="${esc(run.href)}raw/${esc(s.name)}/">raw output</a>` : ""}</p>`;
+}
+
+/* ---------- compare: one dimension, the others held ---------- */
+function dimsVarying(es) {
+  const out = [];
+  for (const d of [...D.dims, "run"]) {
+    const vs = new Set(es.map(e => dimValue(e, d)));
+    if (vs.size > 1) out.push(d);
+  }
+  return out;
+}
+function compare() {
+  const s = suite(), k = metricOf(s), m = meta(k);
+  const runs = new Set(scopeRuns());
+  const es = D.entries.map((e, i) => i).filter(i => runs.has(D.entries[i].run) && inSuite(s, i));
+  const dims = dimsVarying(es);
+  if (!dims.length) return `<section class="panel"><p class="note">Nothing varies among the runs in scope: widen the scope (machine, branch, runs) or run more variants.</p></section>`;
+  const dim = dims.includes(state.dim) ? state.dim : dims[0];
+  const values = [...new Set(es.map(e => dimValue(e, dim)))];
+  const base = values.includes(state.base) ? state.base : values[0];
+  const others = dims.filter(d => d !== dim && d !== "run");
+  // held equal by default: what the variant is; what the run is (machine,
+  // branch, commit, tags) is a chip to hold
+  const runDims = new Set(D.run_dims);
+  const match = state.match && state.match.dim === dim ? state.match.set : new Set(others.filter(d => !runDims.has(d)));
+  state.match = { dim, set: match };
+  // the latest entry of each value in each group of the held dimensions
+  const groups = new Map();
+  for (const e of es) {
+    const key = JSON.stringify([...match].map(d => dimValue(e, d)));
+    if (!groups.has(key)) groups.set(key, new Map());
+    const byValue = groups.get(key), v = dimValue(e, dim), seen = byValue.get(v);
+    if (seen === undefined || D.entries[seen].run < D.entries[e].run) byValue.set(v, e);
+  }
+  const used = [...groups.entries()].filter(([, byValue]) => byValue.has(base) && byValue.size > 1);
+  const cases = s.cases.filter(visible(s));
+  const cell = (c, e, b) => {
+    if (state.cmode === "abs") return val(s, c, k, e);
+    if (state.cmode === "base") return ratio(val(s, c, k, e), val(s, c, k, b));
+    return ratio(relToRef(s, c, k, e), relToRef(s, c, k, b));
+  };
+  const rows = [];
+  for (const c of cases) for (const [key, byValue] of used) {
+    const b = byValue.get(base);
+    rows.push({ c, key, cells: values.map(v => byValue.has(v) ? { e: byValue.get(v), x: cell(c, byValue.get(v), b) } : null) });
+  }
+  const runsUsed = new Set(used.flatMap(([, bv]) => [...bv.values()].map(e => D.entries[e].run)));
+  const machines = new Set(used.flatMap(([, bv]) => [...bv.values()].map(e => D.runs[D.entries[e].run].machine)));
+  let warn = "";
+  if (machines.size > 1) warn = `The values come from ${machines.size} machines: times compare only relative to each run's reference (the last mode); counts compare as long as the binaries are the same.`;
+  else if (runsUsed.size > 1) warn = `The values come from ${runsUsed.size} runs: times drift between sessions, so compare them relative to each run's reference (the last mode); counts and sizes compare as they are.`;
+  const keyLabel = key => used.length > 1 ? JSON.parse(key).filter(Boolean).join(" · ") : "";
+  let h = `<section class="panel"><h2>Compare by ${esc(dim)}</h2>
+    <div class="controls"><div class="field"><label for="dim">Dimension</label><select id="dim">${dims.map(d => `<option ${d === dim ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>
+    <div class="field"><label for="base">Baseline</label><select id="base">${values.map(v => `<option ${v === base ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+    <div class="seg" role="group" aria-label="Values"><button data-cmode="abs" aria-pressed="${state.cmode === "abs"}">Absolute</button><button data-cmode="base" aria-pressed="${state.cmode === "base"}">Relative to the baseline</button><button data-cmode="norm" aria-pressed="${state.cmode === "norm"}">Relative, each to its run's reference</button></div></div>
+    ${others.length ? `<div class="controls"><span class="lab">Held equal</span><div class="chips">${others.map(d => `<button class="chip" data-match="${esc(d)}" aria-pressed="${match.has(d)}">${esc(d)}</button>`).join("")}</div></div>` : ""}
+    <p class="note">${label(k)}. For every combination of the held dimensions, the latest run of each ${esc(dim)}; ${state.cmode === "abs" ? "absolute values" : state.cmode === "base" ? `relative to ${esc(base)}` : `each relative to the reference of its own run, then to ${esc(base)}`}.</p>
+    ${warn ? `<p class="warn">${esc(warn)}</p>` : ""}`;
+  if (!rows.length) return h + `<p class="note">No combination has ${esc(base)} and another ${esc(dim)}: hold fewer dimensions equal.</p></section>`;
+  const gm = values.map((v, i) => {
+    const xs = rows.map(r => r.cells[i] && r.cells[i].x).filter(x => x !== null && x !== undefined && x > 0);
+    return gmean(xs);
+  });
+  h += `<div class="scroll"><table><thead><tr><th>case</th>${values.map(v => `<th class="plain">${esc(v)}${v === base ? " <span class=\"muted\">(baseline)</span>" : ""}</th>`).join("")}</tr></thead><tbody>`;
+  h += `<tr class="gm"><td>geometric mean <span class="muted">(${rows.length} rows)</span></td>${gm.map((g, i) => `<td ${state.cmode !== "abs" && values[i] !== base ? heat(g, m.better) : 'class="num"'}>${state.cmode === "abs" ? sig(g, 3) : ratioText(g)}</td>`).join("")}</tr>`;
+  for (const r of rows.slice(0, 600)) {
+    h += `<tr class="click" data-case="${esc(r.c)}"><td class="name" title="${esc(r.c)}">${esc(r.c)}${keyLabel(r.key) ? ` <span class="muted">· ${esc(keyLabel(r.key))}</span>` : ""}</td>` +
+      r.cells.map((x, i) => !x ? `<td class="num muted">–</td>` : state.cmode === "abs" ? `<td class="num">${sig(x.x, 3)}</td>` :
+        `<td ${values[i] === base ? 'class="num ref"' : heat(x.x, m.better)} title="${esc(D.runs[D.entries[x.e].run].label)} · ${esc(entryLabel(x.e))}">${ratioText(x.x)}</td>`).join("") + "</tr>";
+  }
+  return h + `</tbody></table></div>${rows.length > 600 ? `<p class="note">The first 600 of ${rows.length} rows; filter the cases.</p>` : ""}</section>`;
+}
+
+/* ---------- trend: a metric over the runs ---------- */
+const PALETTE = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)", "var(--s8)"];
+function trendLines(s, runs) {
+  // a line is a value of the chosen dimension, with whatever else varies
+  // among the entries (not the run's identity), so it is one entry per run
+  const es = D.entries.map((e, i) => i).filter(i => runs.includes(D.entries[i].run) && inSuite(s, i));
+  const by = [...D.dims].includes(state.by) ? state.by : "variant";
+  const varying = dimsVarying(es).filter(d => d !== by && d !== "run" && d !== "commit" && d !== "branch");
+  const lines = new Map();
+  for (const e of es) {
+    const key = [dimValue(e, by), ...varying.map(d => dimValue(e, d))].filter(Boolean).join(" · ");
+    if (!lines.has(key)) lines.set(key, new Map());
+    lines.get(key).set(D.entries[e].run, e);
+  }
+  // colors follow the line, in the order lines first appear over every run
+  const order = [...lines.keys()];
+  return { by, lines: order.map((key, i) => ({ key, color: PALETTE[i] || null, byRun: lines.get(key) })) };
+}
+let G = null;
+function niceTicks(lo, hi, n) {
+  if (lo === hi) { const d = Math.abs(lo) * 0.1 || 1; lo -= d; hi += d; }
+  const step0 = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x >= step0);
+  const out = [];
+  for (let t = Math.floor(lo / step) * step; t <= hi + step * 1e-9; t += step) out.push(Number(t.toPrecision(12)));
+  return out;
+}
+function chart(s, c, k, runs, lines, rel) {
+  const shown = lines.filter(l => l.color);
+  const v = (l, R) => { const e = l.byRun.get(R); return e === undefined ? null : rel ? relToRef(s, c, k, e) : val(s, c, k, e); };
+  const series = shown.map(l => ({ ...l, pts: runs.map(R => v(l, R)) }));
+  const all = series.flatMap(x => x.pts).filter(x => x !== null);
+  if (!all.length) return `<p class="note">No ${esc(meta(k).label)} of ${esc(c)} in the runs in scope.</p>`;
+  const width = Math.max(320, Math.min(1400, (document.getElementById("main").clientWidth || 900) - 34));
+  const direct = series.length > 1 && series.length <= 4;
+  const M = { l: 64, r: direct ? 150 : 16, t: 10, b: 34 }, H = 260, w = width - M.l - M.r, h = H - M.t - M.b;
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (rel) { lo = Math.min(lo, 1); hi = Math.max(hi, 1); }
+  const ys = niceTicks(lo, hi, 4);
+  lo = Math.min(lo, ys[0]); hi = Math.max(hi, ys[ys.length - 1]);
+  const x = j => M.l + (runs.length === 1 ? w / 2 : (w * j) / (runs.length - 1));
+  const y = q => M.t + h - ((q - lo) / (hi - lo || 1)) * h;
+  let svg = `<svg viewBox="0 0 ${width} ${H}" height="${H}" role="img" aria-label="${esc(meta(k).label)} of ${esc(c)} over ${runs.length} runs">`;
+  for (const t of ys) svg += `<line x1="${M.l}" x2="${M.l + w}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${M.l - 8}" y="${y(t) + 4}" text-anchor="end">${sig(t, 3)}${rel ? "×" : ""}</text>`;
+  const every = Math.max(1, Math.ceil(runs.length / Math.max(2, Math.floor(w / 96))));
+  runs.forEach((R, j) => { if (j % every === 0 || j === runs.length - 1) svg += `<text x="${x(j)}" y="${H - 10}" text-anchor="middle">${esc(D.runs[R].date.slice(5))}${D.runs[R].quick ? " q" : ""}</text>`; });
+  svg += `<line x1="${M.l}" x2="${M.l + w}" y1="${M.t + h}" y2="${M.t + h}" stroke="var(--line)"/>`;
+  const ends = [];
+  for (const sr of series) {
+    let d = "", pen = false;
+    sr.pts.forEach((q, j) => { if (q === null) { pen = false; return; } d += `${pen ? "L" : "M"}${x(j).toFixed(1)},${y(q).toFixed(1)}`; pen = true; });
+    if (d) svg += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (runs.length <= 40) sr.pts.forEach((q, j) => { if (q !== null) svg += `<circle cx="${x(j)}" cy="${y(q)}" r="4" fill="${sr.color}" stroke="var(--surface)" stroke-width="2"/>`; });
+    const last = sr.pts.map((q, j) => [q, j]).filter(p => p[0] !== null).pop();
+    if (last) ends.push({ sr, y: y(last[0]) });
+  }
+  if (direct) {
+    ends.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
+    for (const e of ends) svg += `<line x1="${M.l + w + 8}" x2="${M.l + w + 18}" y1="${e.y}" y2="${e.y}" stroke="${e.sr.color}" stroke-width="3" stroke-linecap="round"/><text class="end" x="${M.l + w + 24}" y="${e.y + 4}">${esc(e.sr.key.length > 20 ? e.sr.key.slice(0, 19) + "…" : e.sr.key)}</text>`;
+  }
+  svg += `<line id="cross" x1="0" x2="0" y1="${M.t}" y2="${M.t + h}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/><rect x="${M.l - 10}" y="${M.t}" width="${w + 20}" height="${h}" fill="transparent"/></svg>`;
+  G = { runs, series, x, width, rel };
+  const legend = series.length > 1 ? `<div class="legend">${series.map(l => `<span><i style="background:${l.color}"></i>${esc(l.key)}</span>`).join("")}</div>` : "";
+  const more = lines.length > 8 ? `<p class="note">The first eight of ${lines.length} lines are drawn; narrow the scope for the others. The table has every one.</p>` : "";
+  return `${legend}<div class="plot" id="plot">${svg}<div class="tip" id="tip"></div></div>${more}`;
+}
+function hover(e) {
+  const plot = document.getElementById("plot"), tip = document.getElementById("tip"), cross = document.getElementById("cross");
+  if (!G || !plot || !plot.getBoundingClientRect) return;
+  const box = plot.getBoundingClientRect(), scale = G.width / box.width, px = (e.clientX - box.left) * scale;
+  let j = 0, best = Infinity;
+  G.runs.forEach((_, i) => { const d = Math.abs(G.x(i) - px); if (d < best) { best = d; j = i; } });
+  const run = D.runs[G.runs[j]];
+  cross.setAttribute("x1", G.x(j)); cross.setAttribute("x2", G.x(j)); cross.setAttribute("visibility", "visible");
+  tip.innerHTML = `<div><b>${esc(run.label)}</b> <span class="muted">${esc(run.machine)}${run.quick ? " · quick" : ""}</span></div>` +
+    G.series.map(sr => `<div class="row"><span><i style="background:${sr.color}"></i>${esc(sr.key)}</span><span class="num">${sig(sr.pts[j], 4)}${G.rel && sr.pts[j] !== null ? "×" : ""}</span></div>`).join("");
+  tip.style.display = "block";
+  tip.style.left = `${Math.min(box.width - tip.offsetWidth - 4, Math.max(0, G.x(j) / scale + 12))}px`;
+  tip.style.top = "8px";
+}
+function unhover() {
+  const tip = document.getElementById("tip"), cross = document.getElementById("cross");
+  if (tip) tip.style.display = "none";
+  if (cross) cross.setAttribute("visibility", "hidden");
+}
+function selectedCase(s) {
+  const cases = s.cases.filter(visible(s));
+  if (!cases.includes(state.case[s.name])) state.case[s.name] = cases[0];
+  return state.case[s.name];
+}
+function trend() {
+  const s = suite(), k = metricOf(s), m = meta(k), runs = scopeRuns().filter(R => D.byRun[R].some(e => inSuite(s, e)));
+  const { by, lines } = trendLines(s, runs);
+  const c = selectedCase(s);
+  const rel = state.tmode === "rel";
+  const line = lines.find(l => l.key === state.line) || lines[0];
+  const noise = m.noise === null || m.noise === undefined ? 0.03 : m.noise;
+  let h = `<section class="panel"><h2>${esc(c || "")} <span class="muted" style="font-weight:400">${label(k)} over ${runs.length} runs</span></h2>
+    <div class="controls"><div class="field"><label for="by">Lines by</label><select id="by">${D.dims.map(d => `<option ${d === by ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>
+    <div class="seg" role="group" aria-label="Values"><button data-tmode="abs" aria-pressed="${!rel}">Absolute</button><button data-tmode="rel" aria-pressed="${rel}">Relative to each run's reference</button></div></div>
+    <p class="note">Times of different sessions compare only as well as the host held still; relative to each run's reference they cancel most of its drift. Counts and sizes compare as they are.</p>`;
+  h += c ? chart(s, c, k, runs, lines, rel) : "";
+  h += `</section><section class="panel"><h2>Every case over the runs</h2>
+    <div class="controls"><div class="field"><label for="line">Line</label><select id="line">${lines.map(l => `<option ${l === line ? "selected" : ""}>${esc(l.key)}</option>`).join("")}</select></div>
+    <span class="count">A value is colored when it moved past ${(noise * 100).toFixed(noise < 0.01 ? 1 : 0)}% since the case's previous run: green better, red worse. Click a row to chart it, a run to show it.</span></div>`;
+  if (!line) return h + "</section>";
+  let t = `<div class="scroll"><table><thead><tr><th>case</th>${runs.map(R => `<th class="plain"><a href="#" data-showrun="${R}">${esc(D.runs[R].date.slice(5))}</a><br>${esc(D.runs[R].commit)}${D.runs[R].dirty ? "+" : ""}${D.runs[R].quick ? " q" : ""}</th>`).join("")}</tr></thead><tbody>`;
+  for (const cc of s.cases.filter(visible(s))) {
+    t += `<tr class="click${cc === c ? " on" : ""}" data-case="${esc(cc)}"><td class="name" title="${esc(cc)}">${esc(cc)}</td>`;
+    let prev = null;
+    for (const R of runs) {
+      const e = line.byRun.get(R), q = e === undefined ? null : rel ? relToRef(s, cc, k, e) : val(s, cc, k, e);
+      let attrs = 'class="num"';
+      if (q !== null && prev !== null && m.better && Math.abs(q - prev) > (rel ? 0 : (m.abs_tol || 0))) {
+        const change = prev ? q / prev - 1 : 0;
+        if (Math.abs(change) > noise) {
+          const worse = m.better === "lower" ? change > 0 : change < 0;
+          attrs = `class="num heat ${worse ? "bad" : "good"}" style="--p:${Math.min(55, Math.abs(Math.log2(q / prev || 1)) * 38 + 12).toFixed(0)}"`;
+        }
+      }
+      t += `<td ${attrs}>${sig(q, 3)}${rel && q !== null ? "×" : ""}</td>`;
+      if (q !== null) prev = q;
+    }
+    t += "</tr>";
+  }
+  return h + t + "</tbody></table></div></section>";
+}
+
+/* ---------- a case, and the runs ---------- */
+function caseTab() {
+  const s = suite(), c = selectedCase(s);
+  if (!c) return `<section class="panel"><p class="note">No case matches the filter.</p></section>`;
+  const es = runEntries(s), k = metricOf(s), runs = scopeRuns().filter(R => D.byRun[R].some(e => inSuite(s, e)));
+  const { lines } = trendLines(s, runs);
+  return `<section class="panel"><h2>${esc(c)} <span class="muted" style="font-weight:400">in ${esc(D.runs[state.run].label)}</span></h2>${es.length ? detail(s, c, es) : `<p class="note">Not in this run.</p>`}</section>
+    <section class="panel"><h2>${label(k)} over the runs</h2>${chart(s, c, k, runs, lines, state.tmode === "rel")}</section>`;
+}
+function runsTab() {
+  const scoped = new Set(scopeRuns());
+  const tagKeys = [...new Set(D.runs.flatMap(r => Object.keys(r.tags || {})))];
+  let h = `<section class="panel"><h2>${D.runs.length} runs</h2><p class="note">In scope: ${scoped.size}, by the machine, branch, number of runs and quick runs chosen above. Click a run to show it.</p>
+    <div class="scroll"><table class="text"><thead><tr><th>date</th><th>commit</th><th>branch</th><th>machine</th><th>cpu</th>${tagKeys.map(t => `<th>${esc(t)}</th>`).join("")}<th>variants</th><th>suites</th><th></th></tr></thead><tbody>`;
+  D.runs.forEach((r, R) => {
+    const suites = D.suites.filter(s => D.byRun[R].some(e => inSuite(s, e))).map(s => s.name);
+    h += `<tr class="click${R === state.run ? " on" : ""}" data-run="${R}"${scoped.has(R) ? "" : ' style="opacity:0.55"'}><td>${esc(r.date)}${r.quick ? " (quick)" : ""}</td><td class="name">${esc(r.commit)}${r.dirty ? "+" : ""}</td><td>${esc(r.branch)}</td><td>${esc(r.machine)}</td><td>${esc(r.cpu)}</td>${tagKeys.map(t => `<td>${esc((r.tags || {})[t] || "")}</td>`).join("")}<td>${esc(r.order.join(", "))}</td><td>${esc(suites.join(", "))}</td><td>${r.href ? `<a href="${esc(r.href)}report.md">report.md</a>` : ""}</td></tr>`;
+  });
+  const run = D.runs[state.run];
+  h += `</tbody></table></div></section><section class="panel"><h2>${esc(run.label)}</h2><dl class="meta">
+    <dt>machine</dt><dd>${esc(run.machine)}: ${esc(run.cpu)}, kernel ${esc(run.kernel)}, CPUs ${esc(run.cpus)}</dd>
+    <dt>repetitions</dt><dd>${esc(run.repetitions)}, at least ${esc(run.min_time)} each${run.quick ? ", quick" : ""}${run.serial ? ", one at a time" : ", side by side"}</dd>
+    ${run.filter ? `<dt>filter</dt><dd>${esc(run.filter)}</dd>` : ""}<dt>reference</dt><dd>${esc(run.reference)}</dd></dl>
+    <div class="scroll" style="margin-top:12px"><table class="text"><thead><tr><th>variant</th><th>dimensions</th><th>artifact</th><th>sha256</th><th>package</th><th>values</th></tr></thead><tbody>${
+    D.byRun[state.run].map(e => { const en = D.entries[e], v = run.variants[en.name] || {};
+      return `<tr><td>${esc(en.name)}</td><td>${esc(Object.entries(en.dims).filter(([d]) => !["machine", "branch", "commit"].includes(d)).map(([d, x]) => `${d}=${x}`).join(" "))}</td><td>${esc(v.artifact || "–")}</td><td class="name">${esc(v.sha256 || "")}</td><td>${esc(v.package || "")}</td><td>${esc(Object.entries(v.values || {}).map(([a, b]) => `${a}=${b}`).join(" "))}</td></tr>`; }).join("")}</tbody></table></div>`;
+  const issues = [];
+  for (const s of D.suites) for (const [c, byE] of Object.entries(s.errors)) for (const [e, msg] of Object.entries(byE)) if (D.entries[e].run === state.run) issues.push([s.name, c, entryLabel(+e), msg]);
+  for (const d of D.disagreements.filter(d => d.run === state.run)) issues.push([d.suite, d.case, "disagreement: " + d.key, Object.entries(d.values).map(([v, xs]) => `${v}: ${xs.join(", ")}`).join("; ")]);
+  for (const k of D.skipped.filter(k => k.run === state.run)) issues.push([k.suite, k.case, k.variant || "–", "skipped: " + k.reason]);
+  if (issues.length) h += `<h3 style="margin-top:14px">Failures, disagreements and skipped cases</h3><div class="scroll"><table class="text"><tbody>${issues.map(r => `<tr>${r.map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  return h + "</section>";
+}
+
+/* ---------- wiring ---------- */
+const TABS = [["overview", "Overview", overview], ["compare", "Compare", compare], ["trend", "Trend", trend], ["case", "Case", caseTab], ["runs", "Runs", runsTab]];
+function options(id, items, chosen, all) {
+  document.getElementById(id).innerHTML = (all ? `<option value="">${all}</option>` : "") +
+    items.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(chosen) ? "selected" : ""}>${esc(l)}</option>`).join("");
+}
+function controls() {
+  const s = suite();
+  options("run", D.runs.map((r, i) => [i, r.label + (r.quick ? " (quick)" : "")]).reverse(), state.run);
+  options("suite", D.suites.map(x => [x.name, x.title]), s.name);
+  const k = metricOf(s);
+  options("metric", keysOf(s).map(x => [x, meta(x).label + (meta(x).unit ? ` (${meta(x).unit})` : "")]), k);
+  const machines = [...new Set(D.runs.map(r => r.machine))], branches = [...new Set(D.runs.map(r => r.branch).filter(Boolean))];
+  options("machine", machines.map(m => [m, m]), state.machine, "every machine");
+  options("branch", branches.map(b => [b, b]), state.branch, "every branch");
+  options("last", [10, 30, 100].filter(n => n < D.runs.length).map(n => [n, `last ${n}`]), state.last, `all ${D.runs.length}`);
+  document.getElementById("scope-machine").hidden = machines.length < 2;
+  document.getElementById("scope-branch").hidden = branches.length < 2;
+  document.getElementById("scope-last").hidden = D.runs.length < 11;
+  document.getElementById("scope-quick").hidden = !D.runs.some(r => r.quick) || D.runs.every(r => r.quick);
+  document.getElementById("run").parentElement.hidden = D.runs.length < 2;
+  document.getElementById("quick").checked = state.quick;
+}
+function render() {
+  if (!TABS.some(t => t[0] === state.tab)) state.tab = "overview";
+  const tabs = D.runs.length > 1 ? TABS : TABS.filter(t => t[0] !== "trend");
+  document.getElementById("tabs").innerHTML = tabs.map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="${t[0] === state.tab}">${t[1]}</button>`).join("");
+  controls();
+  G = null;
+  document.getElementById("main").innerHTML = TABS.find(t => t[0] === state.tab)[2]();
+  saveHash();
+}
+const HASHED = ["tab", "suite", "dim", "base", "cmode", "by", "tmode", "mode", "machine", "branch", "last", "line"];
+function saveHash() {
+  const p = new URLSearchParams();
+  for (const k of HASHED) if (state[k] !== "" && state[k] !== 0 && state[k] !== null) p.set(k, state[k]);
+  p.set("run", D.runs[state.run].id);
+  const s = suite();
+  if (s) { p.set("metric", metricOf(s)); if (state.case[s.name]) p.set("case", state.case[s.name]); }
+  if (state.quick) p.set("quick", "1");
+  try { history.replaceState(null, "", "#" + p.toString()); } catch (e) {}
+}
+function loadHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  for (const k of HASHED) if (p.has(k)) state[k] = k === "last" ? +p.get(k) : p.get(k);
+  const run = D.runs.findIndex(r => r.id === p.get("run"));
+  if (run >= 0) state.run = run;
+  if (p.has("quick")) state.quick = true;
+  const s = suite();
+  if (s && p.has("metric")) state.metric[s.name] = p.get("metric");
+  if (s && p.has("case")) state.case[s.name] = p.get("case");
+}
+function wire() {
+  const set = (id, fn) => { document.getElementById(id).onchange = e => { fn(e.target.value, e.target); render(); }; };
+  set("run", v => { state.run = +v; });
+  set("suite", v => { state.suite = v; state.groups.clear(); state.sort = { col: null, dir: 1 }; });
+  set("metric", v => { state.metric[suite().name] = v; });
+  set("machine", v => { state.machine = v; });
+  set("branch", v => { state.branch = v; });
+  set("last", v => { state.last = +v; });
+  set("quick", (v, t) => { state.quick = t.checked; });
+  document.getElementById("search").oninput = e => { state.search = e.target.value; render(); };
+  document.getElementById("tabs").onclick = e => { const t = e.target.dataset && e.target.dataset.tab; if (t) { state.tab = t; render(); } };
+  const main = document.getElementById("main");
+  main.addEventListener("change", e => {
+    const t = e.target;
+    if (t.id === "dim") { state.dim = t.value; state.base = ""; }
+    else if (t.id === "base") state.base = t.value;
+    else if (t.id === "by") { state.by = t.value; state.line = ""; }
+    else if (t.id === "line") state.line = t.value;
+    else return;
+    render();
+  });
+  main.addEventListener("click", e => {
+    const at = sel => e.target.closest && e.target.closest(sel);
+    const b = at("button");
+    if (b && b.dataset.mode) { state.mode = b.dataset.mode; return render(); }
+    if (b && b.dataset.cmode) { state.cmode = b.dataset.cmode; return render(); }
+    if (b && b.dataset.tmode) { state.tmode = b.dataset.tmode; return render(); }
+    if (b && b.dataset.group) { const g = b.dataset.group; state.groups.has(g) ? state.groups.delete(g) : state.groups.add(g); return render(); }
+    if (b && b.dataset.match) { const d = b.dataset.match; state.match.set.has(d) ? state.match.set.delete(d) : state.match.set.add(d); return render(); }
+    const show = at("a[data-showrun]");
+    if (show) { e.preventDefault && e.preventDefault(); state.run = +show.dataset.showrun; state.tab = "overview"; return render(); }
+    const th = at("th.sortable");
+    if (th) { const c = +th.dataset.col; state.sort = state.sort.col === c ? { col: c, dir: -state.sort.dir } : { col: c, dir: 1 }; return render(); }
+    const runRow = at("tr[data-run]");
+    if (runRow) { state.run = +runRow.dataset.run; return render(); }
+    const tr = at("tr[data-case]");
+    if (tr && !at("a")) {
+      const s = tr.dataset.suite ? D.suites.find(x => x.name === tr.dataset.suite) : suite();
+      state.suite = s.name; state.case[s.name] = tr.dataset.case;
+      if (state.tab === "overview" && tr.classList && tr.classList.contains("case")) {
+        const key = s.name + "\u0000" + tr.dataset.case;
+        state.open.has(key) ? state.open.delete(key) : state.open.add(key);
+      } else if (state.tab === "overview" || state.tab === "compare") state.tab = "case";
+      return render();
+    }
+  });
+  main.addEventListener("mousemove", e => { if (e.target.closest && e.target.closest("#plot")) hover(e); else unhover(); });
+  main.addEventListener("mouseleave", unhover);
+  let timer = null;
+  window.addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(render, 150); });
+}
+async function unpack() {
+  const bytes = Uint8Array.from(atob(PACKED), c => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return JSON.parse(await new Response(stream).text());
+}
+async function init() {
+  try { D = await unpack(); } catch (e) {
+    document.getElementById("main").innerHTML = `<p class="warn">This browser cannot unpack the results (DecompressionStream): ${esc(e)}</p>`;
+    return;
+  }
+  D.byRun = D.runs.map(() => []);
+  D.entries.forEach((e, i) => D.byRun[e.run].push(i));
+  for (const s of D.suites) {
+    s.present = new Set();
+    for (const byKey of Object.values(s.data)) for (const o of Object.values(byKey)) for (const e of Object.keys(o)) s.present.add(+e);
+    for (const o of Object.values(s.errors)) for (const e of Object.keys(o)) s.present.add(+e);
+  }
+  state.run = D.runs.length - 1;
+  for (let i = D.runs.length - 1; i >= 0; i--) if (!D.runs[i].quick) { state.run = i; break; }
+  state.suite = D.suites.length ? D.suites[0].name : "";
+  state.mode = D.byRun[state.run].length > 1 ? "rel" : "abs";
+  loadHash();
+  document.getElementById("title").textContent = `${D.project || ""} bench`;
+  document.getElementById("span").textContent = D.runs.length > 1 ? `${D.runs.length} runs, ${D.runs[0].date} to ${D.runs[D.runs.length - 1].date}` : `${D.runs[0].label} · ${D.runs[0].machine}`;
+  if (D.back) { const a = document.getElementById("back"); a.href = D.back; a.hidden = false; }
+  if (!D.suites.length) { document.getElementById("main").innerHTML = `<p class="note">No results.</p>`; return; }
+  wire();
+  render();
+}
+init();
+})();
+</script>
+</body>
+</html>

@@ -5,7 +5,8 @@
     nbench list                         the cases each suite would run
     nbench report DIR                   report.md and report.html again
     nbench diff BASE NEW                what changed between two runs
-    nbench history                      history.html of every run
+    nbench explore                      explorer.html: every run on one page
+    nbench import PATH...               runs of another machine or CI, merged
 
 The project's nbench_conf.py (or benchmarks/nbench_conf.py) defines what
 runs; see the README.
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from . import diff, report
 from .config import load
-from .report import history
+from .report import explorer
 from .runner import Run
 
 
@@ -51,6 +52,22 @@ def common(parser, variants=True):
         parser.add_argument("--min-time",
                             help="minimum time per case (0.1s, 500ms)")
         parser.add_argument("-r", "--repetitions", type=int)
+        parser.add_argument("--machine",
+                            help="the machine's name in results (default: "
+                                 "the config's, NBENCH_MACHINE, the host's)")
+        parser.add_argument("--tag", action="append", metavar="KEY=VALUE",
+                            help="a dimension of the run, to compare and "
+                                 "trend by (governor=performance)")
+
+
+def tags(items):
+    found = {}
+    for item in items or []:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            sys.exit(f"nbench: --tag KEY=VALUE, not {item!r}")
+        found[key] = value
+    return found
 
 
 def latest_of(config):
@@ -78,14 +95,15 @@ def command_run(args):
               filter=args.filter, suites=args.suite,
               repetitions=args.repetitions, min_time=args.min_time,
               serial=args.serial, cpus=args.cpus, out=args.out,
-              reference=args.reference, threshold=args.threshold)
+              reference=args.reference, threshold=args.threshold,
+              machine=args.machine, tags=tags(args.tag))
     document = run.execute()
     run.write(document)
     paths = report.write(run.out, document)
     for path in paths:
         print(path)
     if run.in_reports():
-        print(history.write(run.out.parent, config.name))
+        print(explorer.write_directory(run.out.parent, config.name))
     failed = has_errors(document)
     worse = False
     if baseline is not None:
@@ -114,7 +132,8 @@ def command_ab(args):
     run = Run(config, specs=variant_specs(args.variant), filter=pattern,
               suites=args.suite, repetitions=args.repetitions or 3,
               min_time=args.min_time, serial=True, cpus=args.cpus,
-              reference=args.reference,
+              reference=args.reference, machine=args.machine,
+              tags=tags(args.tag),
               out=Path(config.root) / config.cache / "ab" / "last")
     document = run.execute()
     run.write(document)
@@ -177,16 +196,31 @@ def command_report(args):
     return 0
 
 
-def command_history(args):
+def reports_of(args):
     if args.dir:
-        directory, project = args.dir, ""
-    else:
-        config = load(args.config)
-        directory, project = Path(config.root) / config.reports, config.name
-    out = history.write(directory, project, args.runs)
+        return args.dir, ""
+    config = load(args.config)
+    return Path(config.root) / config.reports, config.name
+
+
+def command_explore(args):
+    directory, project = reports_of(args)
+    out = explorer.write_directory(directory, project, args.runs)
     if out is None:
         sys.exit(f"nbench: no reports in {directory}")
     print(out)
+    return 0
+
+
+def command_import(args):
+    directory, project = reports_of(args)
+    made = explorer.import_runs(args.paths, directory)
+    for path in made:
+        print(f"imported {path}")
+    print(f"{len(made)} runs imported")
+    out = explorer.write_directory(directory, project)
+    if out:
+        print(out)
     return 0
 
 
@@ -254,14 +288,24 @@ def main(argv=None):
     again.add_argument("--threshold", type=float)
     again.set_defaults(handler=command_report)
 
-    past = sub.add_parser("history", help="history.html: every run of the "
-                                          "reports directory on one page")
-    common(past, variants=False)
-    past.add_argument("--dir", type=Path,
-                      help="the reports directory (default: the config's)")
-    past.add_argument("--runs", type=int,
-                      help="only the last this many runs")
-    past.set_defaults(handler=command_history)
+    explore = sub.add_parser("explore", help="explorer.html: every run of "
+                                             "the reports directory")
+    common(explore, variants=False)
+    explore.add_argument("--dir", type=Path,
+                         help="the reports directory (default: the config's)")
+    explore.add_argument("--runs", type=int,
+                         help="only the last this many runs")
+    explore.set_defaults(handler=command_explore)
+
+    merge = sub.add_parser("import", help="copy runs into the reports "
+                                          "directory: run directories, "
+                                          "results.json files or reports "
+                                          "directories")
+    common(merge, variants=False)
+    merge.add_argument("paths", nargs="+", type=Path)
+    merge.add_argument("--dir", type=Path,
+                       help="the reports directory (default: the config's)")
+    merge.set_defaults(handler=command_import)
 
     compare = sub.add_parser("diff", help="what changed between two runs")
     compare.add_argument("base", type=Path)

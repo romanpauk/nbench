@@ -3,9 +3,11 @@ the artifacts compared."""
 
 import datetime
 import hashlib
+import os
 import platform
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 
 from .topology import cpu_model
@@ -32,9 +34,21 @@ def describe(path):
     return {"sha256": digest, "package": package}
 
 
-def host_meta(root, host):
+def machine_name(configured=None):
+    """What the run calls its machine: --machine, the config's, NBENCH_MACHINE,
+    else the host's short name."""
+    return (configured or os.environ.get("NBENCH_MACHINE") or
+            platform.node().split(".")[0] or "unknown")
+
+
+def host_meta(root, host, machine=None, tags=None):
     now = datetime.datetime.now()
-    return {"date": f"{now:%Y-%m-%d %H:%M}", "stamp": f"{now:%Y-%m-%d-%H%M%S}",
+    branch = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    return {"id": uuid.uuid4().hex, "date": f"{now:%Y-%m-%d %H:%M}",
+            "stamp": f"{now:%Y-%m-%d-%H%M%S}",
+            "machine": machine_name(machine),
+            "branch": "" if branch == "HEAD" else branch,
+            "tags": dict(tags or {}),
             "commit": git(root, "rev-parse", "--short", "HEAD"),
             "dirty": bool(git(root, "status", "--porcelain",
                               "--untracked-files=no")),

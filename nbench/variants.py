@@ -57,6 +57,9 @@ class Variant:
     parse      {suite name: parser} replacing a suite's parser for this
                variant, for runners whose output differs
     resources  names no two running jobs share ({"gpu"})
+    dims       what the variant is, as dimensions the explorer compares and
+               trends by ({"allocator": "jemalloc", "compiler": "clang++"});
+               the matrix's keys and git:REF's ref are added
     requires   a command (a template, run with the variant's environment)
                that must succeed, or a callable returning true, for the
                variant to take part
@@ -65,9 +68,10 @@ class Variant:
 
     def __init__(self, name, *, env=None, artifact=None, prepare=(),
                  verify=None, parse=None, resources=(), requires=None,
-                 **subst):
+                 dims=None, **subst):
         self.name = self.base = name
         self.cell = {}
+        self.dims = {k: str(v) for k, v in (dims or {}).items()}
         self.env = dict(env or {})
         self.artifact = artifact
         self.prepare = (list(prepare) if isinstance(prepare, (list, tuple))
@@ -87,6 +91,7 @@ class Variant:
         """This variant in one cell of the config's matrix."""
         crossed = copy.copy(self)
         crossed.cell = dict(cell)
+        crossed.dims = {**self.dims, **{k: str(v) for k, v in cell.items()}}
         crossed.subst = {**self.subst, **cell}
         crossed.name = f"{self.base}[{','.join(map(str, cell.values()))}]"
         return crossed
@@ -224,11 +229,13 @@ def from_spec(name, value, factory, build):
     if value.startswith("git:"):
         steps = [worktree(value[4:])] + build
         variant = factory(name, "{build}" if build else "{tree}")
+        variant.dims.setdefault("ref", value[4:])
     elif value.startswith("cmake:"):
         options = shlex.split(value[6:])
         steps = [s.extended(options) for s in build if isinstance(s, CMake)]
         steps = steps or [cmake(options=options)]
         variant = factory(name, "{build}")
+        variant.dims.setdefault("options", value[6:])
     else:
         return factory(name, value)
     variant.prepare = steps + variant.prepare

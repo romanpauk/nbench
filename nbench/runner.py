@@ -59,7 +59,7 @@ class Run:
     def __init__(self, config, *, specs=(), quick=False, filter=None,
                  suites=None, repetitions=None, min_time=None, serial=False,
                  cpus=None, out=None, reference=None, threshold=None,
-                 verbose=True):
+                 machine=None, tags=None, verbose=True):
         self.config, self.root = config, Path(config.root)
         self.quick, self.serial, self.verbose = quick, serial, verbose
         self.repetitions = repetitions or (config.quick_repetitions if quick
@@ -71,7 +71,8 @@ class Run:
         self.cache = self.root / config.cache
         self.threshold = (config.threshold if threshold is None
                           else threshold)
-        self.meta = host_meta(self.root, self.host)
+        self.meta = host_meta(self.root, self.host,
+                              machine or config.machine, tags)
         self.out = Path(out) if out else (
             self.root / config.reports /
             f"{self.meta['stamp']}-{self.meta['commit'] or 'nogit'}"
@@ -460,8 +461,9 @@ class Run:
             "filter": self.filter.pattern if self.filter else "",
             "threshold": self.threshold,
             "variant_order": [v.name for v in self.variants],
-            "history": ("../history.html" if self.in_reports() else ""),
+            "explorer": self.in_reports(),
             "variants": {v.name: {"base": v.base, "cell": v.cell,
+                                  "dims": v.dims,
                                   "artifact": self.artifact(v),
                                   **describe(self.artifact(v)),
                                   "values": v.subst,
@@ -476,7 +478,7 @@ class Run:
 
     def in_reports(self):
         """Whether the report is one of the reports directory's, which
-        history.html covers."""
+        explorer.html covers."""
         reports = (self.root / self.config.reports).resolve()
         return self.out.resolve().parent == reports
 
