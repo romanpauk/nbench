@@ -176,6 +176,14 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
 - `s.operations(n)` per iteration or `s.total_operations(n)`; `s.add(name, n)`
   counts summed over threads and reported per operation; `s.counter(name, x)`
   values as they are; `s.fail("literal")`; `while (s.keep_running())`.
+- A case that starts threads of its own gives each an `nbench::Counters` and
+  adds what they counted with `s.add_counts(counts, faults)`, times itself with
+  `s.set_ns(ns)`, and names its argument with `nbench::arg_names{"threads"}`:
+  the case is then `name/threads:4`, which nbench reads to place it on enough
+  cores.
+- `NBENCH_CONTEXT` hooks run before `--list` too (silently): a program that
+  refuses an environment (a preloaded library that does not replace malloc)
+  lists no cases, which a variant's `requires` can test.
 - `nbench::Histogram` (buckets of eight per power of two) and `nbench::ticks()`
   for the latency of single calls: `h.report(s, "malloc", nbench::ticks_per_ns())`
   adds `malloc_p50_ns` … `malloc_max_ns`.

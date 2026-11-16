@@ -132,6 +132,22 @@ struct iterations {
   uint64_t n;
 };
 
+// Names of the arguments, in order: a named one shows as NAME:VALUE in the
+// case's name. A case that starts its own threads names their count
+// "threads", so that nbench places it on enough cores.
+struct arg_names {
+  const char *name[max_args] = {};
+  arg_names() = default;
+  arg_names(std::initializer_list<const char *> list) {
+    int n = 0;
+    for (const char *s : list) {
+      if (n < max_args) {
+        name[n++] = s;
+      }
+    }
+  }
+};
+
 class State;
 using Function = void (*)(State &);
 
@@ -140,6 +156,7 @@ struct Case {
   const char *name;
   args arguments;
   threads thread_counts;
+  arg_names names;
   bool explicit_threads = false;
   uint64_t fixed = 0;
   Case *next = nullptr;
@@ -158,6 +175,7 @@ private:
     explicit_threads = true;
   }
   void apply(const iterations &i) { fixed = i.n; }
+  void apply(const arg_names &n) { names = n; }
   void link();
 };
 
@@ -175,12 +193,17 @@ inline void Case::link() {
 
 // What the program reports about itself before a case runs, as
 // {"context": key, "value": text}: the variant's identity, for
-// Variant.verify. A hook that returns false stops the program.
+// Variant.verify. A hook that returns false stops the program, --list too,
+// so that a program that cannot run in an environment does not list cases.
 class Context {
 public:
-  explicit Context(bool as_json) : json(as_json) {}
+  enum Mode { quiet, text, json_lines };
+  explicit Context(Mode m) : mode(m) {}
   bool put(const char *key, const char *value) {
-    if (json) {
+    if (mode == quiet) {
+      return true;
+    }
+    if (mode == json_lines) {
       Line().str("context", key).str("value", value).emit();
     } else {
       platform::write_error(key, platform::length(key));
@@ -192,7 +215,7 @@ public:
   }
 
 private:
-  bool json;
+  Mode mode;
 };
 
 using ContextFunction = bool (*)(Context &);
@@ -251,6 +274,10 @@ struct Instance {
     if (row >= 0) {
       for (int i = 0; i < c->arguments.width[row]; ++i) {
         put("/");
+        if (c->names.name[i] != nullptr) {
+          put(c->names.name[i]);
+          put(":");
+        }
         number(c->arguments.row[row][i]);
       }
     }
@@ -437,6 +464,19 @@ public:
       run.values[k].value = value;
     }
     run.release();
+  }
+  // Counts of threads the case starts itself, each with Counters of its own,
+  // and their minor faults; an event one of them could not count (-1) is
+  // left out of the report.
+  void add_counts(const Counts &counts, int64_t more_faults) {
+    for (int k = 0; k < Counters::N; ++k) {
+      if (counts.value[k] < 0) {
+        run.missing[k].store(1);
+      } else {
+        run.totals[k].fetch_add(counts.value[k]);
+      }
+    }
+    run.faults.fetch_add(more_faults);
   }
   // This thread's own measure of its time; the run's time is then the
   // longest any thread set.
@@ -643,8 +683,8 @@ inline void usage() {
   platform::write_error(text, sizeof text - 1);
 }
 
-inline bool context(bool json) {
-  Context ctx(json);
+inline bool context(Context::Mode mode) {
+  Context ctx(mode);
   for (ContextHook *hook = first_hook; hook != nullptr; hook = hook->next) {
     if (!hook->function(ctx)) {
       return false;
@@ -776,6 +816,9 @@ inline int main(int argc, char **argv) {
     }
   }
   if (options.list) {
+    if (!detail::context(Context::quiet)) {
+      return 1;
+    }
     each_instance([](const Instance &instance) {
       char name[max_name];
       instance.name(name);
@@ -785,7 +828,7 @@ inline int main(int argc, char **argv) {
     });
     return 0;
   }
-  if (!detail::context(options.json)) {
+  if (!detail::context(options.json ? Context::json_lines : Context::text)) {
     return 1;
   }
   bool found = false, ok = true;

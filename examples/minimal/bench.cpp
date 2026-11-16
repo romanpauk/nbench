@@ -64,6 +64,55 @@ static void latency(nbench::State &s) {
 }
 NBENCH(latency, "latency", nbench::iterations{200000});
 
+// A case that starts threads of its own: their count is a named argument,
+// so the case is named own/threads:N and nbench places it on N cores; each
+// thread counts itself and the case adds the counts.
+struct Worker {
+  uint64_t iterations = 0;
+  nbench::Counts counts{};
+  int64_t faults = 0;
+  nbench::platform::Thread thread;
+};
+
+static void *work(void *argument) {
+  auto *worker = static_cast<Worker *>(argument);
+  nbench::Counters counters;
+  const int64_t faults = nbench::platform::minor_faults();
+  counters.start();
+  uint64_t x = 1;
+  for (uint64_t i = 0; i < worker->iterations; ++i) {
+    x = mix(x);
+    nbench::keep(x);
+  }
+  worker->counts = counters.stop();
+  worker->faults = nbench::platform::minor_faults() - faults;
+  return nullptr;
+}
+
+static void own(nbench::State &s) {
+  static Worker workers[8];
+  const auto n = static_cast<int>(s.arg(0));
+  uint64_t ns = 0;
+  for (auto _ : s) {
+    const uint64_t start = nbench::platform::now_ns();
+    for (int i = 0; i < n; ++i) {
+      workers[i].iterations = 1000;
+      if (!workers[i].thread.start(work, &workers[i])) {
+        s.fail("cannot start a thread");
+        return;
+      }
+    }
+    for (int i = 0; i < n; ++i) {
+      workers[i].thread.join();
+      s.add_counts(workers[i].counts, workers[i].faults);
+    }
+    ns += nbench::platform::now_ns() - start;
+  }
+  s.set_ns(ns);
+  s.operations(static_cast<uint64_t>(n) * 1000);
+}
+NBENCH(own, "own", nbench::args{{2}, {4}}, nbench::arg_names{"threads"});
+
 NBENCH_CONTEXT(+[](nbench::Context &c) { return c.put("example", "minimal"); });
 
 NBENCH_MAIN();
