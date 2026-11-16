@@ -113,12 +113,16 @@ export function Num(props: {
   const rel = r === undefined ? null : props.pct ? (r === Infinity ? "∞" : pct(r === null ? null : r - 1)) : ratioText(r);
   const h = props.isBase || r === undefined ? { class: "num" } : heat(r, props.better, props.tol);
   let body;
-  if (props.isBase) body = show === "rel" && !props.pct && props.value !== null ? "1×" : value;
+  // the compared-with one is 1× of itself (a change table's earlier run keeps its value)
+  const one = props.isBase && !props.pct && props.value !== null;
+  if (one && show === "rel") body = "1×";
+  else if (one && show === "both") body = <><span class="v">{value}</span><span class="r">1×</span></>;
+  else if (props.isBase) body = value;
   else if (rel === null) body = value;
   else if (show === "abs") body = value;
   else if (show === "rel") body = rel;
   else body = <><span class="v">{value}</span><span class="r">{rel}</span></>;
-  const cls = `${h.class}${show === "both" && rel !== null ? " both" : ""}${props.isBase ? " ref" : ""}${props.strong ? " best" : ""}`;
+  const cls = `${h.class}${show === "both" && (rel !== null || one) ? " both" : ""}${props.isBase ? " ref" : ""}${props.strong ? " best" : ""}`;
   const title = props.title ?? (show === "rel" ? value : show === "abs" && rel !== null && !props.isBase ? rel : undefined);
   const Tag = props.as ?? "td";
   return <Tag class={cls} style={h.style} title={title}>{body}</Tag>;

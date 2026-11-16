@@ -40,6 +40,7 @@ for (const name of readdirSync(FIXTURES).filter(f => f.endsWith(".b64")).map(f =
     const values = p.getByRole("group", { name: "Values" });
     if (await p.locator("table.metrics th.variant").count() > 1) {
       await expect(p.locator("table.metrics td.both").first()).toBeVisible();
+      await expect(p.locator("table.metrics td.ref.both .r").first()).toHaveText("1×");
       await values.getByRole("button", { name: "Relative" }).click();
       await expect(p.locator("table.metrics td.both")).toHaveCount(0);
       await expect(p.locator("table.metrics td.num", { hasText: "×" }).first()).toBeVisible();
