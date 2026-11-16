@@ -299,6 +299,22 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(diff.pairs(before, after, [("one", "two")]),
                          [("one", "two")])
 
+        # both runs on one history page, a value per run
+        from nbench.report import history
+        (self.dir / "latest").symlink_to("r2")
+        out = history.write(self.dir, "test")
+        data = history.collect(history.runs(self.dir))
+        self.assertEqual([r["id"] for r in data["runs"]], ["r1", "r2"])
+        work = next(s for s in data["suites"] if s["name"] == "work")
+        self.assertEqual(work["data"]["n3"]["one"]["work"], [3, 3])
+        compile_ = next(s for s in data["suites"] if s["name"] == "compile")
+        self.assertNotIn("repetitions", compile_["keys"])
+        if shutil.which("node"):
+            check = subprocess.run(["node", str(ROOT / "tests" /
+                                                "history_check.js"), str(out)],
+                                   capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout)
+
     def test_verify_and_variants(self):
         code, out, err = self.nbench("list", "-C", str(self.config),
                                      "-v", "solo=3")

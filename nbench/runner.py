@@ -460,6 +460,7 @@ class Run:
             "filter": self.filter.pattern if self.filter else "",
             "threshold": self.threshold,
             "variant_order": [v.name for v in self.variants],
+            "history": ("../history.html" if self.in_reports() else ""),
             "variants": {v.name: {"base": v.base, "cell": v.cell,
                                   "artifact": self.artifact(v),
                                   **describe(self.artifact(v)),
@@ -472,6 +473,12 @@ class Run:
                 "metrics": metrics.describe(keys), "suites": suites,
                 "views": views, "disagreements": disagreed,
                 "skipped": self.skipped}
+
+    def in_reports(self):
+        """Whether the report is one of the reports directory's, which
+        history.html covers."""
+        reports = (self.root / self.config.reports).resolve()
+        return self.out.resolve().parent == reports
 
     def artifact(self, variant):
         if not variant.artifact:

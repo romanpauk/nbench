@@ -5,6 +5,7 @@
     nbench list                         the cases each suite would run
     nbench report DIR                   report.md and report.html again
     nbench diff BASE NEW                what changed between two runs
+    nbench history                      history.html of every run
 
 The project's nbench_conf.py (or benchmarks/nbench_conf.py) defines what
 runs; see the README.
@@ -18,6 +19,7 @@ from pathlib import Path
 
 from . import diff, report
 from .config import load
+from .report import history
 from .runner import Run
 
 
@@ -82,6 +84,8 @@ def command_run(args):
     paths = report.write(run.out, document)
     for path in paths:
         print(path)
+    if run.in_reports():
+        print(history.write(run.out.parent, config.name))
     failed = has_errors(document)
     worse = False
     if baseline is not None:
@@ -173,6 +177,19 @@ def command_report(args):
     return 0
 
 
+def command_history(args):
+    if args.dir:
+        directory, project = args.dir, ""
+    else:
+        config = load(args.config)
+        directory, project = Path(config.root) / config.reports, config.name
+    out = history.write(directory, project, args.runs)
+    if out is None:
+        sys.exit(f"nbench: no reports in {directory}")
+    print(out)
+    return 0
+
+
 def command_diff(args):
     before, after = report.load(args.base), report.load(args.new)
     mapping = diff.parse_mapping(args.pair)
@@ -236,6 +253,15 @@ def main(argv=None):
     again.add_argument("dir", type=Path)
     again.add_argument("--threshold", type=float)
     again.set_defaults(handler=command_report)
+
+    past = sub.add_parser("history", help="history.html: every run of the "
+                                          "reports directory on one page")
+    common(past, variants=False)
+    past.add_argument("--dir", type=Path,
+                      help="the reports directory (default: the config's)")
+    past.add_argument("--runs", type=int,
+                      help="only the last this many runs")
+    past.set_defaults(handler=command_history)
 
     compare = sub.add_parser("diff", help="what changed between two runs")
     compare.add_argument("base", type=Path)

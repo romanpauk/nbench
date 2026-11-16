@@ -4,16 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>__TITLE__</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
 /* A sticky control bar over tabbed tables; numbers in mono, heat from one
-   diverging pair (better or worse than the reference variant). */
+   diverging pair (better or worse than the reference variant). System fonts
+   only: the page loads nothing from the network, so it opens at once
+   offline or on a slow connection. */
 :root {
   --bg: #f4f6f8; --surface: #ffffff; --ink: #18212b; --muted: #596574;
   --line: #dce1e7; --accent: #0a6c75; --accent-ink: #ffffff;
   --good: #1c7d4d; --bad: #b8371f; --soft: #eaeef2;
-  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -104,6 +105,7 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; paddi
 <header class="top">
   <h1 id="title"></h1>
   <div class="sub" id="hostline"></div>
+  <a class="sub" id="history" hidden>history of every run</a>
 </header>
 <div class="bar" role="toolbar" aria-label="Report controls">
   <div class="field"><label for="ref">Reference</label><select id="ref"></select></div>
@@ -381,6 +383,11 @@ function init() {
   load();
   const m = META;
   document.getElementById("title").textContent = `${m.project || ""} bench`;
+  if (m.history) {
+    const link = document.getElementById("history");
+    link.href = m.history;
+    link.hidden = false;
+  }
   document.getElementById("hostline").textContent = [m.date, m.commit ? `commit ${m.commit}${m.dirty ? "+" : ""}` : "", m.cpu].filter(Boolean).join(" · ");
   const ref = document.getElementById("ref");
   ref.innerHTML = VARIANTS.map(v => `<option ${v === state.ref ? "selected" : ""}>${esc(v)}</option>`).join("");

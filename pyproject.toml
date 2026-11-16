@@ -17,4 +17,4 @@ nbench = "nbench.cli:main"
 packages = ["nbench", "nbench.report"]
 
 [tool.setuptools.package-data]
-"nbench.report" = ["page.html"]
+"nbench.report" = ["page.html", "history.html"]

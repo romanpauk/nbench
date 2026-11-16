@@ -133,6 +133,14 @@ another variant's by more than the threshold and its own noise, with the
 counters where it spends more), every suite by group and metric section, scaling
 over `threads:N`, views, disagreements, noisy cases, failures and skipped cases.
 
+`history.html` in the reports directory, rewritten after every run (or by
+`nbench history`), puts every run on one page: a metric of a case over the
+runs, a line per variant, and a table of every case over the runs that colors
+a value that moved past the metric's noise since the case's previous run.
+Values can be absolute or relative to the reference variant of each run, which
+cancels most of a host's drift between sessions. Each report links to it. The
+pages load nothing from the network.
+
 `nbench run --baseline latest` (or a report directory) lists what changed past
 each metric's noise since then; `--fail-on error|regression` sets the exit status
 for CI. `nbench diff A B [--pair OLD=NEW]` does the same for two reports.
