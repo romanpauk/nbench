@@ -126,6 +126,8 @@ tr.on td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .params span { font: 12px var(--mono); background: var(--soft); border-radius: 10px; padding: 2px 8px; }
 tr.section td { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: var(--soft); padding: 4px 10px; }
 table.metrics tr.on td:not(.heat) { background: var(--soft); }
+table.metrics { table-layout: fixed; width: 100%; min-width: 0; }
+table.metrics td, table.metrics th { overflow: hidden; text-overflow: ellipsis; }
 table.metrics th.variant { text-align: center; border-left: 1px solid var(--line); }
 table.metrics td.first { border-left: 1px solid var(--line); }
 h3.sub { margin: 16px 0 6px; font-size: 13px; font-weight: 600; }

@@ -173,7 +173,9 @@ function MetricTable({ v, c }: { v: View; c: number }) {
   const isRef = (e: number) => m.reference(e) === e || m.reference(e) === null;
   let section = "";
   return (
-    <div class="scroll"><table class="metrics">
+    <div class="scroll"><table class="metrics" style={`min-width:${labelWidth(s) + 18 * entries.length}ch`}>
+      {/* widths from the suite, not the case: moving between cases keeps the columns still */}
+      <colgroup><col style={`width:${labelWidth(s)}ch`} />{entries.map(e => <col key={e} />)}</colgroup>
       <thead><tr><th>metric</th>{entries.map(e => <th key={e} class="plain variant">{m.label(e)}{isRef(e) && entries.length > 1 ? <span class="muted"> (reference)</span> : null}</th>)}</tr></thead>
       <tbody>{keys.flatMap(k => {
         const def = s.metric(k), vals = entries.map(e => s.value(c, k, e)), tol = tolerance(m, s, k, run);
@@ -201,6 +203,11 @@ function MetricTable({ v, c }: { v: View; c: number }) {
       })}</tbody>
     </table></div>
   );
+}
+
+/** The width of a suite's metric names with their units, in characters. */
+function labelWidth(s: Suite): number {
+  return Math.min(40, Math.max(12, ...s.shown.map(k => { const d = s.metric(k); return d.label.length + (d.unit ? d.unit.length + 1 : 0); })) + 4);
 }
 
 /** The repetitions of the chosen metric under each variant. */

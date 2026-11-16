@@ -81,3 +81,17 @@ test("dark mode", async ({ browser }) => {
   await shot(p, "example-dark-case");
   await context.close();
 });
+
+test("the case table keeps its columns from case to case", async ({ page: p }) => {
+  await p.goto(page("nalloc") + "#tab=cases");
+  const cases = p.locator("nav.nav button.case");
+  const columns = async () => (await p.locator("table.metrics thead th").evaluateAll(ths => ths.map(th => Math.round(th.getBoundingClientRect().left))));
+  await cases.nth(0).click();
+  await expect(p.locator("table.metrics")).toBeVisible();
+  const before = await columns();
+  for (const i of [1, 2, 3]) {
+    await cases.nth(i).click();
+    await expect(cases.nth(i)).toHaveAttribute("aria-current", "true");
+    expect(await columns()).toEqual(before);
+  }
+});
