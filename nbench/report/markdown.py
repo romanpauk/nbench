@@ -122,6 +122,9 @@ class Reading:
                 value, who = (min(rivals) if better == "lower"
                               else max(rivals))
                 theirs = by_variant[who]
+                if abs(ours[primary] - value) <= (
+                        self.metric(primary, suite)["abs_tol"] or 0):
+                    continue  # less than the metric resolves
                 worse = worse_by(ours[primary], value, better)
                 noise = max(self.threshold, floor,
                             ours.get(primary + "_noise", 0))

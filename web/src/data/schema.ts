@@ -1,0 +1,104 @@
+// The packed dataset, as nbench/report/dataset.py writes it (schema 2).
+
+export interface MetricDef {
+  label: string;
+  unit: string;
+  better: "lower" | "higher" | null;
+  section: string;
+  noise: number | null;
+  abs_tol: number;
+  explain: number | null;
+  order?: number;
+}
+
+export interface VariantInfo {
+  artifact: string;
+  sha256: string;
+  package: string;
+  values: Record<string, string>;
+}
+
+export interface Run {
+  id: string;
+  label: string;
+  date: string;
+  commit: string;
+  dirty: boolean;
+  branch: string;
+  machine: string;
+  cpu: string;
+  kernel: string;
+  cpus: string;
+  quick: boolean;
+  filter: string;
+  tags: Record<string, string>;
+  reference: string;
+  threshold: number;
+  repetitions: number | null;
+  min_time: string | null;
+  serial: boolean;
+  href: string;
+  variants: Record<string, VariantInfo>;
+  order: string[];
+}
+
+/** A variant in a run, with its dimensions. */
+export interface Entry {
+  run: number;
+  name: string;
+  dims: Record<string, string>;
+}
+
+export interface Blob {
+  blob: number;
+}
+
+export interface RawSuite {
+  name: string;
+  title: string;
+  description: string;
+  kind: string;
+  primary: string | null;
+  cases: string[];
+  groups: string[];
+  threads: number[];
+  params: Record<string, string>[];
+  /** the entries of the suite's columns */
+  entries: number[];
+  metrics: Record<string, MetricDef>;
+  keys: string[];
+  /** per key: cases × entries, NaN where there is none */
+  values: Record<string, Blob | Float64Array>;
+  /** per key: offsets (cases × entries + 1) into every repetition */
+  reps: Record<string, { offsets: Blob | Int32Array; values: Blob | Float64Array }>;
+  /** [case, column, message] */
+  errors: [number, number, string][];
+}
+
+export interface Gap {
+  run: number;
+  suite: string;
+  case: string;
+  ratio: number | null;
+  ref: number;
+  who: number;
+  ours: number;
+  theirs: number;
+  reasons: string[];
+}
+
+export interface Dataset {
+  schema: number;
+  project: string;
+  back: string;
+  runs: Run[];
+  entries: Entry[];
+  dims: string[];
+  run_dims: string[];
+  metrics: Record<string, MetricDef>;
+  suites: RawSuite[];
+  gaps: Gap[];
+  disagreements: { run: number; suite: string; case: string; key: string; values: Record<string, number[]> }[];
+  skipped: { run: number; suite: string; case: string; variant: string; reason: string }[];
+  blobs?: { offset: number; length: number; type: "f64" | "i32" }[];
+}

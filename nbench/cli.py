@@ -7,6 +7,7 @@
     nbench diff BASE NEW                what changed between two runs
     nbench explore                      explorer.html: every run on one page
     nbench import PATH...               runs of another machine or CI, merged
+    nbench export PATH -o FILE          the explorer's packed data (web/fixtures)
 
 The project's nbench_conf.py (or benchmarks/nbench_conf.py) defines what
 runs; see the README.
@@ -224,6 +225,15 @@ def command_import(args):
     return 0
 
 
+def command_export(args):
+    packed = explorer.export(args.path, args.runs)
+    if packed is None:
+        sys.exit(f"nbench: no runs in {args.path}")
+    args.out.write_text(packed)
+    print(f"{args.out}: {len(packed)} bytes")
+    return 0
+
+
 def command_diff(args):
     before, after = report.load(args.base), report.load(args.new)
     mapping = diff.parse_mapping(args.pair)
@@ -306,6 +316,13 @@ def main(argv=None):
     merge.add_argument("--dir", type=Path,
                        help="the reports directory (default: the config's)")
     merge.set_defaults(handler=command_import)
+
+    packed = sub.add_parser("export", help="the explorer's packed data of a "
+                                           "run or a reports directory")
+    packed.add_argument("path", type=Path)
+    packed.add_argument("-o", "--out", type=Path, required=True)
+    packed.add_argument("--runs", type=int, help="only the last this many")
+    packed.set_defaults(handler=command_export)
 
     compare = sub.add_parser("diff", help="what changed between two runs")
     compare.add_argument("base", type=Path)

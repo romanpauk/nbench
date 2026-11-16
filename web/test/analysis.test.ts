@@ -1,0 +1,119 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { unpack } from "../src/data/load";
+import { Model } from "../src/data/model";
+import type { Dataset } from "../src/data/schema";
+import { along, pivot, varying } from "../src/analysis/compare";
+import { changes } from "../src/analysis/changes";
+import { explain } from "../src/analysis/explain";
+import { FlagIndex } from "../src/analysis/flags";
+import { band } from "../src/analysis/noise";
+
+const FIXTURES = new URL("../public/fixtures/", import.meta.url);
+const load = async (name: string) => new Model(await unpack(readFileSync(new URL(name, FIXTURES), "utf8")));
+
+/** A dataset of one suite, two runs of two variants, by hand. */
+function small(values: Record<string, number[]>, reps?: Record<string, number[][]>): Model {
+  const run = (i: number) => ({ id: `r${i}`, label: `run ${i}`, date: `2026-11-1${i} 10:00`, commit: `c${i}`, dirty: false, branch: "main",
+    machine: "box", cpu: "", kernel: "", cpus: "", quick: false, filter: "", tags: {}, reference: "a", threshold: 0.03,
+    repetitions: 3, min_time: "0.1s", serial: false, href: "", variants: {}, order: ["a", "b"] });
+  const entries = [0, 1].flatMap(r => ["a", "b"].map(n => ({ run: r, name: n, dims: { variant: n, machine: "box", branch: "main", commit: `c${r}` } })));
+  const cells = 4; // one case, four entries
+  const data: Dataset = {
+    schema: 2, project: "t", back: "", runs: [run(0), run(1)], entries, dims: ["variant", "machine", "branch", "commit"],
+    run_dims: ["machine", "branch", "commit"], metrics: {}, gaps: [], disagreements: [], skipped: [],
+    suites: [{ name: "s", title: "S", description: "", kind: "native", primary: "ns_per_op", cases: ["x"], groups: ["x"], threads: [1],
+      params: [{ size: "16" }], entries: [0, 1, 2, 3], keys: Object.keys(values),
+      metrics: { ns_per_op: { label: "Time", unit: "ns/op", better: "lower", section: "time", noise: 0.03, abs_tol: 0, explain: null },
+        instructions: { label: "Instructions", unit: "/op", better: "lower", section: "cpu", noise: 0.01, abs_tol: 0, explain: 2 },
+        cycles: { label: "Cycles", unit: "/op", better: "lower", section: "cpu", noise: 0.03, abs_tol: 0, explain: 2 } },
+      values: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Float64Array.from(v.slice(0, cells))])),
+      reps: Object.fromEntries(Object.entries(reps ?? {}).map(([k, rs]) => {
+        const offsets = [0]; const flat: number[] = [];
+        for (const r of rs) { flat.push(...r); offsets.push(flat.length); }
+        return [k, { offsets: Int32Array.from(offsets), values: Float64Array.from(flat) }];
+      })), errors: [] }],
+  };
+  return new Model(data);
+}
+
+describe("fixtures", () => {
+  for (const name of readdirSync(FIXTURES).filter(f => f.endsWith(".b64"))) {
+    it(`${name} unpacks into suites with values`, async () => {
+      const m = await load(name);
+      expect(m.suites.length).toBeGreaterThan(0);
+      for (const s of m.suites) {
+        expect(s.cases.length).toBe(s.params.length);
+        const run = m.runs.length - 1;
+        const entries = m.entriesOf(s, run);
+        if (!entries.length) continue;
+        expect(s.cases.some((_, c) => s.ran(c, entries))).toBe(true);
+      }
+    });
+  }
+
+  it("keeps sub-cases, parameters and repetitions", async () => {
+    const m = await load("single.b64");
+    const latency = m.suite("latency")!;
+    const mix = latency.index("latency/mix");
+    expect(mix).toBeGreaterThanOrEqual(0);
+    expect(latency.value(mix, "p50_ns", m.entriesOf(latency, 0)[0])).toBeGreaterThan(0);
+    const work = m.suite("work")!;
+    expect(work.params[work.index("sum/4096")]).toEqual({ workload: "sum", words: "4096" });
+    expect(work.varying).toContain("words");
+  });
+
+  it("pivots by machine across runs, holding the variant", async () => {
+    const m = await load("example.b64");
+    const s = m.suite("cases") ?? m.suites[0];
+    const entries = m.entries.map((_, i) => i).filter(e => s.has(e));
+    expect(varying(m, entries)).toContain("machine");
+    const p = pivot(m, s, s.primary!, entries, "machine", m.runs[0].machine, new Set(["variant"]), "norm");
+    expect(p.rows.length).toBeGreaterThan(0);
+    expect(p.machines).toBeGreaterThan(1);
+  });
+
+  it("flags the gaps report.md lists", async () => {
+    const m = await load("nalloc.b64");
+    const run = m.runs.length - 1, flags = new FlagIndex(m, run, m.previous(run));
+    for (const g of m.gapsOf(run)) expect(flags.of(m.suite(g.suite)!, m.suite(g.suite)!.index(g.case)).gap).toBe(true);
+  });
+});
+
+describe("analysis", () => {
+  it("finds changes past the noise, by variant", () => {
+    // entries: run 0 a, run 0 b, run 1 a, run 1 b
+    const m = small({ ns_per_op: [10, 12, 10.1, 15], instructions: [50, 60, 50, 60] });
+    const s = m.suites[0];
+    const found = changes(m, s, 0, 1, 0);
+    expect(found.map(f => [m.label(f.entry), f.key, f.verdict])).toEqual([["b", "ns_per_op", "worse"]]);
+  });
+
+  it("tells code from layout from the host", () => {
+    const code = small({ ns_per_op: [10, 0, 12, 0], instructions: [50, 0, 60, 0], cycles: [30, 0, 36, 0] });
+    expect(explain(code, code.suites[0], 0, 0, 2, "ns_per_op").cause).toBe("code");
+    const layout = small({ ns_per_op: [10, 0, 12, 0], instructions: [50, 0, 50, 0], cycles: [30, 0, 36, 0] });
+    expect(explain(layout, layout.suites[0], 0, 0, 2, "ns_per_op").cause).toBe("layout");
+    const host = small({ ns_per_op: [10, 0, 12, 0], instructions: [50, 0, 50, 0], cycles: [30, 0, 30, 0] });
+    const why = explain(host, host.suites[0], 0, 0, 2, "ns_per_op");
+    expect(why.cause).toBe("host");
+    expect(why.lines[0]).toContain("+20%");
+  });
+
+  it("keeps every repetition of a value", () => {
+    const m = small({ ns_per_op: [10, 12, 10, 12] }, { ns_per_op: [[10, 11, 13], [12, 12.5], [], [12]] });
+    expect(Array.from(m.suites[0].reps(0, "ns_per_op", 0)!)).toEqual([10, 11, 13]);
+    expect(m.suites[0].reps(0, "ns_per_op", 2)).toBeNull();
+  });
+
+  it("marks a step out of the noise band", () => {
+    const b = band([10, 10.1, 9.9, 10, 12, 12.1], [0.01, 0.01, 0.01, 0.01, 0.01, 0.01], 0.03, 0, "lower");
+    expect(b.lo[0]).toBeNull();
+    expect(b.steps.map(x => [x.at, x.dir, x.worse])).toEqual([[4, "up", true], [5, "up", true]]);
+  });
+
+  it("lays cases along a parameter", () => {
+    const m = small({ ns_per_op: [1, 1, 1, 1] });
+    expect(along(m.suites[0], "size").values).toEqual(["16"]);
+  });
+});

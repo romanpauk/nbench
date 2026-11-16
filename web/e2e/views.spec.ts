@@ -1,0 +1,70 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+
+const TEMPLATE = new URL("../../nbench/report/explorer.html", import.meta.url);
+const FIXTURES = new URL("../public/fixtures/", import.meta.url);
+const SCREENS = new URL("./screens/", import.meta.url);
+mkdirSync(SCREENS, { recursive: true });
+
+/** A page as nbench writes it: the template with a fixture's data. */
+function page(name: string): string {
+  const html = readFileSync(TEMPLATE, "utf8").replace("__NBENCH_TITLE__", `${name} bench`)
+    .replace("__NBENCH_DATA__", readFileSync(new URL(`${name}.b64`, FIXTURES), "utf8"));
+  const out = new URL(`./pages/${name}.html`, import.meta.url);
+  mkdirSync(new URL("./pages/", import.meta.url), { recursive: true });
+  writeFileSync(out, html);
+  return out.href;
+}
+
+async function shot(p: Page, name: string) {
+  await p.screenshot({ path: new URL(`${name}.png`, SCREENS).pathname, fullPage: true });
+}
+
+for (const name of readdirSync(FIXTURES).filter(f => f.endsWith(".b64")).map(f => f.replace(/\.b64$/, ""))) {
+  test(`${name}: every view renders`, async ({ page: p }) => {
+    const errors: string[] = [];
+    p.on("pageerror", e => errors.push(String(e)));
+    p.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await p.goto(page(name));
+    await expect(p.locator("main .panel").first()).toBeVisible();
+    await shot(p, `${name}-1-overview`);
+
+    await p.getByRole("tab", { name: "Cases" }).click();
+    await expect(p.locator("nav.nav")).toBeVisible();
+    await shot(p, `${name}-2-suite`);
+    const first = p.locator("nav.nav button.case").first();
+    await first.click();
+    await expect(p.locator(".cards")).toBeVisible();
+    await shot(p, `${name}-3-case`);
+    const plot = p.locator(".panel .plot svg").first();
+    if (await plot.count()) {
+      await plot.scrollIntoViewIfNeeded();
+      const box = (await plot.boundingBox())!;
+      await p.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
+      // the point's detail: what changed from the run before, and why
+      await expect(p.locator(".verdict").or(p.getByText("The first run of this case"))).toBeVisible();
+      await shot(p, `${name}-4-point`);
+    }
+    // j moves to the next case
+    await p.keyboard.press("j");
+    await expect(p.locator('nav.nav button.case[aria-current="true"]')).toHaveCount(1);
+
+    await p.getByRole("tab", { name: "Compare" }).click();
+    await shot(p, `${name}-5-compare`);
+    await p.getByRole("tab", { name: "Runs" }).click();
+    await shot(p, `${name}-6-runs`);
+    // back returns to where it was
+    await p.goBack();
+    await expect(p.getByRole("tab", { name: "Compare" })).toHaveAttribute("aria-selected", "true");
+    expect(errors).toEqual([]);
+  });
+}
+
+test("dark mode", async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: "dark", viewport: { width: 1400, height: 900 } });
+  const p = await context.newPage();
+  await p.goto(page("example") + "#tab=cases&suite=cases&case=hash");
+  await expect(p.locator(".cards")).toBeVisible();
+  await shot(p, "example-dark-case");
+  await context.close();
+});

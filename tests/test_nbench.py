@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,14 @@ from nbench.metrics import Metrics
 from nbench.variants import Missing, expand, from_spec, plain
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def packed_data(page):
+    """The dataset in an explorer page."""
+    from nbench.report import dataset
+    found = re.search(r'<script id="nbench-data" type="text/plain">([^<]*)',
+                      page)
+    return dataset.unpack(found.group(1))
 
 
 class Expand(unittest.TestCase):
@@ -310,14 +319,13 @@ class EndToEnd(unittest.TestCase):
                         "## Disagreements", "## costs"):
             self.assertIn(heading, report)
         page = (self.dir / "r1" / "report.html").read_text()
-        self.assertIn("const PACKED", page)
+        self.assertNotIn("__NBENCH_DATA__", page)
         self.assertNotIn("https://", page)
-        if shutil.which("node"):
-            check = subprocess.run(["node", str(ROOT / "tests" /
-                                                "explorer_check.js"),
-                                    str(self.dir / "r1" / "report.html")],
-                                   capture_output=True, text=True)
-            self.assertEqual(check.returncode, 0, check.stdout)
+        data = packed_data(page)
+        self.assertEqual([r["href"] for r in data["runs"]], ["./"])
+        self.assertEqual({s["name"] for s in data["suites"]} - {"cases"},
+                         {"work", "same", "compile", "operations", "phases",
+                          "costs"})
 
         # the same run again differs in nothing past its noise
         self.nbench("run", "-C", str(self.config), "--out",
@@ -349,7 +357,8 @@ class EndToEnd(unittest.TestCase):
         code, out, _ = self.nbench("import", "--dir", str(reports),
                                    str(self.dir))
         self.assertIn("0 runs imported", out)
-        data = explorer.collect(explorer.runs(reports))
+        page = (reports / "explorer.html").read_text()
+        data = packed_data(page)
         self.assertEqual([r["href"] for r in data["runs"]], ["r1/", "r2/"])
         self.assertEqual([(e["run"], e["name"], e["dims"]["machine"])
                           for e in data["entries"]][2:],
@@ -358,17 +367,17 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("governor", data["run_dims"])
         self.assertNotIn("variant", data["run_dims"])
         work = next(s for s in data["suites"] if s["name"] == "work")
-        self.assertEqual(work["data"]["n3"]["work"], {0: 3, 1: 6, 2: 3, 3: 6})
+        # cases × entries, NaN where an entry has none
+        cell = {(c, e): v for i, v in enumerate(work["values"]["work"])
+                for c, e in [divmod(i, len(work["entries"]))]}
+        n3 = work["cases"].index("n3")
+        self.assertEqual([cell[(n3, i)] for i in range(4)], [3, 6, 3, 6])
+        self.assertEqual(work["entries"], [0, 1, 2, 3])
+        reps = work["reps"]["work"]
+        self.assertEqual(reps["values"][reps["offsets"][n3 * 4]:
+                                        reps["offsets"][n3 * 4 + 1]], [3, 3])
         compile_ = next(s for s in data["suites"] if s["name"] == "compile")
         self.assertNotIn("object/code_median", compile_["keys"])
-        page = reports / "explorer.html"
-        self.assertTrue(page.exists())
-        if shutil.which("node"):
-            check = subprocess.run(["node", str(ROOT / "tests" /
-                                                "explorer_check.js"),
-                                    str(page)],
-                                   capture_output=True, text=True)
-            self.assertEqual(check.returncode, 0, check.stdout)
 
     def test_verify_and_variants(self):
         code, out, err = self.nbench("list", "-C", str(self.config),

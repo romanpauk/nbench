@@ -166,30 +166,36 @@ a run, with **dimensions**: the run's `machine` (`--machine NAME`, the config's
 `machine`, `NBENCH_MACHINE`, else the host's short name), `branch`, `commit` and
 tags (`--tag governor=performance`), and the variant's name (`variant`), its
 matrix cell (`compiler=clang++`) and its own `Variant(dims={...})`; `git:REF`
-adds `ref`. The bar above the tabs picks the run, suite, metric and case filter,
-and the scope: machine, branch, the last N runs, quick runs.
+adds `ref`. The bar above the tabs picks the run, the run it is compared with
+(by default the one before it), and the scope: machine, branch, the last N
+runs, quick runs.
 
-- **Overview**: one run as the report shows it: the gaps, geometric means
-  against the reference, every case of a suite with every metric.
+- **Overview**: one run: each suite's geometric means against the reference,
+  the gaps (as many as there are, by suite and ratio), what changed past its
+  noise since the run compared with, unsteady cases and failures.
+- **Cases**: the suites and their cases on the left. A suite shows a metric of
+  every case under every variant, and a curve along a case parameter (time
+  along `threads` is scaling). A case shows every metric with each repetition,
+  and a metric over the runs: each run's best, the range of its repetitions,
+  and a band of the earlier runs give or take their noise, with the steps out of
+  it marked. A run on the trend shows what changed from the run before it,
+  whether the counters moved with the time (the code or the host), and the
+  `nbench ab` command that settles it.
 - **Compare**: any dimension, against a baseline value, with the others held
   equal: compilers in one checkout, machines, branches, allocators, or a case
-  parameter (`case size`, `case implementation`). By default
-  what the variant is is held equal and what the run is (machine, branch,
-  commit, tags) is not; each is a chip to switch. For each combination it takes
-  the latest run of each value, and gives values absolute, relative to the
-  baseline, or each relative to the reference of its own run first, which is
-  how times of different sessions and machines compare at all (the page says so
-  when the values come from more than one).
-- **Trend**: a metric of a case over the runs, a line per value of a dimension,
-  and every case over the runs as a table that colors a move past the metric's
-  noise; or a metric along a case parameter in one run, a line per variant
-  (time along `threads` is scaling, along `size` a curve).
-- **Case**: one case with every metric in the chosen run, and over the runs.
+  parameter (`case size`, `case implementation`). By default what the variant
+  is is held equal and what the run is (machine, branch, commit, tags) is not;
+  each is a chip to switch. For each combination it takes the latest run of
+  each value, and gives values absolute, relative to the baseline, or each
+  relative to the reference of its own run first, which is how times of
+  different sessions and machines compare at all (the page says so when the
+  values come from more than one).
 - **Runs**: every run with its dimensions, its variants and its failures.
 
 The view is in the address (`#tab=compare&dim=compiler&...`), so a link shows it.
-The results are packed in the page (gzip, unpacked by the browser), and it loads
-nothing from the network. `nbench import PATH...` copies runs into the reports
+The results are packed in the page (columns of numbers, gzip, unpacked by the
+browser), and it loads nothing from the network. `nbench export -o FILE` writes
+the packed results alone. `nbench import PATH...` copies runs into the reports
 directory: run directories, `results.json` files, or another reports directory
 (another machine's, a CI artifact's), each once by its id, and rewrites the
 explorer.
@@ -291,4 +297,24 @@ python3 -m unittest discover -s tests -t .
 `harness` builds the example with `-fno-exceptions -fno-rtti -nostdlib++` and
 strict warnings, checks its undefined symbols and counts its allocations;
 `python` runs the runner end to end on commands, a Python suite and the example,
-and renders every tab of the HTML report under Node when it is installed.
+and checks the results packed in its pages.
+
+## The explorer's source
+
+The page is an application in `web/` (TypeScript, Preact, Observable Plot),
+built by Vite into one HTML file, `nbench/report/explorer.html`, which is
+committed: nbench needs neither Node nor the network to write a page. The data
+goes in its `nbench-data` slot.
+
+```sh
+cd web && npm ci
+npm run dev        # http://localhost:5173/?fixture=nalloc: the fixtures in public/fixtures
+npm run build      # type check, build, install into nbench/report/explorer.html
+npm test           # the analysis, on the fixtures
+npx playwright install chromium-headless-shell && npm run e2e   # every view in a browser; screenshots in e2e/screens
+```
+
+A fixture is `nbench export -o web/public/fixtures/NAME.b64` of a reports
+directory. `src/data` unpacks the results into suites, cases and variants,
+`src/analysis` is what is computed from them (changes, gaps, bands, comparisons),
+`src/state` the view in the address and `src/ui` the tabs.
