@@ -34,7 +34,7 @@ for (const name of readdirSync(FIXTURES).filter(f => f.endsWith(".b64")).map(f =
     await shot(p, `${name}-2-suite`);
     const first = p.locator("nav.nav button.case").first();
     await first.click();
-    await expect(p.locator(".cards")).toBeVisible();
+    await expect(p.locator("table.metrics")).toBeVisible();
     await shot(p, `${name}-3-case`);
     const plot = p.locator(".panel .plot svg").first();
     if (await plot.count()) {
@@ -64,7 +64,7 @@ test("dark mode", async ({ browser }) => {
   const context = await browser.newContext({ colorScheme: "dark", viewport: { width: 1400, height: 900 } });
   const p = await context.newPage();
   await p.goto(page("example") + "#tab=cases&suite=cases&case=hash");
-  await expect(p.locator(".cards")).toBeVisible();
+  await expect(p.locator("table.metrics")).toBeVisible();
   await shot(p, "example-dark-case");
   await context.close();
 });

@@ -148,8 +148,8 @@ export function CurveChart(props: { values: string[]; series: Series[]; rel?: bo
 }
 
 /** Every repetition of a value as a dot on one scale: the median a tick, the best filled. */
-export function RepStrip(props: { reps: ArrayLike<number>; lo: number; hi: number; best: number | null }) {
-  const W = 120, H = 14, xs = Array.from(props.reps);
+export function RepStrip(props: { reps: ArrayLike<number>; lo: number; hi: number; best: number | null; width?: number }) {
+  const W = props.width ?? 120, H = 14, xs = Array.from(props.reps);
   const x = (v: number) => 4 + (props.hi > props.lo ? (v - props.lo) / (props.hi - props.lo) : 0.5) * (W - 8);
   const med = median(xs);
   return (

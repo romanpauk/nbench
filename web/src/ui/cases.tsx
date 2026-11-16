@@ -165,32 +165,69 @@ function SuiteView({ v }: { v: View }) {
   );
 }
 
-function Cards({ v, c }: { v: View; c: number }) {
+/** Every metric of a case as a row, a column for each variant: its best,
+ *  and relative to its reference. */
+function MetricTable({ v, c }: { v: View; c: number }) {
   const { m, run, suite: s, metric: chosen } = v;
   const entries = m.entriesOf(s, run);
+  const keys = s.shown.filter(k => entries.some(e => s.value(c, k, e) !== null));
+  const isRef = (e: number) => m.reference(e) === e || m.reference(e) === null;
+  let section = "";
   return (
-    <div class="cards">
-      {s.shown.filter(k => entries.some(e => s.value(c, k, e) !== null)).map(k => {
-        const def = s.metric(k);
-        const all = entries.flatMap(e => Array.from(s.reps(c, k, e) ?? [s.value(c, k, e) ?? NaN])).filter(x => !Number.isNaN(x));
-        const lo = Math.min(...all), hi = Math.max(...all);
+    <div class="scroll"><table class="metrics">
+      <thead><tr><th>metric</th>{entries.map(e => <th key={e} class="plain variant" colSpan={isRef(e) ? 1 : 2}>{m.label(e)}{isRef(e) && entries.length > 1 ? <span class="muted"> (reference)</span> : null}</th>)}</tr></thead>
+      <tbody>{keys.flatMap(k => {
+        const def = s.metric(k), vals = entries.map(e => s.value(c, k, e));
+        const present = vals.filter((x): x is number => x !== null);
+        // the best only when it is ahead of every other by more than the metric's noise
+        const sorted = [...present].sort((a, b) => def.better === "lower" ? a - b : b - a);
+        const ahead = sorted.length > 1 && Math.abs(sorted[1] - sorted[0]) > Math.max(def.abs_tol || 0, tolerance(m, s, k, run) * Math.abs(sorted[0]), 1e-12);
+        const best = def.better && ahead ? sorted[0] : null;
+        const rows = [];
+        if (def.section && def.section !== section && keys.some(x => s.metric(x).section !== def.section)) {
+          rows.push(<tr key={`section ${def.section}`} class="section"><td colSpan={1 + entries.reduce((n, e) => n + (isRef(e) ? 1 : 2), 0)}>{def.section}</td></tr>);
+        }
+        section = def.section;
+        rows.push(
+          <tr key={k} class={`click${k === chosen ? " on" : ""}`} onClick={() => navigate({ metric: k })} title="Follow it over the runs">
+            <td>{def.label}<Unit unit={def.unit} /></td>
+            {entries.flatMap((e, i) => {
+              const val = vals[i], reps = s.reps(c, k, e);
+              const spread = reps && reps.length > 1 ? Math.max(...reps) / Math.min(...reps) - 1 : null;
+              const cells = [<td key={`${e}v`} class={`num first${val !== null && val === best ? " best" : ""}`}
+                title={spread === null ? undefined : `${reps!.length} repetitions, spread ${pct(spread, false)}`}>{sig(val)}</td>];
+              if (!isRef(e)) {
+                const rr = ratio(val, s.value(c, k, m.reference(e)));
+                cells.push(<td key={`${e}r`} {...heat(rr, def.better)}>{rr === null ? "" : ratioText(rr)}</td>);
+              }
+              return cells;
+            })}
+          </tr>);
+        return rows;
+      })}</tbody>
+    </table></div>
+  );
+}
+
+/** The repetitions of the chosen metric under each variant. */
+function Repetitions({ v, c }: { v: View; c: number }) {
+  const { m, run, suite: s, metric: k } = v;
+  const entries = m.entriesOf(s, run).filter(e => (s.reps(c, k, e)?.length ?? 0) > 1);
+  if (!entries.length) return null;
+  const def = s.metric(k);
+  const all = entries.flatMap(e => Array.from(s.reps(c, k, e)!));
+  const lo = Math.min(...all), hi = Math.max(...all);
+  return (
+    <>
+      <h3 class="sub">Repetitions of {def.label}<Unit unit={def.unit} /> <span class="count">each a dot, the median a tick, the best filled</span></h3>
+      <table class="reps"><tbody>{entries.map(e => {
+        const reps = s.reps(c, k, e)!, spread = Math.max(...reps) / Math.min(...reps) - 1;
         return (
-          <button key={k} class="card" aria-pressed={k === chosen} onClick={() => navigate({ metric: k })}>
-            <h3><span>{def.label}</span><span class="count">{def.unit}</span></h3>
-            <table><tbody>{entries.map(e => {
-              const val = s.value(c, k, e), ref = m.reference(e), rr = ref !== e ? ratio(val, s.value(c, k, ref)) : null;
-              const reps = s.reps(c, k, e), spread = reps && reps.length > 1 ? Math.max(...reps) / Math.min(...reps) - 1 : null;
-              return (
-                <tr key={e}><td title={m.label(e)}>{m.label(e)}</td><td class="num">{sig(val)}</td>
-                  <td {...heat(rr, def.better)}>{rr === null ? "" : ratioText(rr)}</td>
-                  <td>{reps ? <RepStrip reps={reps} lo={lo} hi={hi} best={val} /> : null}</td>
-                  <td class="num muted">{spread === null ? "" : pct(spread, false)}</td></tr>
-              );
-            })}</tbody></table>
-          </button>
+          <tr key={e}><td>{m.label(e)}</td><td class="strip"><RepStrip reps={reps} lo={lo} hi={hi} best={s.value(c, k, e)} width={360} /></td>
+            <td class="num muted">{sig(Math.min(...reps))} – {sig(Math.max(...reps))}</td><td class="num muted">{reps.length} repetitions, spread {pct(spread, false)}</td></tr>
         );
-      })}
-    </div>
+      })}</tbody></table>
+    </>
   );
 }
 
@@ -290,8 +327,8 @@ function CaseView({ v }: { v: View }) {
     <>
       <Panel title={<><span class="name">{s.cases[c]}</span> <FlagMarks flags={v.flags.of(s, c)} /> <span class="count">{s.title}</span></>}>
         {params.length ? <div class="params">{params.map(([a, b]) => <span key={a}>{a}={b}</span>)}</div> : null}
-        <p class="note">{m.runs[run].label}: the best of each variant's repetitions, relative to the reference, and every repetition as a dot (the median a tick, the best filled). Click a metric to follow it over the runs.</p>
-        {entries.length ? <Cards v={v} c={c} /> : <p class="note">Not in this run.</p>}
+        <p class="note">{m.runs[run].label}: the best of each variant's repetitions, and relative to the reference; in bold the variant ahead of the others past the metric's noise. Click a metric to follow it over the runs.</p>
+        {entries.length ? <><MetricTable v={v} c={c} /><Repetitions v={v} c={c} /></> : <p class="note">Not in this run.</p>}
         {entries.filter(e => s.error(c, e) !== null).map(e => <p key={e} class="warn">{m.label(e)}: {s.error(c, e)}</p>)}
       </Panel>
       <Trend v={v} c={c} />

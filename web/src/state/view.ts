@@ -25,6 +25,19 @@ export function latestFull(m: Model): number {
   return m.runs.length - 1;
 }
 
+/** The run shown when the address names none: the latest full run, or, when
+ *  it lacks the chosen suite or case, the latest run that has it (a quick
+ *  one if only a quick one does). */
+export function latestWith(m: Model, s: Suite | undefined, name: string): number {
+  const full = latestFull(m);
+  if (!s) return full;
+  const c = name ? s.index(name) : -1;
+  const has = (R: number) => { const es = m.entriesOf(s, R); return c >= 0 ? s.ran(c, es) : es.length > 0; };
+  if (has(full)) return full;
+  const order = m.runs.map((_, i) => i).reverse();
+  return order.find(R => !m.runs[R].quick && has(R)) ?? order.find(has) ?? full;
+}
+
 export function metricOf(s: Suite, wanted: string): string {
   const keys = s.shown;
   return keys.includes(wanted) ? wanted : s.primary && keys.includes(s.primary) ? s.primary : keys[0] ?? "";
@@ -32,7 +45,7 @@ export function metricOf(s: Suite, wanted: string): string {
 
 export function view(m: Model, r: Route): View {
   const found = m.runs.findIndex(x => x.id === r.run);
-  const run = found >= 0 ? found : latestFull(m);
+  const run = found >= 0 ? found : latestWith(m, m.suite(r.suite), r.case);
   let vs: number | null = null;
   if (r.vs === "auto") vs = m.previous(run);
   else if (r.vs !== "none") { const v = m.runs.findIndex(x => x.id === r.vs); vs = v >= 0 && v !== run ? v : null; }

@@ -8,6 +8,7 @@ import { changes } from "../src/analysis/changes";
 import { explain } from "../src/analysis/explain";
 import { FlagIndex } from "../src/analysis/flags";
 import { band } from "../src/analysis/noise";
+import { latestFull, latestWith } from "../src/state/view";
 
 const FIXTURES = new URL("../public/fixtures/", import.meta.url);
 const load = async (name: string) => new Model(await unpack(readFileSync(new URL(name, FIXTURES), "utf8")));
@@ -115,5 +116,25 @@ describe("analysis", () => {
   it("lays cases along a parameter", () => {
     const m = small({ ns_per_op: [1, 1, 1, 1] });
     expect(along(m.suites[0], "size").values).toEqual(["16"]);
+  });
+});
+
+describe("the run shown", () => {
+  it("is the latest full run, or the latest that has the chosen suite and case", async () => {
+    const m = await load("example.b64");
+    const full = latestFull(m);
+    expect(m.runs[full].quick).toBe(false);
+    expect(latestWith(m, m.suite("cases"), "hash")).toBe(full);
+    // the work suite ran only in the last, quick, run
+    const work = m.suite("work")!;
+    const R = latestWith(m, work, "hash");
+    expect(m.entriesOf(work, R).length).toBeGreaterThan(0);
+    expect(work.ran(work.index("hash"), m.entriesOf(work, R))).toBe(true);
+  });
+
+  it("has every repetition of a recent run", async () => {
+    const m = await load("example.b64"), s = m.suite("work")!;
+    const R = latestWith(m, s, "hash"), e = m.entriesOf(s, R)[0];
+    expect(s.reps(s.index("hash"), "ns_per_op", e)?.length).toBe(m.runs[R].repetitions);
   });
 });
