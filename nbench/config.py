@@ -11,17 +11,6 @@ NAMES = ["nbench_conf.py", "benchmarks/nbench_conf.py",
          "benchmark/nbench_conf.py", "bench/nbench_conf.py"]
 
 
-class Table:
-    """A view of chosen metrics of chosen cases, one row per variant and one
-    column per metric: latency percentiles, a probe's outputs.
-
-    cases  a regular expression; every case of the suite by default"""
-
-    def __init__(self, title, suite, metrics, cases=None, description=""):
-        self.title, self.suite, self.metrics = title, suite, list(metrics)
-        self.cases, self.description = cases, description
-
-
 class Config:
     """What a project benchmarks and how.
 
@@ -42,8 +31,7 @@ class Config:
                       project root
     fixtures          {name: write(path)}: inputs written once per run when a
                       command names {name}
-    derive            Derive tables computed from the aggregated results
-    views             Table views for the reports
+    derive            Derive: values computed from the aggregated results
     reports, cache    directories, relative to the root
     repetitions, min_time, quick_repetitions, threshold
                       run defaults (threshold: a gap is the reference worse
@@ -55,7 +43,7 @@ class Config:
 
     def __init__(self, *, name=None, suites=(), metrics=(), variant=None,
                  default_variants=None, reference=None, matrix=None,
-                 build=None, subst=None, fixtures=None, derive=(), views=(),
+                 build=None, subst=None, fixtures=None, derive=(),
                  reports="build/nbench/reports", cache="build/nbench/cache",
                  repetitions=2, min_time="0.1s", quick_repetitions=3,
                  threshold=0.03, ab_metrics=("cycles", "instructions"),
@@ -68,7 +56,7 @@ class Config:
         self.build = (build if isinstance(build, (list, tuple))
                       else [build] if build else [])
         self.subst, self.fixtures = dict(subst or {}), dict(fixtures or {})
-        self.derive, self.views = list(derive), list(views)
+        self.derive = list(derive)
         self.reports, self.cache = reports, cache
         self.repetitions, self.min_time = repetitions, min_time
         self.quick_repetitions, self.threshold = quick_repetitions, threshold

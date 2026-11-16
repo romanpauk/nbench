@@ -86,6 +86,13 @@ const tab = t => element("tabs").onclick({ target: { dataset: { tab: t } } });
         }
       }
       if (t === "trend") {
+        for (const axis of values(element("main").innerHTML, "along")) {
+          const value = axis === "the runs" ? "runs" : axis.replace(/^case /, "");
+          change("along", value);
+          check(`${s} trend along ${value}`);
+          for (const fix of values(element("main").innerHTML, "fix").slice(0, 3)) { change("fix", fix === "every case" ? "" : fix); check(`${s} trend along ${value} of ${fix}`); }
+        }
+        change("along", "runs");
         for (const by of values(element("main").innerHTML, "by")) {
           change("by", by);
           for (const tmode of ["abs", "rel"]) { press({ tmode }); check(`${s} trend ${by} ${tmode}`); }

@@ -80,6 +80,20 @@ class Suite:
     env          variables every run of the suite gets
     exit_codes   the exit statuses of a successful run; None takes any
                  (a runner that passes on its guest's status)
+    include      a regular expression of the cases the suite takes of what
+                 its program lists (several suites over one program)
+    params       a case's parameters from its name: a regular expression
+                 with named groups, or params(name) -> {name: value}; the
+                 name's NAME:VALUE parts (threads:4) are parameters too
+    metrics      Metric definitions of this suite's keys, before the
+                 config's and the defaults: what a key is here (instructions
+                 per operation, or per run)
+    operation    what an operation is ("guest instruction", "element"): the
+                 units per operation say it (ns per guest instruction)
+
+    A case is one measured thing, named by its parameters; a metric is a
+    quantity of it. What tells cases apart (an operation, a phase, a
+    percentile's call) belongs in the case, not in a metric's name.
     """
 
     kind = "suite"
@@ -89,7 +103,8 @@ class Suite:
                  alone=None, placement=None, min_time=None, quick=None,
                  repetitions=None, agree=(), derive=None, variants=None,
                  requires=None, collectors=(), parse=None, primary=None,
-                 aggregate="best-run", env=None, exit_codes=(0,)):
+                 aggregate="best-run", env=None, exit_codes=(0,),
+                 include=None, params=None, metrics=(), operation=None):
         if "/" in name:
             raise ValueError(f"suite {name}: no / in a suite name")
         if aggregate not in ("best-run", "best-each"):
@@ -110,6 +125,31 @@ class Suite:
         self.env = dict(env or {})
         self.exit_codes = (None if exit_codes is None
                            else frozenset(exit_codes))
+        self.include = re.compile(include) if include else None
+        self.params = (re.compile(params) if isinstance(params, str)
+                       else params)
+        self.metrics = list(metrics)
+        self.operation = operation
+        for collector in self.collectors:
+            self.metrics += collector.metrics()
+
+    def params_of(self, name, given=None):
+        """A case's parameters: its NAME:VALUE parts, then the suite's
+        pattern or function, then those the case was made with."""
+        found = {}
+        for part in name.split("/"):
+            key, sep, value = part.partition(":")
+            if sep and re.fullmatch(r"[A-Za-z_]\w*", key):
+                found[key] = value
+        if callable(self.params):
+            found.update(self.params(name) or {})
+        elif self.params is not None:
+            match = self.params.search(name)
+            if match:
+                found.update({k: v for k, v in match.groupdict().items()
+                              if v is not None})
+        found.update(given or {})
+        return {k: str(v) for k, v in found.items()}
 
     def applies(self, variant):
         if self.variants is None:
@@ -238,12 +278,12 @@ class Command(Suite):
 
     run           a template, or {case name: template or (template, tool,
                   ...)}: a case whose tools are not installed is skipped
-    params        {name: [values]}: one case for each combination, its
-                  values substituted into run, case and threads; or a list
-                  of {name: value}, one case each
-    quick_params  params for --quick
-    case          the case name, a template of params; by default the values
-                  joined by /
+    values        {name: [values]}: one case for each combination, its
+                  values substituted into run, case and threads, and its
+                  parameters; or a list of {name: value}, one case each
+    quick_values  values for --quick
+    case          the case name, a template of the values; by default the
+                  values joined by /
     threads       the threads of a case: a number or a template ("{t}")
     discard_output  send stdout to /dev/null (output parsed from stderr or
                   collectors only)
@@ -253,12 +293,12 @@ class Command(Suite):
     kind = "command"
     default_primary = "wall_s"
 
-    def __init__(self, name, run, *, params=None, quick_params=None,
+    def __init__(self, name, run, *, values=None, quick_values=None,
                  case=None, threads=1, discard_output=False, **options):
         super().__init__(name, **options)
         self.run = run
-        self.params = params if isinstance(params, list) else dict(params or {})
-        self.quick_params = quick_params
+        self.grid = values if isinstance(values, list) else dict(values or {})
+        self.quick_grid = quick_values
         self.case, self.threads = case, threads
         self.discard_output = discard_output
 
@@ -281,8 +321,8 @@ class Command(Suite):
                 cases.append(Case(title, self.threads_value({}),
                                   template=template))
             return cases
-        params = (self.quick_params if run.quick and self.quick_params
-                  else self.params)
+        params = (self.quick_grid if run.quick and self.quick_grid
+                  else self.grid)
         if isinstance(params, list):
             bindings = [{n: str(v) for n, v in b.items()} for b in params]
         else:
@@ -320,10 +360,12 @@ def Programs(name, programs, *, collectors=None, **options):
 class Python(Suite):
     """Cases measured by a Python function in the nbench process.
 
-    cases    names, or cases(variant) -> names
+    cases    names, {name: parameters}, or cases(variant) -> either
     measure  measure(case, variant) -> {key: number or nested dict}; nested
              keys are joined with / (object/sections/code); "error" fails
-             the case. variant.values holds the substitutions ({tree}).
+             the case; {"cases": {name: metrics}} reports cases of the one
+             measure (the operations one program counts)
+             variant.values holds the substitutions ({tree}).
     jobs     how many measure at once (they run in threads)
 
     Python suites run after the scheduled ones; repetitions default to 1."""
@@ -339,6 +381,8 @@ class Python(Suite):
     def list_cases(self, run, variant):
         names = (self.cases_of(variant) if callable(self.cases_of)
                  else self.cases_of)
+        if isinstance(names, dict):
+            return [Case(str(n), params=p) for n, p in names.items()]
         return [Case(str(n)) for n in names]
 
 

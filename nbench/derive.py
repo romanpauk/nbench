@@ -76,28 +76,35 @@ def apply(expressions, metrics):
 
 
 class Derive:
-    """A table computed from the aggregated results, shown as a suite of its
-    own.
+    """Values computed from the aggregated results.
 
     fn(results, variant) -> {case: {key: number}} for one variant, where
     results[suite][case] is that variant's aggregated metrics of the case.
-    primary is the metric that ranks it in reports; metrics define the keys
-    it makes (after the config's own)."""
+    into names a suite whose cases the values join as more metrics (the
+    steady state of a guest program); without it they are a suite of their
+    own (differences of scenarios), whose cases params(case) describes.
+    primary is the metric that ranks such a suite; metrics define the keys
+    it makes."""
 
     def __init__(self, name, fn, *, title=None, description="",
-                 primary=None, metrics=()):
+                 primary=None, metrics=(), into=None, params=None):
         self.name, self.fn = name, fn
         self.title, self.description = title or name, description
         self.primary = primary
         self.metrics = list(metrics)
+        self.into, self.params = into, params
 
 
 def steady_state(suite, base, per, of=("cycles",), name="steady",
-                 title=None):
+                 title=None, into=True):
     """Each case of suite less its base case, per unit of `per`: what a run
     costs past a trivial program's fixed cost (startup, memory setup).
-    of: the metrics to divide, whole-process counts."""
-    of = [of] if isinstance(of, str) else list(of)
+    of: the metrics to divide, whole-process counts, or {metric: key of the
+    result}. The values join the suite's cases as more metrics, unless into
+    is False."""
+    keys = (dict(of) if isinstance(of, dict) else
+            {k: f"{k}_per_{per}" for k in ([of] if isinstance(of, str)
+                                           else of)})
 
     def fn(results, variant):
         cases = results.get(suite, {})
@@ -110,22 +117,23 @@ def steady_state(suite, base, per, of=("cycles",), name="steady",
             if units <= 0:
                 continue
             row = {}
-            for key in of:
+            for key, out in keys.items():
                 if key in metrics and key in floor:
-                    row[f"{key}_per_{per}"] = (metrics[key] - floor[key]) / units
+                    row[out] = (metrics[key] - floor[key]) / units
             if row:
                 table[case] = row
         return table
 
+    first = next(iter(keys.values()))
     return Derive(name, fn, title=title or f"Steady state over {base}",
-                  primary=f"{of[0]}_per_{per}",
-                  metrics=[Metric(f"{key}_per_{per}", f"{key} / {per}",
-                                  section="time" if i == 0 else "cpu")
-                           for i, key in enumerate(of)])
+                  primary=first, into=suite if into else None,
+                  metrics=[Metric(out, f"{key} / {per}, steady",
+                                  section="time" if out == first else "cpu")
+                           for key, out in keys.items()])
 
 
 def difference(suite, pairs, metrics, name="costs", title=None,
-               primary=None):
+               primary=None, params=None):
     """Differences of cases of a suite: pairs is {label: (later, earlier)}
     or {label: (later, earlier, count)}, each the metrics of later less
     those of earlier, divided by count."""
@@ -143,5 +151,5 @@ def difference(suite, pairs, metrics, name="costs", title=None,
                 table[label] = row
         return table
 
-    return Derive(name, fn, title=title or name,
+    return Derive(name, fn, title=title or name, params=params,
                   primary=primary or (metrics[0] if metrics else None))

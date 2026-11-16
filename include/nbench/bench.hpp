@@ -326,6 +326,7 @@ struct Run {
     Atomic<int64_t> total;
   } sums[max_user];
   struct Value {
+    const char *sub;
     const char *name;
     double value;
   } values[max_user];
@@ -448,13 +449,21 @@ public:
     }
   }
   // A value reported as it is (a percentile, a size); the last one set wins.
-  void counter(const char *name, double value) {
+  void counter(const char *name, double value) { counter(nullptr, name, value); }
+  // A value of a sub-case: the case NAME/SUB in the results, of its own (the
+  // malloc and the free of a latency case).
+  void counter(const char *sub, const char *name, double value) {
     run.acquire();
     int k = 0;
-    while (k < run.value_count && !platform::equal(run.values[k].name, name)) {
+    while (k < run.value_count &&
+           !(platform::equal(run.values[k].name, name) &&
+             (run.values[k].sub == sub ||
+              (run.values[k].sub != nullptr && sub != nullptr &&
+               platform::equal(run.values[k].sub, sub))))) {
       ++k;
     }
     if (k == run.value_count && k < max_user) {
+      run.values[k].sub = sub;
       run.values[k].name = name;
       ++run.value_count;
     }
@@ -691,6 +700,42 @@ inline bool context(Context::Mode mode) {
   return true;
 }
 
+// A line for each sub-case of a run, its values in order of first report.
+inline void emit_subcases(const Run &run, const char *name) {
+  for (int k = 0; k < run.value_count; ++k) {
+    const char *sub = run.values[k].sub;
+    bool first = sub != nullptr;
+    for (int j = 0; j < k && first; ++j) {
+      first = !(run.values[j].sub != nullptr &&
+                platform::equal(run.values[j].sub, sub));
+    }
+    if (!first) {
+      continue;
+    }
+    char full[max_name];
+    size_t n = 0;
+    for (const char *p = name; *p != '\0' && n + 1 < max_name; ++p) {
+      full[n++] = *p;
+    }
+    if (n + 1 < max_name) {
+      full[n++] = '/';
+    }
+    for (const char *p = sub; *p != '\0' && n + 1 < max_name; ++p) {
+      full[n++] = *p;
+    }
+    full[n] = '\0';
+    Line line;
+    line.str("case", full).str("parent", name).open("values");
+    for (int j = k; j < run.value_count; ++j) {
+      if (run.values[j].sub != nullptr &&
+          platform::equal(run.values[j].sub, sub)) {
+        line.real(run.values[j].name, run.values[j].value);
+      }
+    }
+    line.close().emit();
+  }
+}
+
 // Runs one instance, calibrating its iterations to the minimum time, and
 // reports the last attempt. Returns false when it failed.
 inline bool measure(const Instance &instance, const Options &options) {
@@ -753,9 +798,12 @@ inline bool measure(const Instance &instance, const Options &options) {
         line.num("peak_rss_kb", static_cast<int64_t>(peak));
       }
       for (int k = 0; k < run.value_count; ++k) {
-        line.real(run.values[k].name, run.values[k].value);
+        if (run.values[k].sub == nullptr) {
+          line.real(run.values[k].name, run.values[k].value);
+        }
       }
       line.close().emit();
+      emit_subcases(run, name);
       return true;
     }
     Text text;
@@ -878,39 +926,16 @@ public:
   uint64_t maximum() const { return max; }
   uint64_t samples() const { return count; }
 
-  // p50, p99, p99.9, p99.99 and the maximum as values PREFIX_p50_ns ...,
-  // ticks converted by ticks_per_ns (1 for nanoseconds).
-  void report(State &state, const char *prefix, double ticks_per_ns) const {
-    static const char *const names[] = {"_p50_ns", "_p99_ns", "_p999_ns",
-                                        "_p9999_ns", "_max_ns"};
+  // p50, p99, p99.9, p99.99 and the maximum, in nanoseconds (ticks over
+  // ticks_per_ns), as the values p50_ns ... max_ns of the sub-case `sub` of
+  // the case: latency/malloc. sub must live as long as the program.
+  void report(State &state, const char *sub, double ticks_per_ns) const {
+    static const char *const names[] = {"p50_ns", "p99_ns", "p999_ns",
+                                        "p9999_ns", "max_ns"};
     static const double quantiles[] = {0.5, 0.99, 0.999, 0.9999, 1.0};
-    static char keys[max_user][48];
-    static int used = 0;
     for (int i = 0; i < 5; ++i) {
       const uint64_t ticks = i == 4 ? max : quantile(quantiles[i]);
-      char key[48];
-      size_t n = 0;
-      for (const char *p = prefix; *p != '\0' && n < 30; ++p) {
-        key[n++] = *p;
-      }
-      for (const char *p = names[i]; *p != '\0'; ++p) {
-        key[n++] = *p;
-      }
-      key[n] = '\0';
-      // keys must outlive the run: keep each distinct one in static storage
-      int k = 0;
-      while (k < used && !platform::equal(keys[k], key)) {
-        ++k;
-      }
-      if (k == used && used < max_user) {
-        for (size_t j = 0; j <= n; ++j) {
-          keys[used][j] = key[j];
-        }
-        ++used;
-      }
-      if (k < max_user) {
-        state.counter(keys[k], static_cast<double>(ticks) / ticks_per_ns);
-      }
+      state.counter(sub, names[i], static_cast<double>(ticks) / ticks_per_ns);
     }
   }
 

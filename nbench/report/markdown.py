@@ -57,14 +57,17 @@ class Reading:
         self.threshold = (self.meta.get("threshold", 0.03)
                           if threshold is None else threshold)
 
-    def metric(self, key):
+    def metric(self, key, suite=None):
+        """What a key is: the suite's definition, else the run's."""
+        if suite is not None and key in suite.get("metrics", {}):
+            return suite["metrics"][key]
         return self.metrics.get(key, {"label": key, "unit": "",
                                       "better": None, "section": "other",
                                       "noise": None, "abs_tol": 0,
                                       "explain": None})
 
-    def label(self, key):
-        m = self.metric(key)
+    def label(self, key, suite=None):
+        m = self.metric(key, suite)
         return m["label"] + (f" ({m['unit']})" if m["unit"] else "")
 
     def reference_of(self, variant):
@@ -92,19 +95,19 @@ class Reading:
                  for result in by_variant.values() for k in result
                  if k != "error"}
         return sorted(found, key=lambda k: (
-            SECTIONS_ORDER.index(self.metric(k)["section"])
-            if self.metric(k)["section"] in SECTIONS_ORDER else 99,
-            self.metric(k).get("order", 0), k))
+            SECTIONS_ORDER.index(self.metric(k, suite)["section"])
+            if self.metric(k, suite)["section"] in SECTIONS_ORDER else 99,
+            self.metric(k, suite).get("order", 0), k))
 
     def gaps(self, suite):
         """Cases where the reference is worse than the best of its peers by
         more than the threshold, its own noise and the metric's noise:
         (ratio, case, reference, peer, ours, theirs, reasons)."""
         primary = suite["primary"]
-        if not primary or self.metric(primary)["better"] is None:
+        if not primary or self.metric(primary, suite)["better"] is None:
             return []
-        better = self.metric(primary)["better"]
-        floor = self.metric(primary)["noise"] or 0
+        better = self.metric(primary, suite)["better"]
+        floor = self.metric(primary, suite)["noise"] or 0
         found = []
         for case, by_variant in suite["cases"].items():
             for reference in self.references():
@@ -125,13 +128,13 @@ class Reading:
                 if worse <= noise:
                     continue
                 found.append((1 + worse, case, reference, who, ours, theirs,
-                              self.reasons(ours, theirs, primary)))
+                              self.reasons(ours, theirs, primary, suite)))
         return sorted(found, key=lambda g: g[0], reverse=True)
 
-    def reasons(self, ours, theirs, primary):
+    def reasons(self, ours, theirs, primary, suite=None):
         reasons = []
         for key in sorted(ours):
-            m = self.metric(key)
+            m = self.metric(key, suite)
             if key == primary or m["explain"] is None or not m["better"]:
                 continue
             a, b = ours.get(key), theirs.get(key)
@@ -184,7 +187,7 @@ def render(document, threshold=None):
     summary = []
     for suite in suites:
         primary = suite["primary"]
-        better = r.metric(primary)["better"] if primary else None
+        better = r.metric(primary, suite)["better"] if primary else None
         if not better or single:
             continue
         wins, counted = {n: 0 for n in names}, 0
@@ -197,7 +200,7 @@ def render(document, threshold=None):
                 counted += 1
         if counted:
             summary.append(f"- **{suite['title']}**: best by "
-                           f"{r.label(primary)} in {counted} cases: " +
+                           f"{r.label(primary, suite)} in {counted} cases: " +
                            ", ".join(f"{n} {wins[n]}" for n in names))
     if summary:
         lines.append("## Summary\n")
@@ -224,26 +227,6 @@ def render(document, threshold=None):
 
     for suite in suites:
         lines += suite_section(r, suite)
-
-    for view in document.get("views", []):
-        suite = next(s for s in suites if s["name"] == view["suite"])
-        lines.append(f"## {view['title']}\n")
-        if view["description"]:
-            lines.append(view["description"] + "\n")
-        for case in view["cases"]:
-            by_variant = suite["cases"][case]
-            if len(view["cases"]) > 1:
-                lines.append(f"`{case}`:\n")
-            rows = []
-            for n in names:
-                ref = by_variant.get(r.reference_of(n) or n, {})
-                result = by_variant.get(n, {})
-                rows.append([n] + [
-                    fmt(result.get(k)) if n == r.reference_of(n) or single
-                    else rel(result.get(k), ref.get(k))
-                    for k in view["metrics"]])
-            lines.append(table(["variant"] + [r.label(k)
-                                              for k in view["metrics"]], rows))
 
     if document.get("disagreements"):
         lines.append("## Disagreements\n")
@@ -316,15 +299,16 @@ def suite_section(r, suite):
         groups = {"": list(suite["cases"])}  # a group per case is no grouping
     for group, members in groups.items():
         keys = [k for k in r.keys(suite, members) if k != primary
-                and r.metric(k)["section"] != "run"
+                and r.metric(k, suite)["section"] != "run"
                 and not STATISTICS.search(k)]
         by_section = {}
         for key in keys:
-            by_section.setdefault(r.metric(key)["section"], []).append(key)
+            by_section.setdefault(r.metric(key, suite)["section"],
+                                  []).append(key)
         if len(groups) > 1:
             lines.append(f"### {group}\n")
         if primary:
-            better = r.metric(primary)["better"]
+            better = r.metric(primary, suite)["better"]
             rows = []
             for case in members:
                 by_variant = suite["cases"][case]
@@ -338,7 +322,7 @@ def suite_section(r, suite):
                      by_variant.get(n, {}).get(primary) == best else
                      cell(r, by_variant, n, primary, single))
                     for n in names])
-            lines.append(f"{r.label(primary)}:\n")
+            lines.append(f"{r.label(primary, suite)}:\n")
             lines.append(table(["case"] + names, rows))
         for section, section_keys in by_section.items():
             shown = section_keys[:5]
@@ -346,7 +330,7 @@ def suite_section(r, suite):
                 cell(r, suite["cases"][case], n, k, single) for k in shown)
                 for n in names] for case in members]
             more = len(section_keys) - len(shown)
-            lines.append(" / ".join(r.label(k) for k in shown) +
+            lines.append(" / ".join(r.label(k, suite) for k in shown) +
                          (f" ({more} more in report.html)" if more else "") +
                          ":\n")
             lines.append(table(["case"] + names, rows))

@@ -38,10 +38,22 @@ from nbench import *
 config = Config(
     name="minimal",
     build=[cmake(targets=["bench"])],          # how git:REF and cmake:OPTS variants build
-    suites=[Native("cases", "{build}/bench", quick=["hash"])],
-    views=[Table("Latency", "cases", ["mix_p50_ns", "mix_p99_ns"], cases="^latency$")],
+    suites=[
+        Native("work", "{build}/bench", include="^(hash|sum)",
+               params=r"^(?P<workload>[a-z]+)(?:/(?P<words>\d+))?", operation="word"),
+        Native("latency", "{build}/bench", include="^latency$", primary="p99_ns"),
+    ],
 )
 ```
+
+**A suite** is one kind of workload, measured one way, with one set of metrics.
+**A case** is one measured thing in it, named by its parameters
+(`allocation/local/16/64/threads:4`: pattern, size, batch, threads). **A metric**
+is a quantity of a case, with a unit, a normalization (per operation, per run,
+per guest instruction), a better direction and its noise. What tells cases apart
+(an operation, a compiler phase, the call a latency is of) belongs in the case:
+when most metric keys of a suite appear in few of its cases, the run warns that
+they look like cases.
 
 `examples/minimal` is a complete one. A config is Python so that a project
 can keep its own parsers, fixtures and checks there; the root of its repository
@@ -81,11 +93,20 @@ value, named `this[g++]`, each compared with the reference of its own cell.
 |---|---|---|
 | `Native(name, binary)` | `binary --list` | `--run CASE`, the nbench protocol |
 | `GoogleBenchmark(name, binary)` | `--benchmark_list_tests` | `--benchmark_filter=^CASE$ --benchmark_format=json` |
-| `Command(name, run, params=...)` | each combination of params, or each entry of `run` when it is a dict | `sh -c`, parsed by `parse` and collectors |
+| `Command(name, run, values=...)` | each combination of values (or a list of them), or each entry of `run` when it is a dict | `sh -c`, parsed by `parse` and collectors |
 | `Programs(name, {title: command})` | each program whose tools are installed | alone, under `usage()` and `perf_stat()` |
-| `Python(name, cases, measure)` | names | `measure(case, variant)` in the nbench process |
+| `Python(name, cases, measure)` | names, or `{name: parameters}` | `measure(case, variant)` in the nbench process |
 
-Options every suite takes: `group`, `alone` (regex of cases that run alone),
+One run can report several cases: a harness case's sub-cases
+(`latency/malloc`), or a Python measure's `{"cases": {name: metrics}}` (each
+operation a program counts). Several suites can take their cases from one
+program with `include`.
+
+Options every suite takes: `include` (regex of the program's cases the suite
+takes), `params` (a case's parameters: a regex with named groups or
+`params(name) -> dict`; `NAME:VALUE` parts of a name are parameters too),
+`metrics` (Metric definitions of this suite's keys, before the config's),
+`operation` (what an operation is: units per operation say "per element"), `group`, `alone` (regex of cases that run alone),
 `placement`, `min_time` (`{regex: (full, quick)}`), `quick`, `repetitions`,
 `agree` (keys every run of a case must agree on across variants), `derive`
 (`{"cycles_per_instr": "cycles / guest_instructions"}` per run), `variants`
@@ -99,15 +120,18 @@ Parsers: `native`, `gbench`, `regex(pattern, keys, stream, scale)`, or any
 (`/usr/bin/time`: wall, user, system, peak memory, faults, switches) and
 `perf_stat(events)` (the first six events the host's perf accepts).
 
-`Config(derive=[...])` adds tables computed from the aggregated results:
-`steady_state(suite, base, per, of)` (each case less a trivial program's fixed
-cost, per unit), `difference(suite, {label: (later, earlier, count)}, metrics)`,
-or `Derive(name, fn)`.
+`Config(derive=[...])` computes values from the aggregated results:
+`steady_state(suite, base, per, of={"cycles": "cycles_steady"})` (each case less a
+trivial program's fixed cost, per unit) adds metrics to the suite's cases;
+`difference(suite, {label: (later, earlier, count)}, metrics, params=...)` makes a
+suite of differences of cases; `Derive(name, fn, into=suite)` does either.
 
 ### Metrics
 
 `Metric(key, label, unit, better="lower"|"higher"|None, section, noise, abs_tol,
-explain)`. A key with `*` defines a family (`phase/*`). `noise` is the relative
+explain)`, in `Config(metrics=...)` or a suite's `metrics=`, where a key means
+what it means in that suite (`instructions` per operation in one, per run in
+another: the `perf_stat()` collector declares its counts per run). A key with `*` defines a family (`phase/*`). `noise` is the relative
 change between runs of the same program (0 for sizes and counts of a
 deterministic program); `abs_tol` an absolute change that never counts;
 `explain` the per-operation difference that lists a metric as a reason for a
@@ -132,7 +156,7 @@ run) and `raw/` (every run's output). The markdown report gives the variants and
 host, a summary, the **gaps** (cases where the reference's best is worse than
 another variant's by more than the threshold and its own noise, with the
 counters where it spends more), every suite by group and metric section, scaling
-over `threads:N`, views, disagreements, noisy cases, failures and skipped cases.
+over `threads:N`, disagreements, noisy cases, failures and skipped cases.
 
 ### The explorer
 
@@ -148,7 +172,8 @@ and the scope: machine, branch, the last N runs, quick runs.
 - **Overview**: one run as the report shows it: the gaps, geometric means
   against the reference, every case of a suite with every metric.
 - **Compare**: any dimension, against a baseline value, with the others held
-  equal: compilers in one checkout, machines, branches, allocators. By default
+  equal: compilers in one checkout, machines, branches, allocators, or a case
+  parameter (`case size`, `case implementation`). By default
   what the variant is is held equal and what the run is (machine, branch,
   commit, tags) is not; each is a chip to switch. For each combination it takes
   the latest run of each value, and gives values absolute, relative to the
@@ -157,7 +182,8 @@ and the scope: machine, branch, the last N runs, quick runs.
   when the values come from more than one).
 - **Trend**: a metric of a case over the runs, a line per value of a dimension,
   and every case over the runs as a table that colors a move past the metric's
-  noise.
+  noise; or a metric along a case parameter in one run, a line per variant
+  (time along `threads` is scaling, along `size` a curve).
 - **Case**: one case with every metric in the chosen run, and over the runs.
 - **Runs**: every run with its dimensions, its variants and its failures.
 
@@ -215,7 +241,8 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
   and peak memory are read after the case returned on every thread.
 - `s.operations(n)` per iteration or `s.total_operations(n)`; `s.add(name, n)`
   counts summed over threads and reported per operation; `s.counter(name, x)`
-  values as they are; `s.fail("literal")`; `while (s.keep_running())`.
+  values as they are, and `s.counter(sub, name, x)` values of the sub-case
+  `NAME/SUB`, a case of its own; `s.fail("literal")`; `while (s.keep_running())`.
 - A case that starts threads of its own gives each an `nbench::Counters` and
   adds what they counted with `s.add_counts(counts, faults)`, times itself with
   `s.set_ns(ns)`, and names its argument with `nbench::arg_names{"threads"}`:
@@ -226,7 +253,7 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
   lists no cases, which a variant's `requires` can test.
 - `nbench::Histogram` (buckets of eight per power of two) and `nbench::ticks()`
   for the latency of single calls: `h.report(s, "malloc", nbench::ticks_per_ns())`
-  adds `malloc_p50_ns` … `malloc_max_ns`.
+  reports the sub-case `latency/malloc` with `p50_ns` … `max_ns`.
 - `nbench/counters.hpp` alone (`Counters`, and `Line` for JSON lines) serves a
   program that measures its own operations without the harness.
 - `NBENCH_FREESTANDING`: no libc; the program supplies `nbench_now_ns` and
@@ -247,6 +274,7 @@ print them too:
 {"case": "sum/4096", "threads": 1, "iterations": 361000, "operations": 1478656000, "ns": 140570577,
  "per_op": {"instructions": 1855180061, "cycles": 745556483, "minor_faults": 0},
  "values": {"rss_kb": 2116, "peak_rss_kb": 2116}}
+{"case": "latency/malloc", "parent": "latency", "values": {"p50_ns": 18.2, "p99_ns": 41.5}}
 {"case": "nope", "error": "no such case"}
 ```
 

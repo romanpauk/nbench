@@ -4,23 +4,24 @@
 #   cmake -S . -B build/a && cmake --build build/a
 #   nbench run -C examples/minimal/nbench_conf.py -v a=build/a -v b=build/b
 #   nbench run -C examples/minimal/nbench_conf.py -v base=git:main -v new=cmake:
-from nbench import Config, Metric, Native, Table, cmake
+from nbench import Config, Metric, Native, cmake
 
+# One program, two suites. A case is a measured thing named by its
+# parameters; a metric is a quantity of it.
 config = Config(
     name="minimal",
     # -v NAME=DIR: {build} is DIR; git:REF and cmake:OPTIONS build with this
     build=[cmake(targets=["nbench_example"])],
     suites=[
-        Native("cases", "{build}/nbench_example",
+        Native("work", "{build}/nbench_example", title="Work",
+               include="^(hash|sum|parallel|own)",
+               params=r"^(?P<workload>[a-z]+)(?:/(?P<words>\d+))?",
                quick=["hash", "sum/4096", "parallel/threads:2"],
-               min_time={"^latency$": "0.5s"}),
+               metrics=[Metric("words_read", "Words read", "per op",
+                               better=None, section="cache")]),
+        # latency: the whole loop per call, and latency/mix: one call's
+        # percentiles (p50_ns ... max_ns), a case of its own
+        Native("latency", "{build}/nbench_example", title="Latency",
+               include="^latency$", min_time="0.5s", primary="p99_ns"),
     ],
-    metrics=[
-        Metric("words_read", "Words read", "/op", better=None,
-               section="cache"),
-        Metric("mix_*", "mix", "ns", section="time"),
-    ],
-    views=[Table("Latency of one call", "cases",
-                 ["mix_p50_ns", "mix_p99_ns", "mix_p999_ns", "mix_p9999_ns",
-                  "mix_max_ns"], cases="^latency$")],
 )

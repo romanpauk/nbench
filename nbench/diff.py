@@ -40,10 +40,10 @@ def changes(before, after, mapping=None, threshold=0.03):
                 for key, value in now.items():
                     if (key == "error" or key not in was or
                             STATISTICS.search(key) or
-                            reading.metric(key)["section"] == "run"):
+                            reading.metric(key, suite)["section"] == "run"):
                         continue
                     old_value = was[key]
-                    m = reading.metric(key)
+                    m = reading.metric(key, suite)
                     if abs(value - old_value) <= (m["abs_tol"] or 0):
                         continue
                     noise = threshold if m["noise"] is None else m["noise"]

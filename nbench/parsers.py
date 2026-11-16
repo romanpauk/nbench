@@ -26,17 +26,30 @@ def failure(stderr, returncode, default="failed"):
     return detail or default
 
 
+def values_of(record):
+    """A result line's values; rss_kb and peak_rss_kb become MB."""
+    metrics = {}
+    for key, value in record.get("values", {}).items():
+        if key in ("rss_kb", "peak_rss_kb"):
+            metrics[key[:-3] + "_mb"] = value / 1024
+        else:
+            metrics[key] = value
+    return metrics
+
+
 def native(stdout, stderr, returncode):
     """The nbench protocol (bench.hpp): JSON lines on stdout.
 
     {"context": KEY, "value": TEXT}
     {"case": NAME, "threads": N, "iterations": N, "operations": N, "ns": N,
      "per_op": {KEY: TOTAL}, "values": {KEY: VALUE}}
+    {"case": NAME/SUB, "parent": NAME, "values": {KEY: VALUE}}
     {"case": NAME, "error": TEXT}
 
     Totals in per_op are divided by operations; values are kept as they
-    are, but rss_kb and peak_rss_kb become rss_mb and peak_rss_mb."""
-    context, result = {}, None
+    are, but rss_kb and peak_rss_kb become rss_mb and peak_rss_mb. A line
+    with a parent is a sub-case of the run, a case of its own in results."""
+    context, result, subcases = {}, None, {}
     for line in stdout.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -47,7 +60,9 @@ def native(stdout, stderr, returncode):
             continue
         if "context" in record:
             context[str(record["context"])] = str(record.get("value", ""))
-        elif "case" in record:
+        elif "case" in record and "parent" in record:
+            subcases[str(record["case"])] = values_of(record)
+        elif "case" in record and result is None:
             result = record
     if result is None:
         return {"error": failure(stderr, returncode, "no result"),
@@ -63,12 +78,10 @@ def native(stdout, stderr, returncode):
                "threads": result.get("threads", 1)}
     for key, total in result.get("per_op", {}).items():
         metrics[key] = total / operations
-    for key, value in result.get("values", {}).items():
-        if key in ("rss_kb", "peak_rss_kb"):
-            metrics[key[:-3] + "_mb"] = value / 1024
-        else:
-            metrics[key] = value
+    metrics.update(values_of(result))
     metrics["context"] = context
+    if subcases:
+        metrics["subcases"] = subcases
     return metrics
 
 
@@ -132,14 +145,17 @@ def combine(parsers):
     parsers = [p for p in parsers if p]
 
     def parse(stdout, stderr, returncode):
-        merged, context = {}, {}
+        merged, context, subcases = {}, {}, {}
         for parser in parsers:
             found = parser(stdout, stderr, returncode)
             context.update(found.pop("context", {}))
+            subcases.update(found.pop("subcases", {}))
             if "error" in found:
                 found["context"] = context
                 return found
             merged.update(found)
+        if subcases:
+            merged["subcases"] = subcases
         if context:
             merged["context"] = context
         return merged

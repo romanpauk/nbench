@@ -18,6 +18,7 @@ from . import derive as derived
 from .aggregate import aggregate, disagreements
 from .collectors import Time
 from .meta import describe, host_meta
+from .metrics import Metrics
 from .scheduler import Job, schedule
 from .suites import Python, flatten
 from .topology import Host
@@ -26,6 +27,36 @@ from .variants import (Context, Missing, PrepareError, Variant, expand,
 
 SCHEMA = 1
 PREPARED = {"tree", "build", "commit", "value"}
+
+
+def per_operation(described, operation):
+    """Units per operation named by what an operation is."""
+    if operation:
+        for m in described.values():
+            m["unit"] = re.sub(r"/op$", f" per {operation}",
+                               m["unit"]).strip()
+    return described
+
+
+def case_like_keys(name, table, metrics):
+    """A warning when a suite's metric keys look like cases: many keys,
+    most of them in few of the cases (an operation's or a phase's name in
+    the key, where it should name a case)."""
+    seen = {}
+    for by_variant in table.values():
+        keys = {k for result in by_variant.values() for k in result
+                if k != "error" and metrics.get(k).section != "run"
+                and not re.search(r"_(median|worst|spread|noise)$", k)}
+        for key in keys:
+            seen[key] = seen.get(key, 0) + 1
+    if len(seen) < 24 or len(table) < 2:
+        return None
+    share = sorted(n / len(table) for n in seen.values())
+    if share[len(share) // 2] >= 0.5:
+        return None
+    return (f"suite {name}: {len(seen)} metric keys, most of them in few "
+            "cases; if a key names what was measured (an operation, a "
+            "phase), make it a case")
 
 
 def takes_two(fn):
@@ -81,7 +112,7 @@ class Run:
         self.skipped, self.skip_seen = [], set()
         self.variants = self.resolve(specs)
         self.reference_name = reference
-        self.runs, self.rows = {}, []
+        self.runs, self.rows, self.parents = {}, [], {}
 
     # ---- variants ----
 
@@ -249,6 +280,8 @@ class Run:
                              f"{error}")
                     self.skip(suite.name, "*", variant, str(error))
                     continue
+                if suite.include:
+                    found = [c for c in found if suite.include.search(c.name)]
                 listed[variant.name] = {c.name for c in found}
                 for case in found:
                     cases.setdefault(case.name, case)
@@ -318,6 +351,22 @@ class Run:
         return metrics
 
     def record(self, suite, case, variant, repetition, metrics):
+        """A run's metrics, and those of the cases it reported besides its
+        own (sub-cases), each a case of its own. A run that reported only
+        sub-cases is not a case."""
+        subcases = metrics.pop("subcases", {})
+        for name, sub in subcases.items():
+            if "error" not in sub and suite.derive:
+                derived.apply(suite.expressions, sub)
+            self.parents.setdefault(suite.name, {})[name] = case
+            self.store(suite, name, variant, repetition, sub)
+        own = [k for k, v in metrics.items()
+               if isinstance(v, (int, float)) and not isinstance(v, bool)
+               and k not in ("iterations", "operations", "threads")]
+        if "error" in metrics or own or not subcases:
+            self.store(suite, case, variant, repetition, metrics)
+
+    def store(self, suite, case, variant, repetition, metrics):
         self.runs.setdefault(suite.name, {}).setdefault(
             case, {}).setdefault(variant.name, []).append(metrics)
         self.rows.append({"suite": suite.name, "case": case,
@@ -333,7 +382,15 @@ class Run:
             raw.write_text(json.dumps(found, indent=1, default=str))
             if isinstance(found, dict) and "error" in found:
                 return {"error": str(found["error"])}
-            return dict(flatten(found))
+            found = dict(found or {})
+            cases = found.pop("cases", {})
+            metrics = dict(flatten(found))
+            if cases:
+                metrics["subcases"] = {
+                    name: ({"error": str(m["error"])} if "error" in m
+                           else dict(flatten(m)))
+                    for name, m in cases.items()}
+            return metrics
         except Exception as error:  # a measure function's failure is data
             raw.write_text(traceback.format_exc())
             return {"error": f"{type(error).__name__}: {error}"}
@@ -396,31 +453,57 @@ class Run:
 
     # ---- results ----
 
+    def suite_metrics(self, suite_metrics):
+        return Metrics(list(suite_metrics) + self.config.metrics.configured)
+
     def document(self, plans):
-        metrics = self.config.metrics
-        suites, disagreed = [], []
+        suites, disagreed, warnings = [], [], []
         view = {}
         for plan in plans:
             suite = plan.suite
+            metrics = self.suite_metrics(suite.metrics)
             primary = suite.primary
             better = metrics.get(primary).better if primary else None
-            table = {}
+            recorded = self.runs.get(suite.name, {})
+            children = {}
+            for sub, parent in self.parents.get(suite.name, {}).items():
+                children.setdefault(parent, []).append(sub)
+            table, params, groups, threads = {}, {}, {}, {}
             for case in plan.cases:
-                by_variant = self.runs.get(suite.name, {}).get(case.name, {})
-                table[case.name] = {
-                    v.name: aggregate(by_variant.get(v.name, []), primary,
-                                      better, suite.aggregate, metrics)
-                    for v in plan.variants if plan.has(case.name, v)}
-                for key, seen in disagreements(suite.agree, by_variant):
-                    disagreed.append({"suite": suite.name, "case": case.name,
-                                      "key": key, "values": seen})
+                names = ([case.name] if case.name in recorded or
+                         case.name not in children else [])
+                names += children.get(case.name, [])
+                for name in names:
+                    by_variant = recorded.get(name, {})
+                    variants = (plan.variants if name == case.name
+                                else [v for v in plan.variants
+                                      if v.name in by_variant])
+                    table[name] = {
+                        v.name: aggregate(by_variant.get(v.name, []), primary,
+                                          better, suite.aggregate, metrics)
+                        for v in variants if name != case.name or
+                        plan.has(case.name, v)}
+                    params[name] = suite.params_of(name, case.params)
+                    groups[name] = suite.group(name)
+                    threads[name] = case.threads
+                    for key, seen in disagreements(suite.agree, by_variant):
+                        disagreed.append({"suite": suite.name, "case": name,
+                                          "key": key, "values": seen})
+            keys = {k for by_variant in table.values()
+                    for result in by_variant.values() for k in result
+                    if k != "error"}
             suites.append({
                 "name": suite.name, "title": suite.title,
                 "description": suite.description, "kind": suite.kind,
-                "primary": primary,
-                "groups": {c.name: suite.group(c.name) for c in plan.cases},
-                "threads": {c.name: c.threads for c in plan.cases},
+                "primary": primary, "groups": groups, "threads": threads,
+                "params": params,
+                "metrics": per_operation(metrics.describe(keys),
+                                         suite.operation),
                 "cases": table})
+            warning = case_like_keys(suite.name, table, metrics)
+            if warning:
+                warnings.append(warning)
+                self.say(f"warning: {warning}")
             for case, by_variant in table.items():
                 for variant, result in by_variant.items():
                     if "error" not in result:
@@ -432,27 +515,35 @@ class Run:
                 made = d.fn(view.get(variant.name, {}), variant) or {}
                 for case, row in made.items():
                     table.setdefault(case, {})[variant.name] = row
-            if table:
-                suites.append({
-                    "name": d.name, "title": d.title,
-                    "description": d.description, "kind": "derived",
-                    "primary": d.primary,
-                    "groups": {c: d.name for c in table},
-                    "threads": {c: 1 for c in table}, "cases": table})
-        views = []
-        for v in self.config.views:
-            suite = next((s for s in suites if s["name"] == v.suite), None)
-            if suite is None:
+            if not table:
                 continue
-            cases = [c for c in suite["cases"]
-                     if v.cases is None or re.search(v.cases, c)]
-            if cases:
-                views.append({"title": v.title, "suite": v.suite,
-                              "description": v.description, "cases": cases,
-                              "metrics": v.metrics})
+            # the config's definitions name what a derivation made
+            metrics = Metrics(self.config.metrics.configured + d.metrics)
+            keys = {k for by_variant in table.values()
+                    for row in by_variant.values() for k in row}
+            into = next((s for s in suites if s["name"] == d.into), None)
+            if into is not None:
+                # more metrics of cases the suite has
+                for case, by_variant in table.items():
+                    for variant, row in by_variant.items():
+                        result = into["cases"].get(case, {}).get(variant)
+                        if result is not None and "error" not in result:
+                            result.update(row)
+                into["metrics"].update(metrics.describe(keys))
+                continue
+            suites.append({
+                "name": d.name, "title": d.title,
+                "description": d.description, "kind": "derived",
+                "primary": d.primary,
+                "groups": {c: d.name for c in table},
+                "threads": {c: 1 for c in table},
+                "params": {c: (d.params(c) if d.params else {})
+                           for c in table},
+                "metrics": metrics.describe(keys), "cases": table})
         keys = {k for s in suites for by_variant in s["cases"].values()
                 for result in by_variant.values() for k in result
                 if k != "error"}
+        metrics = self.config.metrics
         meta = dict(self.meta)
         meta.update({
             "project": self.config.name, "reference": self.reference,
@@ -473,8 +564,8 @@ class Run:
                          for v in self.variants}})
         return {"schema": SCHEMA, "meta": meta,
                 "metrics": metrics.describe(keys), "suites": suites,
-                "views": views, "disagreements": disagreed,
-                "skipped": self.skipped}
+                "disagreements": disagreed, "skipped": self.skipped,
+                "warnings": warnings}
 
     def in_reports(self):
         """Whether the report is one of the reports directory's, which

@@ -12,6 +12,10 @@ class Collector:
     def available(self):
         return True
 
+    def metrics(self):
+        """What the collector's keys are."""
+        return []
+
     def argv(self):
         return []
 
@@ -24,6 +28,15 @@ class Time(Collector):
     minor and major faults and context switches."""
 
     path = "/usr/bin/time"
+
+    def metrics(self):
+        from .metrics import Metric
+        return [Metric("peak_mb", "Peak RSS", "MB", section="memory"),
+                Metric("faults", "Page faults", "per run", section="process"),
+                Metric("major_faults", "Major faults", "per run",
+                       section="process"),
+                Metric("switches", "Context switches", "per run",
+                       section="process")]
 
     def available(self):
         return shutil.which(self.path) is not None
@@ -80,6 +93,17 @@ class PerfStat(Collector):
 
     def available(self):
         return bool(self.probe())
+
+    def metrics(self):
+        """perf counts the whole process: per run, not per operation."""
+        from .metrics import DEFAULTS, Metric
+        found = []
+        for key in self.wanted:
+            default = next((m for m in DEFAULTS if m.key == key), None)
+            found.append(Metric(key, default.label if default else key,
+                                "per run", section=default.section
+                                if default else "cpu"))
+        return found
 
     def argv(self):
         events = self.probe()

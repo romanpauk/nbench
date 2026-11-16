@@ -134,7 +134,7 @@ let D = null;
 const SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"];
 const state = { tab: "overview", run: 0, suite: "", metric: {}, search: "", machine: "", branch: "", last: 0,
   quick: false, mode: "abs", dim: "", base: "", match: null, cmode: "base", by: "variant", line: "",
-  tmode: "abs", case: {}, sort: { col: null, dir: 1 }, open: new Set(), groups: new Set() };
+  tmode: "abs", along: "", fix: "", case: {}, sort: { col: null, dir: 1 }, open: new Set(), groups: new Set() };
 
 /* ---------- formatting ---------- */
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -165,13 +165,14 @@ function worseBy(v, best, better) {
 }
 
 /* ---------- the data ---------- */
-function meta(k) { return D.metrics[k] || { label: k, unit: "", better: null, section: "other", noise: null, abs_tol: 0, explain: null }; }
-function label(k) { const m = meta(k); return `${esc(m.label)}${m.unit ? ` <span class="muted">${esc(m.unit)}</span>` : ""}`; }
+// What a key is in a suite: the suite's definition, else the runs'.
+function meta(k, s) { return (s && s.metrics && s.metrics[k]) || D.metrics[k] || { label: k, unit: "", better: null, section: "other", noise: null, abs_tol: 0, explain: null }; }
+function label(k, s) { const m = meta(k, s); return `${esc(m.label)}${m.unit ? ` <span class="muted">${esc(m.unit)}</span>` : ""}`; }
 const suite = () => D.suites.find(s => s.name === state.suite) || D.suites[0];
 function keysOf(s, all) {
-  return s.keys.filter(k => all || (meta(k).section !== "run" && !/_(noise|spread)$/.test(k)))
-    .sort((a, b) => (SECTIONS.indexOf(meta(a).section) - SECTIONS.indexOf(meta(b).section)) ||
-      ((meta(a).order || 0) - (meta(b).order || 0)) || a.localeCompare(b));
+  return s.keys.filter(k => all || (meta(k, s).section !== "run" && !/_(noise|spread)$/.test(k)))
+    .sort((a, b) => (SECTIONS.indexOf(meta(a, s).section) - SECTIONS.indexOf(meta(b, s).section)) ||
+      ((meta(a, s).order || 0) - (meta(b, s).order || 0)) || a.localeCompare(b));
 }
 function metricOf(s) {
   const keys = keysOf(s), m = state.metric[s.name];
@@ -208,18 +209,18 @@ function runEntries(s) { return D.byRun[state.run].filter(e => inSuite(s, e)); }
 function geoTable(s, es) {
   const cases = s.cases.filter(visible(s));
   const rows = keysOf(s).slice(0, 14).map(k => {
-    const m = meta(k);
+    const m = meta(k, s);
     const g = es.map(e => {
       const r = refOf(e);
       const xs = cases.map(c => ratio(val(s, c, k, e), r === null ? null : val(s, c, k, r))).filter(x => x !== null && x > 0);
       return { g: gmean(xs), n: xs.length };
     });
-    return `<tr><td>${label(k)}</td>${g.map((x, i) => `<td ${heat(x.g, m.better, refOf(es[i]) === es[i] ? "ref" : "")}>${ratioText(x.g)}</td>`).join("")}<td class="num muted">${Math.max(...g.map(x => x.n))}</td></tr>`;
+    return `<tr><td>${label(k, s)}</td>${g.map((x, i) => `<td ${heat(x.g, m.better, refOf(es[i]) === es[i] ? "ref" : "")}>${ratioText(x.g)}</td>`).join("")}<td class="num muted">${Math.max(...g.map(x => x.n))}</td></tr>`;
   });
   return `<div class="scroll"><table><thead><tr><th>${esc(s.title)}</th>${es.map(e => `<th class="plain">${esc(entryLabel(e))}</th>`).join("")}<th>cases</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 function gaps(s, R) {
-  const p = s.primary, m = meta(p);
+  const p = s.primary, m = meta(p, s);
   if (!p || !m.better) return [];
   const es = D.byRun[R].filter(e => inSuite(s, e)), run = D.runs[R], out = [];
   for (const c of s.cases) {
@@ -234,7 +235,7 @@ function gaps(s, R) {
       if (worse <= noise) continue;
       const reasons = [];
       for (const k of keysOf(s)) {
-        const km = meta(k);
+        const km = meta(k, s);
         if (k === p || km.explain === null || km.explain === undefined || !km.better) continue;
         const a = val(s, c, k, ref), b = val(s, c, k, best[1]);
         if (a === null || b === null) continue;
@@ -267,7 +268,7 @@ function overview() {
   return h + suiteTable(suite());
 }
 function suiteTable(s) {
-  const es = runEntries(s), k = metricOf(s), m = meta(k);
+  const es = runEntries(s), k = metricOf(s), m = meta(k, s);
   if (!es.length) return `<section class="panel"><p class="note">${esc(s.title)} did not run in this run.</p></section>`;
   const groups = [...new Set(s.cases.map(c => s.groups[c]))].sort();
   let rows = s.cases.filter(visible(s)).map(c => ({ c, vals: es.map(e => val(s, c, k, e)) }));
@@ -280,7 +281,7 @@ function suiteTable(s) {
   const si = c => state.sort.col === c ? (state.sort.dir > 0 ? " ▲" : " ▼") : "";
   let h = `<section class="panel"><h2>${esc(s.title)} <span class="count">${rows.length} cases</span></h2>${s.description ? `<p class="note">${esc(s.description)}</p>` : ""}
     <div class="controls"><div class="seg" role="group" aria-label="Values"><button data-mode="abs" aria-pressed="${state.mode === "abs"}">Absolute</button><button data-mode="rel" aria-pressed="${state.mode === "rel"}">Relative to the reference</button></div>
-    <span class="count">${label(k)}. Click a column to sort, a row for every metric.</span></div>
+    <span class="count">${label(k, s)}. Click a column to sort, a row for every metric.</span></div>
     ${groups.length > 1 && groups.length < s.cases.length ? `<div class="chips" style="margin-bottom:10px">${groups.map(g => `<button class="chip" data-group="${esc(g)}" aria-pressed="${state.groups.has(g)}">${esc(g)}</button>`).join("")}</div>` : ""}
     <div class="scroll"><table><thead><tr><th class="sortable" data-col="-1">case${si(-1)}</th>${es.map((e, i) => `<th class="sortable plain" data-col="${i}">${esc(entryLabel(e))}${si(i)}</th>`).join("")}</tr></thead><tbody>`;
   for (const r of rows) {
@@ -303,8 +304,8 @@ function detail(s, c, es) {
   for (const k of keysOf(s, true)) {
     const vs = es.map(e => val(s, c, k, e));
     if (vs.every(v => v === null)) continue;
-    const m = meta(k);
-    h += `<tr><td>${label(k)}</td>${vs.map((v, i) => `<td ${heat(ri >= 0 && i !== ri ? ratio(v, vs[ri]) : null, m.better, i === ri ? "ref" : "")}>${sig(v, 4)}${ri >= 0 && i !== ri && v !== null ? ` <span class="muted">${ratioText(ratio(v, vs[ri]))}</span>` : ""}</td>`).join("")}</tr>`;
+    const m = meta(k, s);
+    h += `<tr><td>${label(k, s)}</td>${vs.map((v, i) => `<td ${heat(ri >= 0 && i !== ri ? ratio(v, vs[ri]) : null, m.better, i === ri ? "ref" : "")}>${sig(v, 4)}${ri >= 0 && i !== ri && v !== null ? ` <span class="muted">${ratioText(ratio(v, vs[ri]))}</span>` : ""}</td>`).join("")}</tr>`;
   }
   const errs = es.filter(e => errorOf(s, c, e)).map(e => `${esc(entryLabel(e))}: ${esc(errorOf(s, c, e))}`);
   const run = D.runs[state.run];
@@ -321,12 +322,15 @@ function dimsVarying(es) {
   return out;
 }
 function compare() {
-  const s = suite(), k = metricOf(s), m = meta(k);
+  const s = suite(), k = metricOf(s), m = meta(k, s);
   const runs = new Set(scopeRuns());
   const es = D.entries.map((e, i) => i).filter(i => runs.has(D.entries[i].run) && inSuite(s, i));
-  const dims = dimsVarying(es);
+  const params = caseParams(s).map(p => "case " + p);
+  const dims = dimsVarying(es).concat(params);
   if (!dims.length) return `<section class="panel"><p class="note">Nothing varies among the runs in scope: widen the scope (machine, branch, runs) or run more variants.</p></section>`;
   const dim = dims.includes(state.dim) ? state.dim : dims[0];
+  const pick = `<div class="field"><label for="dim">Dimension</label><select id="dim">${dims.map(d => `<option ${d === dim ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>`;
+  if (dim.startsWith("case ")) return `<section class="panel"><h2>Compare by ${esc(dim)}</h2><div class="controls">${pick}</div>${compareParam(s, dim.slice(5), k, m)}</section>`;
   const values = [...new Set(es.map(e => dimValue(e, dim)))];
   const base = values.includes(state.base) ? state.base : values[0];
   const others = dims.filter(d => d !== dim && d !== "run");
@@ -362,11 +366,11 @@ function compare() {
   else if (runsUsed.size > 1) warn = `The values come from ${runsUsed.size} runs: times drift between sessions, so compare them relative to each run's reference (the last mode); counts and sizes compare as they are.`;
   const keyLabel = key => used.length > 1 ? JSON.parse(key).filter(Boolean).join(" · ") : "";
   let h = `<section class="panel"><h2>Compare by ${esc(dim)}</h2>
-    <div class="controls"><div class="field"><label for="dim">Dimension</label><select id="dim">${dims.map(d => `<option ${d === dim ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>
+    <div class="controls">${pick}
     <div class="field"><label for="base">Baseline</label><select id="base">${values.map(v => `<option ${v === base ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
     <div class="seg" role="group" aria-label="Values"><button data-cmode="abs" aria-pressed="${state.cmode === "abs"}">Absolute</button><button data-cmode="base" aria-pressed="${state.cmode === "base"}">Relative to the baseline</button><button data-cmode="norm" aria-pressed="${state.cmode === "norm"}">Relative, each to its run's reference</button></div></div>
     ${others.length ? `<div class="controls"><span class="lab">Held equal</span><div class="chips">${others.map(d => `<button class="chip" data-match="${esc(d)}" aria-pressed="${match.has(d)}">${esc(d)}</button>`).join("")}</div></div>` : ""}
-    <p class="note">${label(k)}. For every combination of the held dimensions, the latest run of each ${esc(dim)}; ${state.cmode === "abs" ? "absolute values" : state.cmode === "base" ? `relative to ${esc(base)}` : `each relative to the reference of its own run, then to ${esc(base)}`}.</p>
+    <p class="note">${label(k, s)}. For every combination of the held dimensions, the latest run of each ${esc(dim)}; ${state.cmode === "abs" ? "absolute values" : state.cmode === "base" ? `relative to ${esc(base)}` : `each relative to the reference of its own run, then to ${esc(base)}`}.</p>
     ${warn ? `<p class="warn">${esc(warn)}</p>` : ""}`;
   if (!rows.length) return h + `<p class="note">No combination has ${esc(base)} and another ${esc(dim)}: hold fewer dimensions equal.</p></section>`;
   const gm = values.map((v, i) => {
@@ -410,12 +414,11 @@ function niceTicks(lo, hi, n) {
   for (let t = Math.floor(lo / step) * step; t <= hi + step * 1e-9; t += step) out.push(Number(t.toPrecision(12)));
   return out;
 }
-function chart(s, c, k, runs, lines, rel) {
-  const shown = lines.filter(l => l.color);
-  const v = (l, R) => { const e = l.byRun.get(R); return e === undefined ? null : rel ? relToRef(s, c, k, e) : val(s, c, k, e); };
-  const series = shown.map(l => ({ ...l, pts: runs.map(R => v(l, R)) }));
+// A line chart: series [{key, color, pts}] over the points of labels;
+// tip(j) is the tooltip's heading at point j.
+function plot(labels, series, rel, aria, tip, more) {
   const all = series.flatMap(x => x.pts).filter(x => x !== null);
-  if (!all.length) return `<p class="note">No ${esc(meta(k).label)} of ${esc(c)} in the runs in scope.</p>`;
+  if (!all.length) return `<p class="note">No values of ${esc(aria)}.</p>`;
   const width = Math.max(320, Math.min(1400, (document.getElementById("main").clientWidth || 900) - 34));
   const direct = series.length > 1 && series.length <= 4;
   const M = { l: 64, r: direct ? 150 : 16, t: 10, b: 34 }, H = 260, w = width - M.l - M.r, h = H - M.t - M.b;
@@ -423,19 +426,19 @@ function chart(s, c, k, runs, lines, rel) {
   if (rel) { lo = Math.min(lo, 1); hi = Math.max(hi, 1); }
   const ys = niceTicks(lo, hi, 4);
   lo = Math.min(lo, ys[0]); hi = Math.max(hi, ys[ys.length - 1]);
-  const x = j => M.l + (runs.length === 1 ? w / 2 : (w * j) / (runs.length - 1));
+  const x = j => M.l + (labels.length === 1 ? w / 2 : (w * j) / (labels.length - 1));
   const y = q => M.t + h - ((q - lo) / (hi - lo || 1)) * h;
-  let svg = `<svg viewBox="0 0 ${width} ${H}" height="${H}" role="img" aria-label="${esc(meta(k).label)} of ${esc(c)} over ${runs.length} runs">`;
-  for (const t of ys) svg += `<line x1="${M.l}" x2="${M.l + w}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${M.l - 8}" y="${y(t) + 4}" text-anchor="end">${sig(t, 3)}${rel ? "×" : ""}</text>`;
-  const every = Math.max(1, Math.ceil(runs.length / Math.max(2, Math.floor(w / 96))));
-  runs.forEach((R, j) => { if (j % every === 0 || j === runs.length - 1) svg += `<text x="${x(j)}" y="${H - 10}" text-anchor="middle">${esc(D.runs[R].date.slice(5))}${D.runs[R].quick ? " q" : ""}</text>`; });
+  let svg = `<svg viewBox="0 0 ${width} ${H}" height="${H}" role="img" aria-label="${esc(aria)}">`;
+  for (const v of ys) svg += `<line x1="${M.l}" x2="${M.l + w}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${M.l - 8}" y="${y(v) + 4}" text-anchor="end">${sig(v, 3)}${rel ? "×" : ""}</text>`;
+  const every = Math.max(1, Math.ceil(labels.length / Math.max(2, Math.floor(w / 96))));
+  labels.forEach((l, j) => { if (j % every === 0 || j === labels.length - 1) svg += `<text x="${x(j)}" y="${H - 10}" text-anchor="middle">${esc(l)}</text>`; });
   svg += `<line x1="${M.l}" x2="${M.l + w}" y1="${M.t + h}" y2="${M.t + h}" stroke="var(--line)"/>`;
   const ends = [];
   for (const sr of series) {
     let d = "", pen = false;
     sr.pts.forEach((q, j) => { if (q === null) { pen = false; return; } d += `${pen ? "L" : "M"}${x(j).toFixed(1)},${y(q).toFixed(1)}`; pen = true; });
     if (d) svg += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-    if (runs.length <= 40) sr.pts.forEach((q, j) => { if (q !== null) svg += `<circle cx="${x(j)}" cy="${y(q)}" r="4" fill="${sr.color}" stroke="var(--surface)" stroke-width="2"/>`; });
+    if (labels.length <= 40) sr.pts.forEach((q, j) => { if (q !== null) svg += `<circle cx="${x(j)}" cy="${y(q)}" r="4" fill="${sr.color}" stroke="var(--surface)" stroke-width="2"/>`; });
     const last = sr.pts.map((q, j) => [q, j]).filter(p => p[0] !== null).pop();
     if (last) ends.push({ sr, y: y(last[0]) });
   }
@@ -445,23 +448,20 @@ function chart(s, c, k, runs, lines, rel) {
     for (const e of ends) svg += `<line x1="${M.l + w + 8}" x2="${M.l + w + 18}" y1="${e.y}" y2="${e.y}" stroke="${e.sr.color}" stroke-width="3" stroke-linecap="round"/><text class="end" x="${M.l + w + 24}" y="${e.y + 4}">${esc(e.sr.key.length > 20 ? e.sr.key.slice(0, 19) + "…" : e.sr.key)}</text>`;
   }
   svg += `<line id="cross" x1="0" x2="0" y1="${M.t}" y2="${M.t + h}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/><rect x="${M.l - 10}" y="${M.t}" width="${w + 20}" height="${h}" fill="transparent"/></svg>`;
-  G = { runs, series, x, width, rel };
+  G = { labels, series, x, width, rel, tip };
   const legend = series.length > 1 ? `<div class="legend">${series.map(l => `<span><i style="background:${l.color}"></i>${esc(l.key)}</span>`).join("")}</div>` : "";
-  const more = lines.length > 8 ? `<p class="note">The first eight of ${lines.length} lines are drawn; narrow the scope for the others. The table has every one.</p>` : "";
-  return `${legend}<div class="plot" id="plot">${svg}<div class="tip" id="tip"></div></div>${more}`;
+  return `${legend}<div class="plot" id="plot">${svg}<div class="tip" id="tip"></div></div>${more || ""}`;
 }
 function hover(e) {
-  const plot = document.getElementById("plot"), tip = document.getElementById("tip"), cross = document.getElementById("cross");
-  if (!G || !plot || !plot.getBoundingClientRect) return;
-  const box = plot.getBoundingClientRect(), scale = G.width / box.width, px = (e.clientX - box.left) * scale;
+  const box = document.getElementById("plot"), tip = document.getElementById("tip"), cross = document.getElementById("cross");
+  if (!G || !box || !box.getBoundingClientRect) return;
+  const r = box.getBoundingClientRect(), scale = G.width / r.width, px = (e.clientX - r.left) * scale;
   let j = 0, best = Infinity;
-  G.runs.forEach((_, i) => { const d = Math.abs(G.x(i) - px); if (d < best) { best = d; j = i; } });
-  const run = D.runs[G.runs[j]];
+  G.labels.forEach((_, i) => { const d = Math.abs(G.x(i) - px); if (d < best) { best = d; j = i; } });
   cross.setAttribute("x1", G.x(j)); cross.setAttribute("x2", G.x(j)); cross.setAttribute("visibility", "visible");
-  tip.innerHTML = `<div><b>${esc(run.label)}</b> <span class="muted">${esc(run.machine)}${run.quick ? " · quick" : ""}</span></div>` +
-    G.series.map(sr => `<div class="row"><span><i style="background:${sr.color}"></i>${esc(sr.key)}</span><span class="num">${sig(sr.pts[j], 4)}${G.rel && sr.pts[j] !== null ? "×" : ""}</span></div>`).join("");
+  tip.innerHTML = `<div>${G.tip(j)}</div>` + G.series.map(sr => `<div class="row"><span><i style="background:${sr.color}"></i>${esc(sr.key)}</span><span class="num">${sig(sr.pts[j], 4)}${G.rel && sr.pts[j] !== null ? "×" : ""}</span></div>`).join("");
   tip.style.display = "block";
-  tip.style.left = `${Math.min(box.width - tip.offsetWidth - 4, Math.max(0, G.x(j) / scale + 12))}px`;
+  tip.style.left = `${Math.min(r.width - tip.offsetWidth - 4, Math.max(0, G.x(j) / scale + 12))}px`;
   tip.style.top = "8px";
 }
 function unhover() {
@@ -474,18 +474,93 @@ function selectedCase(s) {
   if (!cases.includes(state.case[s.name])) state.case[s.name] = cases[0];
   return state.case[s.name];
 }
+// A metric of a case over the runs, a line per trend line.
+function overRuns(s, c, k, runs, lines, rel) {
+  const shown = lines.filter(l => l.color);
+  const series = shown.map(l => ({ key: l.key, color: l.color, pts: runs.map(R => {
+    const e = l.byRun.get(R);
+    return e === undefined ? null : rel ? relToRef(s, c, k, e) : val(s, c, k, e); }) }));
+  const more = lines.length > 8 ? `<p class="note">The first eight of ${lines.length} lines are drawn; narrow the scope for the others. The table has every one.</p>` : "";
+  return plot(runs.map(R => D.runs[R].date.slice(5) + (D.runs[R].quick ? " q" : "")), series, rel,
+    `${meta(k, s).label} of ${c} over ${runs.length} runs`,
+    j => { const run = D.runs[runs[j]]; return `<b>${esc(run.label)}</b> <span class="muted">${esc(run.machine)}${run.quick ? " · quick" : ""}</span>`; }, more);
+}
+
+/* ---------- case parameters ---------- */
+const paramsOf = (s, c) => (s.params && s.params[c]) || {};
+function caseParams(s) {
+  const seen = {};
+  for (const c of s.cases) for (const [k, v] of Object.entries(paramsOf(s, c))) (seen[k] = seen[k] || new Set()).add(v);
+  return Object.keys(seen).filter(k => seen[k].size > 1);
+}
+function ordered(values) {
+  const all = [...values];
+  return all.every(v => v !== "" && isFinite(+v)) ? all.sort((a, b) => a - b) : all;
+}
+// The cases along a parameter: rows of the other parameters, a case per value.
+function along(s, p) {
+  const rows = new Map(), values = new Set();
+  for (const c of s.cases.filter(visible(s))) {
+    const ps = paramsOf(s, c);
+    if (!(p in ps)) continue;
+    const rest = Object.keys(ps).filter(k => k !== p).sort().map(k => `${k}=${ps[k]}`).join(" · ");
+    if (!rows.has(rest)) rows.set(rest, new Map());
+    rows.get(rest).set(ps[p], c);
+    values.add(ps[p]);
+  }
+  return { rows, values: ordered(values) };
+}
+function compareParam(s, p, k, m) {
+  const es = runEntries(s), { rows, values } = along(s, p);
+  const base = values.includes(state.base) ? state.base : values[0];
+  const rel = state.cmode !== "abs";
+  let h = `<div class="controls"><div class="field"><label for="base">Baseline</label><select id="base">${values.map(v => `<option ${v === base ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+    <div class="seg" role="group" aria-label="Values"><button data-cmode="abs" aria-pressed="${!rel}">Absolute</button><button data-cmode="base" aria-pressed="${rel}">Relative to the baseline</button></div></div>
+    <p class="note">${label(k, s)} of ${esc(D.runs[state.run].label)}: the cases of each combination of the other parameters, by ${esc(p)}, under each variant${rel ? `, relative to ${esc(p)}=${esc(base)}` : ""}.</p>`;
+  const lines = [];
+  for (const [rest, byValue] of rows) for (const e of es) {
+    const b = byValue.has(base) ? val(s, byValue.get(base), k, e) : null;
+    const cells = values.map(v => byValue.has(v) ? val(s, byValue.get(v), k, e) : null).map(x => rel ? ratio(x, b) : x);
+    if (cells.some(x => x !== null)) lines.push({ rest, e, cells });
+  }
+  if (!lines.length) return h + `<p class="note">No cases of ${esc(p)} in this run.</p>`;
+  const gm = values.map((v, i) => gmean(lines.map(l => l.cells[i]).filter(x => x !== null && x > 0)));
+  h += `<div class="scroll"><table><thead><tr><th>${esc(p)} →</th>${values.map(v => `<th class="plain">${esc(v)}${v === base && rel ? ' <span class="muted">(baseline)</span>' : ""}</th>`).join("")}</tr></thead><tbody>`;
+  if (rel) h += `<tr class="gm"><td>geometric mean <span class="muted">(${lines.length} rows)</span></td>${gm.map((g, i) => `<td ${values[i] === base ? 'class="num ref"' : heat(g, m.better)}>${ratioText(g)}</td>`).join("")}</tr>`;
+  for (const l of lines.slice(0, 600)) h += `<tr><td>${esc(l.rest || s.title)} <span class="muted">· ${esc(entryLabel(l.e))}</span></td>${l.cells.map((x, i) => rel ? `<td ${values[i] === base ? 'class="num ref"' : heat(x, m.better)}>${ratioText(x)}</td>` : `<td class="num">${sig(x, 3)}</td>`).join("")}</tr>`;
+  return h + `</tbody></table></div>`;
+}
+
 function trend() {
-  const s = suite(), k = metricOf(s), m = meta(k), runs = scopeRuns().filter(R => D.byRun[R].some(e => inSuite(s, e)));
+  const s = suite(), k = metricOf(s), m = meta(k, s), runs = scopeRuns().filter(R => D.byRun[R].some(e => inSuite(s, e)));
+  const params = caseParams(s);
+  const axis = params.includes(state.along) ? state.along : (D.runs.length > 1 || !params.length ? "runs" : params[0]);
+  const rel = state.tmode === "rel";
+  let h = `<section class="panel"><div class="controls"><div class="field"><label for="along">Along</label><select id="along">${(D.runs.length > 1 ? ["runs"] : []).concat(params).map(a => `<option ${a === axis ? "selected" : ""} value="${esc(a)}">${a === "runs" ? "the runs" : "case " + esc(a)}</option>`).join("")}</select></div>`;
+  if (axis !== "runs") {
+    // a curve: the metric along a case parameter, a line per variant of the run
+    const { rows, values } = along(s, axis);
+    const groups = [...rows.keys()];
+    const group = groups.includes(state.fix) ? state.fix : groups[0];
+    const es = runEntries(s);
+    h += `<div class="field"><label for="fix">Of</label><select id="fix">${groups.map(g => `<option ${g === group ? "selected" : ""} value="${esc(g)}">${esc(g || "every case")}</option>`).join("")}</select></div>
+      <div class="seg" role="group" aria-label="Values"><button data-tmode="abs" aria-pressed="${!rel}">Absolute</button><button data-tmode="rel" aria-pressed="${rel}">Relative to the reference</button></div></div>
+      <h2>${label(k, s)} along ${esc(axis)} <span class="muted" style="font-weight:400">${esc(group || "")}, ${esc(D.runs[state.run].label)}</span></h2>`;
+    const byValue = rows.get(group) || new Map();
+    const series = es.slice(0, 8).map((e, i) => ({ key: entryLabel(e), color: PALETTE[i], pts: values.map(v => {
+      const c = byValue.get(v);
+      return c === undefined ? null : rel ? relToRef(s, c, k, e) : val(s, c, k, e); }) }));
+    return h + plot(values, series, rel, `${m.label} along ${axis}`, j => `<b>${esc(axis)}=${esc(values[j])}</b>`) + "</section>";
+  }
   const { by, lines } = trendLines(s, runs);
   const c = selectedCase(s);
-  const rel = state.tmode === "rel";
   const line = lines.find(l => l.key === state.line) || lines[0];
   const noise = m.noise === null || m.noise === undefined ? 0.03 : m.noise;
-  let h = `<section class="panel"><h2>${esc(c || "")} <span class="muted" style="font-weight:400">${label(k)} over ${runs.length} runs</span></h2>
-    <div class="controls"><div class="field"><label for="by">Lines by</label><select id="by">${D.dims.map(d => `<option ${d === by ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>
+  h += `<div class="field"><label for="by">Lines by</label><select id="by">${D.dims.map(d => `<option ${d === by ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>
     <div class="seg" role="group" aria-label="Values"><button data-tmode="abs" aria-pressed="${!rel}">Absolute</button><button data-tmode="rel" aria-pressed="${rel}">Relative to each run's reference</button></div></div>
+    <h2>${esc(c || "")} <span class="muted" style="font-weight:400">${label(k, s)} over ${runs.length} runs</span></h2>
     <p class="note">Times of different sessions compare only as well as the host held still; relative to each run's reference they cancel most of its drift. Counts and sizes compare as they are.</p>`;
-  h += c ? chart(s, c, k, runs, lines, rel) : "";
+  h += c ? overRuns(s, c, k, runs, lines, rel) : "";
   h += `</section><section class="panel"><h2>Every case over the runs</h2>
     <div class="controls"><div class="field"><label for="line">Line</label><select id="line">${lines.map(l => `<option ${l === line ? "selected" : ""}>${esc(l.key)}</option>`).join("")}</select></div>
     <span class="count">A value is colored when it moved past ${(noise * 100).toFixed(noise < 0.01 ? 1 : 0)}% since the case's previous run: green better, red worse. Click a row to chart it, a run to show it.</span></div>`;
@@ -517,9 +592,10 @@ function caseTab() {
   const s = suite(), c = selectedCase(s);
   if (!c) return `<section class="panel"><p class="note">No case matches the filter.</p></section>`;
   const es = runEntries(s), k = metricOf(s), runs = scopeRuns().filter(R => D.byRun[R].some(e => inSuite(s, e)));
+  const ps = Object.entries(paramsOf(s, c)).map(([a, b]) => `${a}=${b}`).join(" · ");
   const { lines } = trendLines(s, runs);
-  return `<section class="panel"><h2>${esc(c)} <span class="muted" style="font-weight:400">in ${esc(D.runs[state.run].label)}</span></h2>${es.length ? detail(s, c, es) : `<p class="note">Not in this run.</p>`}</section>
-    <section class="panel"><h2>${label(k)} over the runs</h2>${chart(s, c, k, runs, lines, state.tmode === "rel")}</section>`;
+  return `<section class="panel"><h2>${esc(c)} <span class="muted" style="font-weight:400">in ${esc(D.runs[state.run].label)}</span></h2>${ps ? `<p class="note">${esc(ps)}</p>` : ""}${es.length ? detail(s, c, es) : `<p class="note">Not in this run.</p>`}</section>
+    ${runs.length > 1 ? `<section class="panel"><h2>${label(k, s)} over the runs</h2>${overRuns(s, c, k, runs, lines, state.tmode === "rel")}</section>` : ""}`;
 }
 function runsTab() {
   const scoped = new Set(scopeRuns());
@@ -557,7 +633,7 @@ function controls() {
   options("run", D.runs.map((r, i) => [i, r.label + (r.quick ? " (quick)" : "")]).reverse(), state.run);
   options("suite", D.suites.map(x => [x.name, x.title]), s.name);
   const k = metricOf(s);
-  options("metric", keysOf(s).map(x => [x, meta(x).label + (meta(x).unit ? ` (${meta(x).unit})` : "")]), k);
+  options("metric", keysOf(s).map(x => [x, meta(x, s).label + (meta(x, s).unit ? ` (${meta(x, s).unit})` : "")]), k);
   const machines = [...new Set(D.runs.map(r => r.machine))], branches = [...new Set(D.runs.map(r => r.branch).filter(Boolean))];
   options("machine", machines.map(m => [m, m]), state.machine, "every machine");
   options("branch", branches.map(b => [b, b]), state.branch, "every branch");
@@ -571,14 +647,14 @@ function controls() {
 }
 function render() {
   if (!TABS.some(t => t[0] === state.tab)) state.tab = "overview";
-  const tabs = D.runs.length > 1 ? TABS : TABS.filter(t => t[0] !== "trend");
+  const tabs = D.runs.length > 1 || D.suites.some(s => caseParams(s).length) ? TABS : TABS.filter(t => t[0] !== "trend");
   document.getElementById("tabs").innerHTML = tabs.map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="${t[0] === state.tab}">${t[1]}</button>`).join("");
   controls();
   G = null;
   document.getElementById("main").innerHTML = TABS.find(t => t[0] === state.tab)[2]();
   saveHash();
 }
-const HASHED = ["tab", "suite", "dim", "base", "cmode", "by", "tmode", "mode", "machine", "branch", "last", "line"];
+const HASHED = ["tab", "suite", "dim", "base", "cmode", "by", "tmode", "mode", "machine", "branch", "last", "line", "along", "fix"];
 function saveHash() {
   const p = new URLSearchParams();
   for (const k of HASHED) if (state[k] !== "" && state[k] !== 0 && state[k] !== null) p.set(k, state[k]);
@@ -616,6 +692,8 @@ function wire() {
     else if (t.id === "base") state.base = t.value;
     else if (t.id === "by") { state.by = t.value; state.line = ""; }
     else if (t.id === "line") state.line = t.value;
+    else if (t.id === "along") { state.along = t.value; state.fix = ""; }
+    else if (t.id === "fix") state.fix = t.value;
     else return;
     render();
   });

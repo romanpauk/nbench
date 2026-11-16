@@ -125,11 +125,13 @@ def collect(found, base=""):
             if name not in suites:
                 order.append(name)
                 suites[name] = {"name": name, "cases": [], "keys": [],
-                                "groups": {}, "threads": {}, "data": {},
-                                "errors": {}}
+                                "groups": {}, "threads": {}, "params": {},
+                                "metrics": {}, "data": {}, "errors": {}}
             entry = suites[name]
             for field in ("title", "description", "primary", "kind"):
                 entry[field] = suite.get(field)
+            entry["metrics"].update(suite.get("metrics", {}))
+            entry["params"].update(suite.get("params", {}))
             for case, by_variant in suite["cases"].items():
                 if case not in entry["data"]:
                     entry["cases"].append(case)

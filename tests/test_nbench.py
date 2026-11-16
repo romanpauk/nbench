@@ -194,29 +194,47 @@ def measure(case, variant):
     return {"object": {"code": len(case) * int(variant.values["scale"])},
             "seconds": 0.5}
 
+def operations(case, variant):
+    # one program counts several operations: a case each
+    scale = int(variant.values["scale"])
+    return {"cases": {f"{case}/register": {"instructions": 10 * scale},
+                      f"{case}/resolve": {"instructions": 3 * scale},
+                      f"{case}/broken": {"error": "no record"} } }
+
+def phases(case, variant):
+    # a phase's name in the key: what the warning is for
+    return {f"phase{i}": i for i in range(30 if case == "a" else 1)}
+
 config = Config(
     name="test",
     variant=factory,
     default_variants=lambda run: [("one", "1"), ("two", "2")],
     suites=[
         Command("work", "echo n=$(( {n} * $SCALE )) t={n}; echo extra >&2",
-                params={"n": [3, 5]}, case="n{n}",
+                values={"n": [3, 5]}, case="n{n}",
                 parse=regex(r"n=(?P<work>\\d+) t=(?P<n>\\d+)"),
                 derive={"per": "work / n"}, agree=["n"], primary="work",
                 repetitions=2),
-        Command("same", "echo count=$SCALE", params={"k": [1]},
+        Command("same", "echo count=$SCALE", values={"k": [1]},
                 parse=regex(r"count=(?P<count>\\d+)"), agree=["count"],
                 primary="count"),
         Python("compile", ["headers", "runtime/empty"], measure,
                primary="object/code"),
+        Python("operations", {"runtime/unique": {"container": "runtime"} },
+               operations, primary="instructions",
+               params=r"/(?P<operation>[a-z]+)$",
+               metrics=[Metric("instructions", "Instructions",
+                               "per operation", noise=0)]),
+        Python("phases", ["a", "b", "c"], phases),
         NATIVE
     ],
     metrics=[Metric("work", "Work", better="lower", noise=0),
              Metric("object/code", "Code", "B", noise=0)],
     derive=[difference("compile", {{"container": ("runtime/empty",
                                                   "headers")}},
-                       ["object/code"], name="costs")],
-    views=[Table("Work", "work", ["work", "per"])],
+                       ["object/code"], name="costs",
+                       params=lambda c: {{"part": c}}),
+            steady_state("work", "n3", "n", of={{"work": "work_steady"}})],
     reports="reports", cache="cache",
 )
 """
@@ -260,7 +278,26 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(compile_["headers"]["two"]["object/code"], 14)
         self.assertEqual(suites["costs"]["cases"]["container"]["one"],
                          {"object/code": 6.0})
-        self.assertEqual(doc["views"][0]["cases"], ["n3", "n5"])
+        # sub-cases, their parameters, the suite's own metric definitions
+        ops = suites["operations"]
+        self.assertEqual(list(ops["cases"]), ["runtime/unique/register",
+                                              "runtime/unique/resolve",
+                                              "runtime/unique/broken"])
+        self.assertEqual(ops["cases"]["runtime/unique/resolve"]["two"]
+                         ["instructions"], 6)
+        self.assertEqual(ops["cases"]["runtime/unique/broken"]["one"],
+                         {"error": "no record"})
+        self.assertEqual(ops["params"]["runtime/unique/register"],
+                         {"container": "runtime", "operation": "register"})
+        self.assertEqual(ops["metrics"]["instructions"]["unit"],
+                         "per operation")
+        self.assertEqual(suites["costs"]["params"]["container"],
+                         {"part": "container"})
+        # the steady state joins the work suite's cases
+        self.assertEqual(work["n5"]["two"]["work_steady"], 2)
+        self.assertNotIn("steady", suites)
+        self.assertEqual(len(doc["warnings"]), 1)
+        self.assertIn("suite phases", doc["warnings"][0])
         if "cases" in suites:
             hash_ = suites["cases"]["cases"]["hash"]
             self.assertEqual(list(hash_), ["one"])
@@ -269,7 +306,7 @@ class EndToEnd(unittest.TestCase):
                           {(s["suite"], s["case"], s["variant"])
                            for s in doc["skipped"]})
         report = (self.dir / "r1" / "report.md").read_text()
-        for heading in ("## Variants", "## Gaps", "## work", "## Work",
+        for heading in ("## Variants", "## Gaps", "## work", "## operations",
                         "## Disagreements", "## costs"):
             self.assertIn(heading, report)
         page = (self.dir / "r1" / "report.html").read_text()
