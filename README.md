@@ -1,0 +1,218 @@
+# nbench
+
+Runner and reports for comparing workloads.
+
+A project describes its workloads (suites of cases) and the things it compares
+(variants) in `nbench_conf.py`; nbench runs every case under every variant in
+fresh processes, pinned to the host's cores, repeats them, keeps the best
+repetition, and writes a report relative to a reference variant. A variant can
+be an allocator chosen by `LD_PRELOAD`, a build of a git commit, a CMake option,
+a different runner of the same programs, or a compiler.
+
+Two parts:
+
+- `nbench` (Python 3.10+, standard library only): the runner, `nbench run`,
+  `ab`, `list`, `report` and `diff`.
+- `include/nbench/bench.hpp` (C++17, header-only): a harness for cases, with no
+  heap, exceptions, RTTI or C++ library code out of line. nbench also runs
+  Google Benchmark programs, shell commands, and Python functions.
+
+```sh
+pip install git+https://github.com/romanpauk/nbench   # or: uv add --dev git+https://...
+nbench run                          # the config's default variants
+nbench run -v old=build-a -v new=build-b
+nbench run -v base=git:main -v new=cmake:     # builds both with the config's build steps
+nbench run --quick --filter 'larson|rolling'
+nbench ab -v old=/tmp/old.so -v new=build/libx.so -c 'case/a;case/b' -r 5
+nbench diff build/nbench/reports/latest build/nbench/reports/2026-11-16-1200-abc1234
+```
+
+## A config
+
+```python
+# nbench_conf.py (or benchmarks/nbench_conf.py), found from the working directory up
+from nbench import *
+
+config = Config(
+    name="minimal",
+    build=[cmake(targets=["bench"])],          # how git:REF and cmake:OPTS variants build
+    suites=[Native("cases", "{build}/bench", quick=["hash"])],
+    views=[Table("Latency", "cases", ["mix_p50_ns", "mix_p99_ns"], cases="^latency$")],
+)
+```
+
+`examples/minimal` is a complete one. A config is Python so that a project
+can keep its own parsers, fixtures and checks there; the root of its repository
+is on `sys.path`, so it can import the project's modules.
+
+### Variants
+
+`-v NAME=VALUE` passes VALUE to `Config(variant=...)`, a function returning a
+`Variant`; without one, VALUE becomes `{build}` and `{value}`.
+
+- `git:REF`: the commit's tree (extracted with `git archive` into the cache; the
+  repository is not touched), built by the config's `build` steps. The factory
+  gets `"{build}"` (or `"{tree}"` without build steps).
+- `cmake:OPTIONS`: the working tree built with the config's `cmake` step and
+  these options added.
+
+```python
+def allocator(name, path):
+    return Variant(name, artifact=path,
+                   env={"LD_PRELOAD": path or None},               # None unsets
+                   verify=lambda ctx: None if same_file(ctx["allocation_provider"], path)
+                                      else "served by " + ctx["allocation_provider"],
+                   requires="{bench} --benchmark_list_tests")      # else the variant is skipped
+```
+
+A `Variant` takes substitutions as keywords (`Variant("cpu", run="build/rvg-run
+--stats")` makes `{run}`), an environment, `prepare` steps (`worktree(ref)`,
+`cmake(...)`), `verify(context[, variant])` against what the program reported
+about itself, `parse={suite: parser}` for a runner whose output differs,
+`resources={"gpu"}` that no two running jobs share, and `requires`.
+`Config(matrix={"compiler": ["g++", "clang++"]})` crosses every variant with each
+value, named `this[g++]`, each compared with the reference of its own cell.
+
+### Suites
+
+| suite | cases | a run |
+|---|---|---|
+| `Native(name, binary)` | `binary --list` | `--run CASE`, the nbench protocol |
+| `GoogleBenchmark(name, binary)` | `--benchmark_list_tests` | `--benchmark_filter=^CASE$ --benchmark_format=json` |
+| `Command(name, run, params=...)` | each combination of params, or each entry of `run` when it is a dict | `sh -c`, parsed by `parse` and collectors |
+| `Programs(name, {title: command})` | each program whose tools are installed | alone, under `usage()` and `perf_stat()` |
+| `Python(name, cases, measure)` | names | `measure(case, variant)` in the nbench process |
+
+Options every suite takes: `group`, `alone` (regex of cases that run alone),
+`placement`, `min_time` (`{regex: (full, quick)}`), `quick`, `repetitions`,
+`agree` (keys every run of a case must agree on across variants), `derive`
+(`{"cycles_per_instr": "cycles / guest_instructions"}` per run), `variants`
+(names or a predicate), `requires`, `collectors`, `parse`, `primary` (the metric
+that ranks; `ns_per_op` or `wall_s` by default), `aggregate` (`best-run` keeps
+every metric of the repetition best by primary; `best-each` the best of each),
+`env`, and `exit_codes` (`None` for runners that pass on their guest's status).
+
+Parsers: `native`, `gbench`, `regex(pattern, keys, stream, scale)`, or any
+`fn(stdout, stderr, returncode) -> dict`. Collectors: `usage()`
+(`/usr/bin/time`: wall, user, system, peak memory, faults, switches) and
+`perf_stat(events)` (the first six events the host's perf accepts).
+
+`Config(derive=[...])` adds tables computed from the aggregated results:
+`steady_state(suite, base, per, of)` (each case less a trivial program's fixed
+cost, per unit), `difference(suite, {label: (later, earlier, count)}, metrics)`,
+or `Derive(name, fn)`.
+
+### Metrics
+
+`Metric(key, label, unit, better="lower"|"higher"|None, section, noise, abs_tol,
+explain)`. A key with `*` defines a family (`phase/*`). `noise` is the relative
+change between runs of the same program (0 for sizes and counts of a
+deterministic program); `abs_tol` an absolute change that never counts;
+`explain` the per-operation difference that lists a metric as a reason for a
+gap. The common keys (time, cycles, instructions, cache and TLB misses, faults,
+resident memory, process times) are defined already.
+
+## Running
+
+Every case runs in a fresh process per variant, with address randomization off,
+the variants' order rotated between repetitions. Runs go side by side on
+separate physical cores: a single-thread run takes one core, at most half the
+cores of a last-level cache group at once; a run with more threads takes a whole
+group; a run with more threads than a group, or marked alone, takes the machine.
+`--serial` runs one at a time. `nbench ab` runs chosen cases one at a time,
+interleaved, and prints the best of each; it is how one change is judged on a
+host whose speed drifts between minutes.
+
+The report directory (`build/nbench/reports/DATE-COMMIT/`, `latest` links the
+last full run) holds `report.md`, `report.html` (one page: geometric means, every
+case with every metric, absolute or relative to a chosen variant),
+`results.json` (aggregates, metric definitions, the run), `results.csv` (every
+run) and `raw/` (every run's output). The markdown report gives the variants and
+host, a summary, the **gaps** (cases where the reference's best is worse than
+another variant's by more than the threshold and its own noise, with the
+counters where it spends more), every suite by group and metric section, scaling
+over `threads:N`, views, disagreements, noisy cases, failures and skipped cases.
+
+`nbench run --baseline latest` (or a report directory) lists what changed past
+each metric's noise since then; `--fail-on error|regression` sets the exit status
+for CI. `nbench diff A B [--pair OLD=NEW]` does the same for two reports.
+
+## The harness
+
+```cpp
+#include <nbench/bench.hpp>
+
+static void local(nbench::State &s) {
+  const auto size = s.arg(0), batch = s.arg(1);
+  void *objects[1024];
+  for (auto _ : s) {
+    for (uint64_t i = 0; i < batch; ++i) objects[i] = malloc(size);
+    for (uint64_t i = 0; i < batch; ++i) free(objects[i]);
+    nbench::keep(objects);
+  }
+  s.operations(batch);
+}
+NBENCH(local, "allocation/local", nbench::args{{16, 64}, {176, 64}}, nbench::threads{1, 4});
+NBENCH_CONTEXT(+[](nbench::Context &c) { return c.put("allocation_provider", provider()); });
+NBENCH_MAIN();
+```
+
+CMake: `add_subdirectory(nbench)` or `FetchContent`, then
+`target_link_libraries(bench PRIVATE nbench::bench)`.
+
+- Cases are static objects linked at startup; arguments (up to 64 rows of 4) and
+  thread counts are fixed arrays. Names are `NAME/ARG.../threads:N`, as Google
+  Benchmark forms them. A template with commas goes in parentheses:
+  `NBENCH((f<int, long>), "f<int, long>")`.
+- `--list`, `--run NAME [--min-time-ns N] [--iterations N] [--no-counters]`;
+  without `--run`, every case whose name contains `--filter TEXT` runs in the
+  process and prints a table.
+- Iterations double up to the minimum time; the last attempt is reported. Every
+  thread of a case runs the same iterations between barriers; time is wall time
+  from the first start to the last finish (or the longest `set_ns`). Each thread
+  counts its own user-mode instructions, cycles, branch misses, L1d, L2 and dTLB
+  misses with `perf_event_open`, and its minor faults; they are summed. Resident
+  and peak memory are read after the case returned on every thread.
+- `s.operations(n)` per iteration or `s.total_operations(n)`; `s.add(name, n)`
+  counts summed over threads and reported per operation; `s.counter(name, x)`
+  values as they are; `s.fail("literal")`; `while (s.keep_running())`.
+- `nbench::Histogram` (buckets of eight per power of two) and `nbench::ticks()`
+  for the latency of single calls: `h.report(s, "malloc", nbench::ticks_per_ns())`
+  adds `malloc_p50_ns` … `malloc_max_ns`.
+- `nbench/counters.hpp` alone (`Counters`, and `Line` for JSON lines) serves a
+  program that measures its own operations without the harness.
+- `NBENCH_FREESTANDING`: no libc; the program supplies `nbench_now_ns` and
+  `nbench_write`, and may supply `nbench_cycles` and `nbench_instret`. One
+  thread.
+
+Nothing in the harness allocates: under a counting `LD_PRELOAD`, `--list` and a
+single-thread `--run` make no allocation call beyond an empty program's. Starting
+threads does: glibc allocates each new thread's TLS vector.
+
+### Protocol
+
+`--run` prints JSON lines; a program that is not built with the harness can
+print them too:
+
+```
+{"context": "allocation_provider", "value": "/usr/lib64/libjemalloc.so.2"}
+{"case": "sum/4096", "threads": 1, "iterations": 361000, "operations": 1478656000, "ns": 140570577,
+ "per_op": {"instructions": 1855180061, "cycles": 745556483, "minor_faults": 0},
+ "values": {"rss_kb": 2116, "peak_rss_kb": 2116}}
+{"case": "nope", "error": "no such case"}
+```
+
+`per_op` holds totals that nbench divides by `operations`; `values` are kept as
+they are (`rss_kb` and `peak_rss_kb` become `rss_mb` and `peak_rss_mb`).
+
+## Tests
+
+```sh
+cmake -S . -B build && cmake --build build && ctest --test-dir build
+python3 -m unittest discover -s tests -t .
+```
+
+`harness` builds the example with `-fno-exceptions -fno-rtti -nostdlib++` and
+strict warnings, checks its undefined symbols and counts its allocations;
+`python` runs the runner end to end on commands, a Python suite and the example,
+and renders every tab of the HTML report under Node when it is installed.

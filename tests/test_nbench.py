@@ -1,0 +1,340 @@
+"""Tests of the runner and reports, without hardware counters or builds:
+commands stand in for programs. NBENCH_EXAMPLE, when set, is the example
+harness program, run through a Native suite."""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from nbench import cli, diff, parsers
+from nbench.aggregate import aggregate, disagreements
+from nbench.derive import Expression, difference, steady_state
+from nbench.metrics import Metrics
+from nbench.variants import Missing, expand, from_spec, plain
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Expand(unittest.TestCase):
+    def test_known_placeholders_only(self):
+        known = {"build", "text"}
+        self.assertEqual(
+            expand("gawk '{print $1}' {text}", {"text": "/t"}, known),
+            "gawk '{print $1}' /t")
+        self.assertEqual(expand("{a}/x", {"a": "{b}", "b": "y"}), "y/x")
+        with self.assertRaises(Missing) as caught:
+            expand("{build}/bench", {}, known)
+        self.assertEqual(caught.exception.name, "build")
+        self.assertEqual(expand("jq '{name}'", {}, known), "jq '{name}'")
+
+    def test_specs(self):
+        v = from_spec("old", "git:main", plain, [])
+        self.assertEqual(v.subst["build"], "{tree}")
+        self.assertEqual(len(v.prepare), 1)
+        v = from_spec("x", "cmake:-DA=1 -DB=2", plain, [])
+        self.assertEqual(v.prepare[0].options, ["-DA=1", "-DB=2"])
+        self.assertEqual(from_spec("p", "/a/b", plain, []).subst["build"],
+                         "/a/b")
+
+
+class Parsers(unittest.TestCase):
+    def test_native(self):
+        out = "\n".join([
+            "noise",
+            json.dumps({"context": "lib", "value": "/x.so"}),
+            json.dumps({"case": "c", "threads": 2, "iterations": 10,
+                        "operations": 20, "ns": 400,
+                        "per_op": {"cycles": 100, "minor_faults": 2},
+                        "values": {"rss_kb": 2048, "p50_ns": 7.5}})])
+        m = parsers.native(out, "", 0)
+        self.assertEqual(m["ns_per_op"], 20)
+        self.assertEqual(m["cycles"], 5)
+        self.assertEqual(m["minor_faults"], 0.1)
+        self.assertEqual(m["rss_mb"], 2)
+        self.assertEqual(m["p50_ns"], 7.5)
+        self.assertEqual(m["context"], {"lib": "/x.so"})
+        self.assertEqual(parsers.native(json.dumps(
+            {"case": "c", "error": "boom"}), "", 1)["error"], "boom")
+        self.assertIn("error", parsers.native("", "crashed\n", 139))
+
+    def test_gbench(self):
+        report = {"context": {"allocation_provider": "/a.so", "num_cpus": 4},
+                  "benchmarks": [{"name": "x", "run_type": "iteration",
+                                  "real_time": 2.5, "time_unit": "us",
+                                  "iterations": 9, "cycles": 3.0,
+                                  "family_index": 0}]}
+        m = parsers.gbench(json.dumps(report), "", 0)
+        self.assertEqual(m["ns_per_op"], 2500)
+        self.assertNotIn("family_index", m)
+        self.assertEqual(m["context"]["allocation_provider"], "/a.so")
+        report["benchmarks"][0]["items_per_second"] = 1e9
+        self.assertEqual(parsers.gbench(json.dumps(report), "", 0)
+                         ["ns_per_op"], 1)
+
+    def test_regex_and_combine(self):
+        parse = parsers.regex(r"(\d+) instructions in ([\d.]+) s",
+                              ["guest_instructions", "seconds"], "stderr")
+        both = parsers.combine([parse, lambda o, e, r: {"extra": 1}])
+        m = both("", "rvg-run: 1200 instructions in 0.5 s\n", 0)
+        self.assertEqual(m, {"guest_instructions": 1200, "seconds": 0.5,
+                             "extra": 1})
+        self.assertIn("error", both("", "nothing", 0))
+        named = parsers.regex(r"peak (?P<peak_mb>\d+) MB")
+        self.assertEqual(named("peak 7 MB", "", 0), {"peak_mb": 7})
+
+
+class Aggregation(unittest.TestCase):
+    metrics = Metrics()
+
+    def test_best_run(self):
+        runs = [{"ns_per_op": 12, "cycles": 1}, {"ns_per_op": 10, "cycles": 9},
+                {"ns_per_op": 30, "cycles": 2}, {"error": "x"}]
+        r = aggregate(runs, "ns_per_op", "lower", "best-run", self.metrics)
+        self.assertEqual((r["ns_per_op"], r["cycles"]), (10, 9))
+        self.assertEqual(r["ns_per_op_median"], 12)
+        self.assertAlmostEqual(r["ns_per_op_spread"], 2.0)
+        self.assertAlmostEqual(r["ns_per_op_noise"], 0.2)
+        self.assertEqual(r["repetitions"], 3)
+
+    def test_best_each_and_higher(self):
+        runs = [{"rate": 5, "cycles": 3}, {"rate": 9, "cycles": 4}]
+        metrics = Metrics([__import__("nbench").Metric("rate",
+                                                       better="higher")])
+        r = aggregate(runs, "rate", "higher", "best-each", metrics)
+        self.assertEqual((r["rate"], r["cycles"]), (9, 3))
+        self.assertAlmostEqual(r["rate_spread"], 9 / 5 - 1)
+
+    def test_errors_and_agreement(self):
+        self.assertEqual(aggregate([{"error": "e"}], "x", "lower",
+                                   "best-run", self.metrics), {"error": "e"})
+        found = disagreements(["n"], {"a": [{"n": 1}, {"n": 1}],
+                                      "b": [{"n": 2}]})
+        self.assertEqual(found, [("n", {"a": [1], "b": [2]})])
+        self.assertEqual(disagreements(["n"], {"a": [{"n": 1}]}), [])
+
+
+class Derived(unittest.TestCase):
+    def test_expression(self):
+        e = Expression("cycles / guest_instructions")
+        self.assertEqual(e({"cycles": 10, "guest_instructions": 4}), 2.5)
+        self.assertIsNone(e({"cycles": 10}))
+        self.assertIsNone(e({"cycles": 1, "guest_instructions": 0}))
+        self.assertEqual(Expression('m["a/b"] * 2')({"a/b": 3}), 6)
+        with self.assertRaises(ValueError):
+            Expression("__import__('os')")
+
+    def test_tables(self):
+        results = {"guest": {"hello": {"cycles": 100, "n": 10},
+                             "big": {"cycles": 1100, "n": 510}}}
+        d = steady_state("guest", "hello", "n")
+        self.assertEqual(d.fn(results, None), {"big": {"cycles_per_n": 2.0}})
+        d = difference("s", {"one more": ("b", "a", 4)}, ["code"])
+        self.assertEqual(d.fn({"s": {"a": {"code": 10}, "b": {"code": 30}}},
+                              None), {"one more": {"code": 5.0}})
+
+
+def document(variants, cases, reference, metrics=None, cells=None):
+    cells = cells or {}
+    return {
+        "meta": {"variant_order": variants, "reference": reference,
+                 "threshold": 0.03,
+                 "variants": {v: {"base": v.split("[")[0],
+                                  "cell": cells.get(v, {})}
+                              for v in variants}},
+        "metrics": metrics or Metrics().describe(
+            {k for c in cases.values() for r in c.values() for k in r}),
+        "suites": [{"name": "s", "primary": "ns_per_op", "cases": cases}]}
+
+
+class Gaps(unittest.TestCase):
+    def test_gap_beyond_noise_with_reasons(self):
+        from nbench.report.markdown import Reading
+        cases = {
+            "slow": {"ref": {"ns_per_op": 12, "instructions": 30,
+                             "ns_per_op_noise": 0.01},
+                     "a": {"ns_per_op": 10, "instructions": 20},
+                     "b": {"ns_per_op": 11, "instructions": 10}},
+            "noisy": {"ref": {"ns_per_op": 12, "ns_per_op_noise": 0.5},
+                      "a": {"ns_per_op": 10}},
+            "fine": {"ref": {"ns_per_op": 10}, "a": {"ns_per_op": 10.2}}}
+        r = Reading(document(["ref", "a", "b"], cases, "ref"))
+        gaps = r.gaps(r.doc["suites"][0])
+        self.assertEqual([(g[1], g[3]) for g in gaps], [("slow", "a")])
+        self.assertAlmostEqual(gaps[0][0], 1.2)
+        self.assertEqual(gaps[0][6], ["instructions 30.0 vs 20.0"])
+
+    def test_matrix_references(self):
+        from nbench.report.markdown import Reading
+        names = ["this[g++]", "this[clang]", "main[g++]", "main[clang]"]
+        cells = {n: {"compiler": n.split("[")[1][:-1]} for n in names}
+        r = Reading(document(names, {}, "this", cells=cells))
+        self.assertEqual(r.reference_of("main[clang]"), "this[clang]")
+        self.assertEqual(r.references(), ["this[g++]", "this[clang]"])
+        self.assertEqual(r.peers("this[g++]"), ["main[g++]"])
+
+
+CONFIG = """
+from nbench import *
+
+def factory(name, value):
+    # the example program reports example=minimal; value 9 rejects it
+    return Variant(name, env={"SCALE": value}, scale=value,
+                   verify=lambda ctx: None if ctx.get("example") == "minimal"
+                   and value != "9" else "not ok")
+
+def measure(case, variant):
+    return {"object": {"code": len(case) * int(variant.values["scale"])},
+            "seconds": 0.5}
+
+config = Config(
+    name="test",
+    variant=factory,
+    default_variants=lambda run: [("one", "1"), ("two", "2")],
+    suites=[
+        Command("work", "echo n=$(( {n} * $SCALE )) t={n}; echo extra >&2",
+                params={"n": [3, 5]}, case="n{n}",
+                parse=regex(r"n=(?P<work>\\d+) t=(?P<n>\\d+)"),
+                derive={"per": "work / n"}, agree=["n"], primary="work",
+                repetitions=2),
+        Command("same", "echo count=$SCALE", params={"k": [1]},
+                parse=regex(r"count=(?P<count>\\d+)"), agree=["count"],
+                primary="count"),
+        Python("compile", ["headers", "runtime/empty"], measure,
+               primary="object/code"),
+        NATIVE
+    ],
+    metrics=[Metric("work", "Work", better="lower", noise=0),
+             Metric("object/code", "Code", "B", noise=0)],
+    derive=[difference("compile", {{"container": ("runtime/empty",
+                                                  "headers")}},
+                       ["object/code"], name="costs")],
+    views=[Table("Work", "work", ["work", "per"])],
+    reports="reports", cache="cache",
+)
+"""
+
+
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="nbench-test-"))
+        example = os.environ.get("NBENCH_EXAMPLE")
+        native = (f'Native("cases", "{example}", quick=["hash"], '
+                  'variants=["one"]),' if example else "")
+        (self.dir / "nbench_conf.py").write_text(
+            textwrap.dedent(CONFIG).replace("NATIVE", native)
+            .replace("{{", "{").replace("}}", "}"))
+        self.config = self.dir / "nbench_conf.py"
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def nbench(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_run_report_diff(self):
+        code, out, err = self.nbench("run", "-C", str(self.config),
+                                     "--out", str(self.dir / "r1"),
+                                     "--fail-on", "error", "--quick")
+        doc = json.loads((self.dir / "r1" / "results.json").read_text())
+        suites = {s["name"]: s for s in doc["suites"]}
+        work = suites["work"]["cases"]
+        self.assertEqual(work["n3"]["one"]["work"], 3)
+        self.assertEqual(work["n5"]["two"]["work"], 10)
+        self.assertEqual(work["n5"]["two"]["per"], 2)
+        self.assertEqual(work["n3"]["one"]["repetitions"], 2)
+        # every run reports t=n, so they agree; count differs by variant
+        self.assertEqual([d["key"] for d in doc["disagreements"]], ["count"])
+        self.assertEqual(code, 1, "a disagreement fails --fail-on error")
+        compile_ = suites["compile"]["cases"]
+        self.assertEqual(compile_["headers"]["two"]["object/code"], 14)
+        self.assertEqual(suites["costs"]["cases"]["container"]["one"],
+                         {"object/code": 6.0})
+        self.assertEqual(doc["views"][0]["cases"], ["n3", "n5"])
+        if "cases" in suites:
+            hash_ = suites["cases"]["cases"]["hash"]
+            self.assertEqual(list(hash_), ["one"])
+            self.assertGreater(hash_["one"]["ns_per_op"], 0)
+            self.assertIn(("cases", "*", "two"),
+                          {(s["suite"], s["case"], s["variant"])
+                           for s in doc["skipped"]})
+        report = (self.dir / "r1" / "report.md").read_text()
+        for heading in ("## Variants", "## Gaps", "## work", "## Work",
+                        "## Disagreements", "## costs"):
+            self.assertIn(heading, report)
+        page = (self.dir / "r1" / "report.html").read_text()
+        self.assertIn('"schema":1', page)
+        if shutil.which("node"):
+            check = subprocess.run(["node", str(ROOT / "tests" /
+                                                "page_check.js"),
+                                    str(self.dir / "r1" / "report.html")],
+                                   capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout)
+
+        # the same run again differs in nothing past its noise
+        self.nbench("run", "-C", str(self.config), "--out",
+                    str(self.dir / "r2"), "--quick", "-s", "work|compile")
+        code, out, _ = self.nbench("diff", str(self.dir / "r1"),
+                                   str(self.dir / "r2"), "--fail-on",
+                                   "regression")
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 metrics changed", out)
+        # a variant renamed: compared by --pair
+        before = json.loads((self.dir / "r1" / "results.json").read_text())
+        after = json.loads((self.dir / "r2" / "results.json").read_text())
+        after["suites"][0]["cases"]["n3"]["one"]["work"] = 4
+        found = diff.changes(before, after)
+        self.assertEqual([(e[1], e[4], e[7]) for e in found],
+                         [("n3", "work", "worse")])
+        self.assertEqual(diff.pairs(before, after, [("one", "two")]),
+                         [("one", "two")])
+
+    def test_verify_and_variants(self):
+        code, out, err = self.nbench("list", "-C", str(self.config),
+                                     "-v", "solo=3")
+        self.assertEqual(code, 0)
+        self.assertIn("work (command, 2 cases", out)
+        self.assertIn("  n3 [core]", out)
+        if os.environ.get("NBENCH_EXAMPLE"):
+            # verify rejects variant value 9: every case fails
+            self.nbench("run", "-C", str(self.config), "-v", "one=9",
+                        "--out", str(self.dir / "r"), "-s", "cases",
+                        "-f", "^hash$", "-r", "1")
+            doc = json.loads((self.dir / "r" / "results.json").read_text())
+            self.assertEqual(doc["suites"][0]["cases"]["hash"]["one"],
+                             {"error": "not ok"})
+
+
+class Worktree(unittest.TestCase):
+    def test_commit_tree(self):
+        repo = Path(tempfile.mkdtemp(prefix="nbench-repo-"))
+        try:
+            git = ["git", "-C", str(repo), "-c", "user.name=t",
+                   "-c", "user.email=t@t"]
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "f.txt").write_text("one\n")
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-qm", "one"], check=True)
+            (repo / "f.txt").write_text("two\n")
+            from nbench.variants import Context, worktree
+            with open(repo / "log", "w") as log:
+                made = worktree("HEAD")(Context(repo, repo / "cache", log), {})
+            self.assertEqual((Path(made["tree"]) / "f.txt").read_text(),
+                             "one\n")
+        finally:
+            shutil.rmtree(repo)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+    unittest.main()

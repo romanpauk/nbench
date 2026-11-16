@@ -1,0 +1,355 @@
+"""Suites: where cases come from, how one runs, and how its output reads."""
+
+import itertools
+import re
+import shutil
+import subprocess
+
+from . import parsers
+from .collectors import perf_stat, time
+from .variants import Missing, expand
+
+
+class Case:
+    def __init__(self, name, threads=1, template=None, params=None):
+        self.name, self.threads = name, threads
+        self.template, self.params = template, dict(params or {})
+
+
+def threads_of(name):
+    found = re.search(r"threads:(\d+)", name)
+    return int(found.group(1)) if found else 1
+
+
+def seconds(spec):
+    """0.1, "0.1s", "100ms", "2s" as seconds."""
+    if isinstance(spec, (int, float)):
+        return float(spec)
+    found = re.fullmatch(r"\s*([\d.]+)\s*(ns|us|ms|s)?\s*", str(spec))
+    if not found:
+        raise ValueError(f"not a time: {spec!r}")
+    scale = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1, None: 1}
+    return float(found.group(1)) * scale[found.group(2)]
+
+
+def names(listing):
+    """Case names, one per line: Google Benchmark's may hold spaces."""
+    return [line.strip() for line in listing.splitlines() if line.strip()]
+
+
+def default_group(name):
+    """The first part of a name without template arguments:
+    fill<set<int>>/1024 is fill."""
+    while True:
+        stripped = re.sub(r"<[^<>]*>", "", name)
+        if stripped == name:
+            return name.split("/")[0]
+        name = stripped
+
+
+def posix_escape(text):
+    """text matched literally by a POSIX extended regular expression, which
+    Google Benchmark's filter is: only the special characters escaped."""
+    return re.sub(r"([.\[\]()*+?{}|^$\\])", r"\\\1", text)
+
+
+class Suite:
+    """What every suite takes.
+
+    title, description  shown in the reports
+    group        group(case name) -> the group the reports put it in
+    alone        a regular expression of cases that run alone on the machine
+    placement    "core", "group" or "alone" for every case; by default from
+                 the case's threads
+    min_time     a time ("0.5s") or {regex: time or (full, quick)}: a
+                 longer run for the cases that need one
+    quick        the cases of --quick: None every case, False none, a list of
+                 names or a regular expression
+    repetitions  replaces the run's repetitions for this suite
+    agree        metric keys every run of a case must agree on, across
+                 variants (an output hash, a count of guest instructions)
+    derive       {key: expression} computed from each run's metrics
+                 ("cycles / guest_instructions")
+    variants     the variants it applies to: names, or a predicate
+    requires     a command that must succeed, or a callable returning true
+    collectors   wrap each run (time(), perf_stat())
+    parse        replaces the suite's parser
+    primary      the metric that ranks variants and repetitions
+    aggregate    "best-run": every metric from the run best by primary;
+                 "best-each": each metric's best over the runs
+    env          variables every run of the suite gets
+    exit_codes   the exit statuses of a successful run; None takes any
+                 (a runner that passes on its guest's status)
+    """
+
+    kind = "suite"
+    default_primary = "ns_per_op"
+
+    def __init__(self, name, *, title=None, description="", group=None,
+                 alone=None, placement=None, min_time=None, quick=None,
+                 repetitions=None, agree=(), derive=None, variants=None,
+                 requires=None, collectors=(), parse=None, primary=None,
+                 aggregate="best-run", env=None, exit_codes=(0,)):
+        if "/" in name:
+            raise ValueError(f"suite {name}: no / in a suite name")
+        if aggregate not in ("best-run", "best-each"):
+            raise ValueError(f"suite {name}: aggregate is best-run or "
+                             "best-each")
+        self.name, self.title = name, title or name
+        self.description = description
+        self.group = group or default_group
+        self.alone = re.compile(alone) if alone else None
+        self.placement, self.min_time, self.quick = placement, min_time, quick
+        self.repetitions, self.agree = repetitions, list(agree)
+        self.derive = dict(derive or {})
+        self.variants, self.requires = variants, requires
+        self.collectors = list(collectors)
+        self.parse = parse
+        self.primary = primary or self.default_primary
+        self.aggregate = aggregate
+        self.env = dict(env or {})
+        self.exit_codes = (None if exit_codes is None
+                           else frozenset(exit_codes))
+
+    def applies(self, variant):
+        if self.variants is None:
+            return True
+        if callable(self.variants):
+            return bool(self.variants(variant))
+        return variant.name in self.variants or variant.base in self.variants
+
+    def placement_of(self, case, host):
+        if self.placement:
+            return self.placement
+        if self.alone and self.alone.search(case.name):
+            return "alone"
+        return host.placement(case.threads)
+
+    def min_time_of(self, case, quick, default):
+        spec = self.min_time
+        if isinstance(spec, dict):
+            spec = next((v for k, v in spec.items()
+                         if re.search(k, case.name)), None)
+        if spec is None:
+            return seconds(default)
+        if isinstance(spec, tuple):
+            spec = spec[1] if quick else spec[0]
+        return seconds(spec)
+
+    def in_quick(self, name):
+        if self.quick is None:
+            return True
+        if self.quick is False:
+            return False
+        if isinstance(self.quick, str):
+            return re.search(self.quick, name) is not None
+        return name in self.quick
+
+    def parser(self, variant):
+        chosen = variant.parse.get(self.name) or self.parse or self.default_parse
+        combined = parsers.combine([chosen] +
+                                   [c.parse for c in self.collectors])
+        codes = self.exit_codes
+        if codes == frozenset({0}):
+            return combined
+
+        def parse(stdout, stderr, returncode):
+            ok = codes is None or returncode in codes
+            return combined(stdout, stderr, 0 if ok else returncode or 1)
+
+        return parse
+
+    def wrap(self, argv):
+        """argv under the collectors."""
+        wrapped = []
+        for collector in self.collectors:
+            wrapped += collector.argv()
+        return wrapped + argv
+
+    default_parse = None
+
+    def list_cases(self, run, variant):
+        raise NotImplementedError
+
+    def argv(self, case, variant, run):
+        raise NotImplementedError
+
+
+class Native(Suite):
+    """A program built with nbench/bench.hpp: --list names its cases,
+    --run CASE runs one and prints the nbench protocol."""
+
+    kind = "native"
+    default_parse = staticmethod(parsers.native)
+
+    def __init__(self, name, binary, *, args=(), **options):
+        super().__init__(name, **options)
+        self.binary, self.args = binary, list(args)
+
+    def list_cases(self, run, variant):
+        binary = run.expand(self.binary, variant)
+        listed = subprocess.run([binary, "--list"], env=run.env(variant, self),
+                                capture_output=True, text=True)
+        if listed.returncode != 0:
+            raise RuntimeError(f"{binary} --list: " +
+                               parsers.failure(listed.stderr,
+                                               listed.returncode))
+        return [Case(n, threads_of(n)) for n in names(listed.stdout)]
+
+    def argv(self, case, variant, run):
+        ns = int(self.min_time_of(case, run.quick, run.min_time) * 1e9)
+        return self.wrap([run.expand(self.binary, variant), "--run",
+                          case.name, "--min-time-ns", str(ns)] +
+                         [run.expand(a, variant) for a in self.args])
+
+
+class GoogleBenchmark(Suite):
+    """A Google Benchmark program, one case per process."""
+
+    kind = "gbench"
+    default_parse = staticmethod(parsers.gbench)
+
+    def __init__(self, name, binary, *, args=(), **options):
+        super().__init__(name, **options)
+        self.binary, self.args = binary, list(args)
+
+    def list_cases(self, run, variant):
+        binary = run.expand(self.binary, variant)
+        listed = subprocess.run([binary, "--benchmark_list_tests"],
+                                env=run.env(variant, self),
+                                capture_output=True, text=True)
+        if listed.returncode != 0:
+            raise RuntimeError(f"{binary} --benchmark_list_tests: " +
+                               parsers.failure(listed.stderr,
+                                               listed.returncode))
+        return [Case(n, threads_of(n)) for n in names(listed.stdout)]
+
+    def argv(self, case, variant, run):
+        time_s = self.min_time_of(case, run.quick, run.min_time)
+        return self.wrap([run.expand(self.binary, variant),
+                          f"--benchmark_filter=^{posix_escape(case.name)}$",
+                          "--benchmark_format=json",
+                          f"--benchmark_min_time={time_s:g}s"] +
+                         [run.expand(a, variant) for a in self.args])
+
+
+class Command(Suite):
+    """Shell commands.
+
+    run           a template, or {case name: template or (template, tool,
+                  ...)}: a case whose tools are not installed is skipped
+    params        {name: [values]}: one case for each combination, its
+                  values substituted into run, case and threads; or a list
+                  of {name: value}, one case each
+    quick_params  params for --quick
+    case          the case name, a template of params; by default the values
+                  joined by /
+    threads       the threads of a case: a number or a template ("{t}")
+    discard_output  send stdout to /dev/null (output parsed from stderr or
+                  collectors only)
+
+    By default a case's metrics come from its collectors and from parse."""
+
+    kind = "command"
+    default_primary = "wall_s"
+
+    def __init__(self, name, run, *, params=None, quick_params=None,
+                 case=None, threads=1, discard_output=False, **options):
+        super().__init__(name, **options)
+        self.run = run
+        self.params = params if isinstance(params, list) else dict(params or {})
+        self.quick_params = quick_params
+        self.case, self.threads = case, threads
+        self.discard_output = discard_output
+
+    def default_parse(self, stdout, stderr, returncode):
+        if returncode != 0:
+            return {"error": parsers.failure(stderr, returncode)}
+        return {}
+
+    def list_cases(self, run, variant):
+        if isinstance(self.run, dict):
+            cases = []
+            for title, spec in self.run.items():
+                template, *needs = (spec if isinstance(spec, tuple)
+                                    else (spec,))
+                missing = [t for t in needs if not shutil.which(t)]
+                if missing:
+                    run.skip(self.name, title, variant,
+                             f"{missing[0]} is not installed")
+                    continue
+                cases.append(Case(title, self.threads_value({}),
+                                  template=template))
+            return cases
+        params = (self.quick_params if run.quick and self.quick_params
+                  else self.params)
+        if isinstance(params, list):
+            bindings = [{n: str(v) for n, v in b.items()} for b in params]
+        else:
+            names = list(params)
+            bindings = [{n: str(v) for n, v in zip(names, values)} for values
+                        in itertools.product(*(params[n] for n in names))]
+        cases = []
+        for bound in bindings:
+            name = (expand(self.case, bound) if self.case else
+                    "/".join(bound.values()) or self.name)
+            cases.append(Case(name, self.threads_value(bound),
+                              template=self.run, params=bound))
+        return cases
+
+    def threads_value(self, bound):
+        return int(expand(str(self.threads), bound))
+
+    def argv(self, case, variant, run):
+        command = run.expand(case.template, variant, case.params)
+        if self.discard_output:
+            command += " > /dev/null"
+        return self.wrap(["sh", "-c", command])
+
+
+def Programs(name, programs, *, collectors=None, **options):
+    """Real programs, each a case run alone on the machine under time and
+    perf stat, its output discarded; wall time ranks them."""
+    options.setdefault("placement", "alone")
+    options.setdefault("discard_output", True)
+    return Command(name, dict(programs),
+                   collectors=collectors if collectors is not None
+                   else [time(), perf_stat()], **options)
+
+
+class Python(Suite):
+    """Cases measured by a Python function in the nbench process.
+
+    cases    names, or cases(variant) -> names
+    measure  measure(case, variant) -> {key: number or nested dict}; nested
+             keys are joined with / (object/sections/code); "error" fails
+             the case. variant.values holds the substitutions ({tree}).
+    jobs     how many measure at once (they run in threads)
+
+    Python suites run after the scheduled ones; repetitions default to 1."""
+
+    kind = "python"
+    default_primary = None
+
+    def __init__(self, name, cases, measure, *, jobs=None, **options):
+        options.setdefault("repetitions", 1)
+        super().__init__(name, **options)
+        self.cases_of, self.measure, self.jobs = cases, measure, jobs
+
+    def list_cases(self, run, variant):
+        names = (self.cases_of(variant) if callable(self.cases_of)
+                 else self.cases_of)
+        return [Case(str(n)) for n in names]
+
+
+def flatten(value, path=()):
+    """Numbers of a nested dict by keys joined with /."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield from flatten(inner, (*path, str(key)))
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        yield "/".join(path), value
+
+
+__all__ = ["Suite", "Native", "GoogleBenchmark", "Command", "Programs",
+           "Python", "Case", "Missing", "seconds", "flatten"]

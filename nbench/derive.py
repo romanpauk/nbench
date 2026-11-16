@@ -1,0 +1,147 @@
+"""Derived metrics: expressions over one run's metrics, and derivations over
+the aggregated cases of a suite (differences of scenarios, steady state)."""
+
+import ast
+import operator
+
+from .metrics import Metric
+
+OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub,
+             ast.Mult: operator.mul, ast.Div: operator.truediv,
+             ast.Pow: operator.pow, ast.USub: operator.neg,
+             ast.UAdd: operator.pos}
+
+
+class Expression:
+    """An arithmetic expression over metric keys: names, numbers, + - * /
+    ** and parentheses. A key that is not a Python name is written m["a/b"].
+    """
+
+    def __init__(self, text):
+        self.text = text
+        self.tree = ast.parse(text, mode="eval").body
+        self.names = set()
+        self.check(self.tree)
+
+    def check(self, node):
+        if isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
+            self.check(node.left)
+            self.check(node.right)
+        elif isinstance(node, ast.UnaryOp) and type(node.op) in OPERATORS:
+            self.check(node.operand)
+        elif isinstance(node, ast.Constant) and isinstance(node.value,
+                                                           (int, float)):
+            pass
+        elif isinstance(node, ast.Name):
+            self.names.add(node.id)
+        elif (isinstance(node, ast.Subscript) and
+              isinstance(node.value, ast.Name) and node.value.id == "m" and
+              isinstance(node.slice, ast.Constant)):
+            self.names.add(str(node.slice.value))
+        else:
+            raise ValueError(f"{self.text!r}: only numbers, metric names and "
+                             "+ - * / ** are allowed")
+
+    def __call__(self, metrics):
+        """The value, or None when a key is missing or it divides by 0."""
+        if any(not isinstance(metrics.get(n), (int, float))
+               for n in self.names):
+            return None
+        try:
+            return self.evaluate(self.tree, metrics)
+        except ZeroDivisionError:
+            return None
+
+    def evaluate(self, node, metrics):
+        if isinstance(node, ast.BinOp):
+            return OPERATORS[type(node.op)](self.evaluate(node.left, metrics),
+                                            self.evaluate(node.right, metrics))
+        if isinstance(node, ast.UnaryOp):
+            return OPERATORS[type(node.op)](self.evaluate(node.operand,
+                                                          metrics))
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            return metrics[node.id]
+        return metrics[str(node.slice.value)]
+
+
+def apply(expressions, metrics):
+    """metrics with every expression that can be computed added."""
+    for key, expression in expressions.items():
+        value = expression(metrics)
+        if value is not None:
+            metrics[key] = value
+    return metrics
+
+
+class Derive:
+    """A table computed from the aggregated results, shown as a suite of its
+    own.
+
+    fn(results, variant) -> {case: {key: number}} for one variant, where
+    results[suite][case] is that variant's aggregated metrics of the case.
+    primary is the metric that ranks it in reports; metrics define the keys
+    it makes (after the config's own)."""
+
+    def __init__(self, name, fn, *, title=None, description="",
+                 primary=None, metrics=()):
+        self.name, self.fn = name, fn
+        self.title, self.description = title or name, description
+        self.primary = primary
+        self.metrics = list(metrics)
+
+
+def steady_state(suite, base, per, of=("cycles",), name="steady",
+                 title=None):
+    """Each case of suite less its base case, per unit of `per`: what a run
+    costs past a trivial program's fixed cost (startup, memory setup).
+    of: the metrics to divide, whole-process counts."""
+    of = [of] if isinstance(of, str) else list(of)
+
+    def fn(results, variant):
+        cases = results.get(suite, {})
+        floor = cases.get(base, {})
+        table = {}
+        for case, metrics in cases.items():
+            if case == base or per not in metrics or per not in floor:
+                continue
+            units = metrics[per] - floor[per]
+            if units <= 0:
+                continue
+            row = {}
+            for key in of:
+                if key in metrics and key in floor:
+                    row[f"{key}_per_{per}"] = (metrics[key] - floor[key]) / units
+            if row:
+                table[case] = row
+        return table
+
+    return Derive(name, fn, title=title or f"Steady state over {base}",
+                  primary=f"{of[0]}_per_{per}",
+                  metrics=[Metric(f"{key}_per_{per}", f"{key} / {per}",
+                                  section="time" if i == 0 else "cpu")
+                           for i, key in enumerate(of)])
+
+
+def difference(suite, pairs, metrics, name="costs", title=None,
+               primary=None):
+    """Differences of cases of a suite: pairs is {label: (later, earlier)}
+    or {label: (later, earlier, count)}, each the metrics of later less
+    those of earlier, divided by count."""
+    metrics = list(metrics)
+
+    def fn(results, variant):
+        cases = results.get(suite, {})
+        table = {}
+        for label, pair in pairs.items():
+            later, earlier, *count = pair
+            a, b = cases.get(earlier, {}), cases.get(later, {})
+            row = {k: (b[k] - a[k]) / (count[0] if count else 1)
+                   for k in metrics if k in a and k in b}
+            if row:
+                table[label] = row
+        return table
+
+    return Derive(name, fn, title=title or name,
+                  primary=primary or (metrics[0] if metrics else None))
