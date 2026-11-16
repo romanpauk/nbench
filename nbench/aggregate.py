@@ -16,14 +16,16 @@ def worse_by(value, best, better):
                                           else float("inf"))
 
 
-def aggregate(runs, primary, better, mode, metrics):
+def aggregate(runs, primary, better, mode, metrics, keep=None):
     """One result of a case's repetitions under one variant.
 
     best-run takes every metric from the repetition best by primary, so they
     describe one run; best-each takes each metric's best by its own
     direction (the median of informational ones). The primary metric's
     median, worst, spread (worst against best) and noise (median against
-    best, which one runaway repetition does not move) come with it."""
+    best, which one runaway repetition does not move) come with it.
+    keep(key) chooses the metrics whose every repetition is kept, as reps,
+    from the best repetition by primary to the worst."""
     good = [r for r in runs if "error" not in r]
     if not good:
         return {"error": runs[0]["error"] if runs else "not run"}
@@ -53,6 +55,10 @@ def aggregate(runs, primary, better, mode, metrics):
         result[primary + "_spread"] = worse_by(values[-1], best, better)
         result[primary + "_noise"] = worse_by(median, best, better)
     result["repetitions"] = len(good)
+    if keep and len(good) > 1:
+        reps = {k: [r[k] for r in good if k in numeric(r)]
+                for k in result if keep(k)}
+        result["reps"] = {k: v for k, v in reps.items() if len(v) > 1}
     return result
 
 

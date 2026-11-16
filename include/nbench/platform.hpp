@@ -226,6 +226,21 @@ inline int64_t minor_faults() {
 #endif
 }
 
+// CPU time of the calling thread so far, in nanoseconds; -1 where unknown.
+// Beside wall time it tells a run the host took the CPU from.
+inline int64_t thread_cpu_ns() {
+#if defined(NBENCH_FREESTANDING) || !defined(CLOCK_THREAD_CPUTIME_ID)
+  return -1;
+#else
+  timespec ts{};
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) {
+    return -1;
+  }
+  return static_cast<int64_t>(ts.tv_sec) * 1000000000 +
+         static_cast<int64_t>(ts.tv_nsec);
+#endif
+}
+
 inline void pause_briefly() {
 #if defined(__x86_64__) || defined(__i386__)
   _mm_pause();

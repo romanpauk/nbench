@@ -18,7 +18,7 @@ from . import derive as derived
 from .aggregate import aggregate, disagreements
 from .collectors import Time
 from .meta import describe, host_meta
-from .metrics import Metrics
+from .metrics import FALLBACK, Metrics
 from .scheduler import Job, schedule
 from .suites import Python, flatten
 from .topology import Host
@@ -45,7 +45,8 @@ def case_like_keys(name, table, metrics):
     seen = {}
     for by_variant in table.values():
         keys = {k for result in by_variant.values() for k in result
-                if k != "error" and metrics.get(k).section != "run"
+                if k not in ("error", "reps")
+                and metrics.get(k).section != "run"
                 and not re.search(r"_(median|worst|spread|noise)$", k)}
         for key in keys:
             seen[key] = seen.get(key, 0) + 1
@@ -465,6 +466,14 @@ class Run:
             primary = suite.primary
             better = metrics.get(primary).better if primary else None
             recorded = self.runs.get(suite.name, {})
+
+            def keep(key, metrics=metrics, primary=primary):
+                """Repetitions kept: the primary metric's and those the
+                suite, the config or the defaults define, not a family."""
+                m = metrics.get(key)
+                return key == primary or (
+                    m is not FALLBACK and "*" not in m.key and
+                    m.section != "run")
             children = {}
             for sub, parent in self.parents.get(suite.name, {}).items():
                 children.setdefault(parent, []).append(sub)
@@ -480,7 +489,8 @@ class Run:
                                       if v.name in by_variant])
                     table[name] = {
                         v.name: aggregate(by_variant.get(v.name, []), primary,
-                                          better, suite.aggregate, metrics)
+                                          better, suite.aggregate, metrics,
+                                          keep)
                         for v in variants if name != case.name or
                         plan.has(case.name, v)}
                     params[name] = suite.params_of(name, case.params)
@@ -491,7 +501,7 @@ class Run:
                                           "key": key, "values": seen})
             keys = {k for by_variant in table.values()
                     for result in by_variant.values() for k in result
-                    if k != "error"}
+                    if k not in ("error", "reps")}
             suites.append({
                 "name": suite.name, "title": suite.title,
                 "description": suite.description, "kind": suite.kind,
@@ -542,7 +552,7 @@ class Run:
                 "metrics": metrics.describe(keys), "cases": table})
         keys = {k for s in suites for by_variant in s["cases"].values()
                 for result in by_variant.values() for k in result
-                if k != "error"}
+                if k not in ("error", "reps")}
         metrics = self.config.metrics
         meta = dict(self.meta)
         meta.update({

@@ -93,7 +93,7 @@ class Reading:
         found = {k for case, by_variant in suite["cases"].items()
                  if cases is None or case in cases
                  for result in by_variant.values() for k in result
-                 if k != "error"}
+                 if k not in ("error", "reps")}
         return sorted(found, key=lambda k: (
             SECTIONS_ORDER.index(self.metric(k, suite)["section"])
             if self.metric(k, suite)["section"] in SECTIONS_ORDER else 99,

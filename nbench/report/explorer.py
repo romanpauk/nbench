@@ -126,7 +126,8 @@ def collect(found, base=""):
                 order.append(name)
                 suites[name] = {"name": name, "cases": [], "keys": [],
                                 "groups": {}, "threads": {}, "params": {},
-                                "metrics": {}, "data": {}, "errors": {}}
+                                "metrics": {}, "data": {}, "errors": {},
+                                "reps": {}}
             entry = suites[name]
             for field in ("title", "description", "primary", "kind"):
                 entry[field] = suite.get(field)
@@ -146,8 +147,11 @@ def collect(found, base=""):
                         entry["errors"].setdefault(case, {})[e] = \
                             str(result["error"])
                         continue
+                    for key, values in result.get("reps", {}).items():
+                        entry["reps"].setdefault(case, {}).setdefault(
+                            key, {})[e] = [rounded(v) for v in values]
                     for key, value in result.items():
-                        if STATISTICS.search(key):
+                        if key == "reps" or STATISTICS.search(key):
                             continue
                         if key not in entry["keys"]:
                             entry["keys"].append(key)

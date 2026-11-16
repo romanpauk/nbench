@@ -38,7 +38,7 @@ def changes(before, after, mapping=None, threshold=0.03):
                 was = previous["cases"].get(case, {}).get(a, {})
                 now = by_variant.get(b, {})
                 for key, value in now.items():
-                    if (key == "error" or key not in was or
+                    if (key in ("error", "reps") or key not in was or
                             STATISTICS.search(key) or
                             reading.metric(key, suite)["section"] == "run"):
                         continue

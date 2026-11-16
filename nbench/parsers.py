@@ -79,6 +79,11 @@ def native(stdout, stderr, returncode):
     for key, total in result.get("per_op", {}).items():
         metrics[key] = total / operations
     metrics.update(values_of(result))
+    if "cpu_ns" in metrics and metrics["ns_per_op"] > 0:
+        # the share of the harness threads' wall time they were not running
+        # (descheduled, or waiting on threads of the case's own)
+        busy = metrics["cpu_ns"] / (metrics["ns_per_op"] * metrics["threads"])
+        metrics["off_cpu"] = max(0.0, 1.0 - busy)
     metrics["context"] = context
     if subcases:
         metrics["subcases"] = subcases

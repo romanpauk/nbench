@@ -318,7 +318,8 @@ struct Run {
   Atomic<int> arrived;
   Atomic<uint64_t> start, stop, operations, manual;
   Atomic<int> has_manual, missing[Counters::N];
-  Atomic<int64_t> totals[Counters::N], faults;
+  Atomic<int64_t> totals[Counters::N], faults, cpu_ns;
+  Atomic<int> cpu_missing;
   Atomic<const char *> error;
   Atomic<int> lock;
   struct Sum {
@@ -342,6 +343,8 @@ struct Run {
     manual.store(0);
     has_manual.store(0);
     faults.store(0);
+    cpu_ns.store(0);
+    cpu_missing.store(0);
     error.store(nullptr);
     lock.store(0);
     for (int k = 0; k < Counters::N; ++k) {
@@ -543,6 +546,7 @@ private:
       left = 0;
     }
     faults = platform::minor_faults();
+    cpu = platform::thread_cpu_ns();
     counters.start();
     run.least(run.start, platform::now_ns());
   }
@@ -550,6 +554,7 @@ private:
     const uint64_t now = platform::now_ns();
     const Counts counts = counters.stop();
     const int64_t more = platform::minor_faults() - faults;
+    const int64_t cpu_now = platform::thread_cpu_ns();
     finished = true;
     run.most(run.stop, now);
     for (int k = 0; k < Counters::N; ++k) {
@@ -560,6 +565,11 @@ private:
       }
     }
     run.faults.fetch_add(more);
+    if (cpu < 0 || cpu_now < 0) {
+      run.cpu_missing.store(1);
+    } else {
+      run.cpu_ns.fetch_add(cpu_now - cpu);
+    }
   }
 
   Run &run;
@@ -567,7 +577,7 @@ private:
   Counters counters;
   uint64_t left = 0;
   uint64_t per_iteration_ops = 1, total_ops = 0;
-  int64_t faults = 0;
+  int64_t faults = 0, cpu = 0;
   bool started = false, finished = false, has_total = false;
 };
 
@@ -787,6 +797,11 @@ inline bool measure(const Instance &instance, const Options &options) {
         }
       }
       line.num("minor_faults", run.faults.load());
+      if (run.cpu_missing.load() == 0) {
+        // the CPU time of the case's own threads, each from its loop's start
+        // to its end
+        line.num("cpu_ns", run.cpu_ns.load());
+      }
       for (int k = 0; k < run.sum_count; ++k) {
         line.num(run.sums[k].name, run.sums[k].total.load());
       }
