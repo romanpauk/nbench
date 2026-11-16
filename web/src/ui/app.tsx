@@ -5,7 +5,7 @@ import { view, type View } from "../state/view";
 import { Cases, isOpen, listed } from "./cases";
 import { Compare } from "./compare";
 import { Overview } from "./overview";
-import { Select } from "./parts";
+import { Select, ShowSwitch } from "./parts";
 import { Runs } from "./runs";
 
 const TABS: [Tab, string][] = [["overview", "Overview"], ["cases", "Cases"], ["compare", "Compare"], ["runs", "Runs"]];
@@ -34,6 +34,7 @@ function ContextBar({ v }: { v: View }) {
       {m.runs.some(x => x.quick) && !m.runs.every(x => x.quick) ? (
         <div class="field"><label><input type="checkbox" checked={r.quick} onChange={e => navigate({ quick: (e.currentTarget as HTMLInputElement).checked })} /> quick runs</label></div>
       ) : null}
+      <div class="field push"><span class="lab">Values</span><ShowSwitch /></div>
     </div>
   );
 }

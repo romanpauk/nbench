@@ -4,6 +4,7 @@ import { signal } from "@preact/signals";
 // back, links and reloading all show the same thing.
 
 export type Tab = "overview" | "cases" | "compare" | "runs";
+export type Show = "abs" | "rel" | "both";
 
 export interface Route {
   tab: Tab;
@@ -18,12 +19,12 @@ export interface Route {
   metric: string;
   point: string;        // a run's id: the trend's selected point
   line: string;         // the trend line whose band is drawn
-  mode: "abs" | "rel";  // a suite's table
+  show: Show;           // every number: its value, relative, or both
   along: string;
   of: string;
   dim: string;
   base: string;
-  cmode: "abs" | "base" | "norm";
+  cmode: "base" | "norm"; // compare: relative to the baseline, or each to its run's reference first
   held: string;         // comma-separated; "" is the default
   gapSuite: string;
   gapMin: number;
@@ -36,7 +37,7 @@ export interface Route {
 
 export const DEFAULTS: Route = {
   tab: "overview", run: "", vs: "auto", machine: "", branch: "", last: 0, quick: false,
-  suite: "", case: "", metric: "", point: "", line: "", mode: "rel", along: "", of: "",
+  suite: "", case: "", metric: "", point: "", line: "", show: "both", along: "", of: "",
   dim: "", base: "", cmode: "base", held: "", gapSuite: "", gapMin: 1.03, gapSort: "ratio", gapPage: 0,
   chKind: "worse", chPage: 0, filter: "",
 };

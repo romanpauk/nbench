@@ -83,8 +83,8 @@ th.sortable { cursor: pointer; user-select: none; }
 tbody tr:last-child td { border-bottom: 0; }
 td.num { font-family: var(--mono); font-size: 12.5px; }
 .name { font-family: var(--mono); font-size: 12.5px; }
-td.heat.good { background: color-mix(in srgb, var(--good) calc(var(--p) * 1%), transparent); }
-td.heat.bad { background: color-mix(in srgb, var(--bad) calc(var(--p) * 1%), transparent); }
+.heat.good { background: color-mix(in srgb, var(--good) calc(var(--p) * 1%), transparent); }
+.heat.bad { background: color-mix(in srgb, var(--bad) calc(var(--p) * 1%), transparent); }
 td.ref { color: var(--muted); }
 td.best { font-weight: 600; }
 tr.gm td { font-weight: 600; border-top: 2px solid var(--line); }
@@ -125,7 +125,7 @@ tr.on td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .params { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .params span { font: 12px var(--mono); background: var(--soft); border-radius: 10px; padding: 2px 8px; }
 tr.section td { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: var(--soft); padding: 4px 10px; }
-table.metrics tr.on td { background: var(--soft); }
+table.metrics tr.on td:not(.heat) { background: var(--soft); }
 table.metrics th.variant { text-align: center; border-left: 1px solid var(--line); }
 table.metrics td.first { border-left: 1px solid var(--line); }
 h3.sub { margin: 16px 0 6px; font-size: 13px; font-weight: 600; }
@@ -146,3 +146,11 @@ dl.meta dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wr
 
 @media (max-width: 860px) { .split { grid-template-columns: 1fr; } .nav { position: static; max-height: 40vh; } }
 @media (max-width: 640px) { th, td { padding: 6px 7px; } }
+
+/* a value and, beside it, how it compares */
+.both .r { display: inline-block; min-width: 7ch; margin-left: 10px; font-size: 11.5px; opacity: 0.85; }
+/* the tint says better or worse; the text stays ink, readable on any tint */
+.heat.good, .heat.bad { color: var(--ink); }
+.both.heat .r { opacity: 1; font-weight: 600; }
+span.num { font-family: var(--mono); font-size: 12.5px; padding: 1px 6px; border-radius: 4px; }
+.context .push { margin-left: auto; flex-direction: row; align-items: center; gap: 8px; }

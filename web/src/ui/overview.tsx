@@ -1,11 +1,10 @@
-import { changes, type Change } from "../analysis/changes";
+import { changes, tolerance, type Change } from "../analysis/changes";
 import { pct } from "../analysis/explain";
 import { gmean, ratio } from "../analysis/stats";
 import type { Suite } from "../data/model";
 import { navigate } from "../state/route";
 import type { View } from "../state/view";
-import { ratioText, sig } from "./format";
-import { FlagMarks, Icon, Pager, Panel, Select, Seg, paged } from "./parts";
+import { FlagMarks, Icon, Num, Pager, Panel, Select, Seg, paged } from "./parts";
 
 export const openCase = (s: Suite, name: string) => navigate({ tab: "cases", suite: s.name, case: name, point: "" }, true);
 
@@ -36,7 +35,8 @@ function Tiles({ v }: { v: View }) {
             {n ? <div class="row"><span>{m.label(ref!)} best in</span><span>{wins} of {n}</span></div> : null}
             {entries.filter(e => e !== ref && m.reference(e) !== null).slice(0, 4).map(e => (
               <div class="row" key={e}><span>{m.label(e)}</span>
-                <span>{ratioText(gmean(cases.map(c => ratio(s.value(c, s.primary!, e), s.value(c, s.primary!, m.reference(e))))))}</span></div>
+                <Num as="span" value={null} better={def?.better ?? null} tol={s.primary ? tolerance(m, s, s.primary, run) : undefined}
+                  ratio={gmean(cases.map(c => ratio(s.value(c, s.primary!, e), s.value(c, s.primary!, m.reference(e)))))} forceRel /></div>
             ))}
             <div class="row"><span>{Object.keys(counts).length ? <FlagMarks flags={{}} counts={counts} /> : <span class="muted">nothing stands out</span>}</span></div>
           </button>
@@ -54,7 +54,7 @@ function Gaps({ v }: { v: View }) {
   const suites = m.suites.filter(s => m.entriesOf(s, run).length);
   return (
     <Panel title={<>Gaps <span class="count">{gaps.length}</span></>}
-      note="Cases where the reference's best is behind the best other variant by more than its noise, with the counters where it spends more.">
+      note="Cases where the reference's best is behind the best other variant by more than its noise, against that variant, with the counters where it spends more.">
       <div class="controls">
         <Select label="Suite" value={r.gapSuite} options={[["", "every suite"], ...suites.map(s => [s.name, s.title] as [string, string])]}
           onChange={x => navigate({ gapSuite: x, gapPage: 0 })} id="gap-suite" />
@@ -66,13 +66,14 @@ function Gaps({ v }: { v: View }) {
       </div>
       {gaps.length ? (
         <div class="scroll"><table>
-          <thead><tr><th>case</th><th>suite</th><th>reference</th><th>value</th><th>best other</th><th>value</th><th>ratio</th><th class="plain">where the reference spends more</th></tr></thead>
+          <thead><tr><th>case</th><th>suite</th><th>best other</th><th>value</th><th>reference</th><th>value</th><th class="plain">where the reference spends more</th></tr></thead>
           <tbody>{paged(gaps, r.gapPage).map((g, i) => {
-            const s = m.suite(g.suite)!;
+            const s = m.suite(g.suite)!, def = s.primary ? s.metric(s.primary) : null;
             return (
-              <tr key={i}><td class="name"><CaseLink s={s} name={g.case} /></td><td>{s.title}</td><td>{m.label(g.ref)}</td>
-                <td class="num">{sig(g.ours)}</td><td>{m.label(g.who)}</td><td class="num">{sig(g.theirs)}</td>
-                <td class="num">{g.ratio === null ? "∞" : g.ratio.toFixed(2)}</td><td class="text">{g.reasons.join("; ") || "no counter stands out"}</td></tr>
+              <tr key={i}><td class="name"><CaseLink s={s} name={g.case} /></td><td>{s.title}</td>
+                <td>{m.label(g.who)}</td><Num value={g.theirs} isBase better={def?.better ?? null} />
+                <td>{m.label(g.ref)}</td><Num value={g.ours} base={g.theirs} better={def?.better ?? null} tol={0} />
+                <td class="text">{g.reasons.join("; ") || "no counter stands out"}</td></tr>
             );
           })}</tbody>
         </table></div>
@@ -105,14 +106,13 @@ function Changes({ v }: { v: View }) {
       </div>
       {shown.length ? (
         <div class="scroll"><table>
-          <thead><tr><th>case</th><th>variant</th><th class="plain">metric</th><th>was</th><th>now</th><th>change</th></tr></thead>
+          <thead><tr><th>case</th><th>variant</th><th class="plain">metric</th><th>was</th><th>now</th></tr></thead>
           <tbody>{paged(shown, r.chPage).map((x, i) => {
             const def = x.suite.metric(x.key);
             return (
               <tr key={i}><td class="name"><CaseLink s={x.suite} name={x.suite.cases[x.c]} text={`${x.suite.name} · ${x.suite.cases[x.c]}`} /></td>
                 <td>{m.label(x.entry)}</td><td class="text">{def.label}<span class="muted"> {def.unit}</span></td>
-                <td class="num">{sig(x.was)}</td><td class="num">{sig(x.now)}</td>
-                <td class={`num ${x.verdict === "worse" ? "bad" : "good"}`}>{pct(x.change)}</td></tr>
+                <Num value={x.was} isBase better={def.better} /><Num value={x.now} base={x.was} pct better={def.better ?? (x.verdict === "worse" ? "lower" : "higher")} tol={0} /></tr>
             );
           })}</tbody>
         </table></div>

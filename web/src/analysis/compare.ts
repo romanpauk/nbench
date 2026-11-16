@@ -1,13 +1,16 @@
 import type { Model, Suite } from "../data/model";
 import { ratio } from "./stats";
 
-export type CompareMode = "abs" | "base" | "norm";
+/** Relative to the baseline's value, or each first to its own run's
+ *  reference (how times of different sessions and machines compare). */
+export type CompareMode = "base" | "norm";
 
 export interface PivotRow {
   c: number;
   /** the held dimensions' values, when there is more than one combination */
   group: string;
-  cells: ({ entry: number; value: number | null } | null)[];
+  /** each value's entry, its value, and its ratio to the baseline's */
+  cells: ({ entry: number; value: number | null; ratio: number | null } | null)[];
 }
 
 export interface Pivot {
@@ -42,14 +45,14 @@ export function pivot(m: Model, s: Suite, key: string, entries: number[], dim: s
   const used = [...groups].filter(([, bv]) => bv.has(b) && bv.size > 1);
   const rel = (c: number, e: number) => { const r = m.reference(e); return r === null ? null : ratio(s.value(c, key, e), s.value(c, key, r)); };
   const cell = (c: number, e: number, be: number) =>
-    mode === "abs" ? s.value(c, key, e) : mode === "base" ? ratio(s.value(c, key, e), s.value(c, key, be)) : ratio(rel(c, e), rel(c, be));
+    mode === "base" ? ratio(s.value(c, key, e), s.value(c, key, be)) : ratio(rel(c, e), rel(c, be));
   const rows: PivotRow[] = [];
   for (let c = 0; c < s.cases.length; c++) {
     for (const [g, bv] of used) {
       const be = bv.get(b)!;
       if (s.value(c, key, be) === null && values.every(v => !bv.has(v) || s.value(c, key, bv.get(v)!) === null)) continue;
       rows.push({ c, group: used.length > 1 ? (JSON.parse(g) as string[]).filter(Boolean).join(" · ") : "",
-        cells: values.map(v => bv.has(v) ? { entry: bv.get(v)!, value: cell(c, bv.get(v)!, be) } : null) });
+        cells: values.map(v => bv.has(v) ? { entry: bv.get(v)!, value: s.value(c, key, bv.get(v)!), ratio: cell(c, bv.get(v)!, be) } : null) });
     }
   }
   const chosen = used.flatMap(([, bv]) => [...bv.values()]);

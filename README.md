@@ -167,8 +167,10 @@ a run, with **dimensions**: the run's `machine` (`--machine NAME`, the config's
 tags (`--tag governor=performance`), and the variant's name (`variant`), its
 matrix cell (`compiler=clang++`) and its own `Variant(dims={...})`; `git:REF`
 adds `ref`. The bar above the tabs picks the run, the run it is compared with
-(by default the one before it), and the scope: machine, branch, the last N
-runs, quick runs.
+(by default the one before it), the scope (machine, branch, the last N runs,
+quick runs), and how every number shows: its value, relative to what it is
+compared with, or both. In each mode a number is tinted green where better
+and red where worse, deeper the further off.
 
 - **Overview**: one run: each suite's geometric means against the reference,
   the gaps (as many as there are, by suite and ratio), what changed past its
@@ -186,10 +188,9 @@ runs, quick runs.
   parameter (`case size`, `case implementation`). By default what the variant
   is is held equal and what the run is (machine, branch, commit, tags) is not;
   each is a chip to switch. For each combination it takes the latest run of
-  each value, and gives values absolute, relative to the baseline, or each
-  relative to the reference of its own run first, which is how times of
-  different sessions and machines compare at all (the page says so when the
-  values come from more than one).
+  each value, against the baseline's, or each first against the reference of
+  its own run, which is how times of different sessions and machines compare
+  at all (the page says so when the values come from more than one).
 - **Runs**: every run with its dimensions, its variants and its failures.
 
 The view is in the address (`#tab=compare&dim=compiler&...`), so a link shows it.

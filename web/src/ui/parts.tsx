@@ -1,5 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { FLAGS, type Flags } from "../analysis/flags";
+import { pct } from "../analysis/explain";
+import { ratio } from "../analysis/stats";
+import { navigate, route, type Show } from "../state/route";
+import { heat, ratioText, sig } from "./format";
 
 export function Select<T extends string | number>(props: {
   label: string; value: T; options: [T, string][]; onChange: (v: T) => void; id?: string; hidden?: boolean;
@@ -89,4 +93,39 @@ export function Panel(props: { title?: ComponentChildren; note?: ComponentChildr
 
 export function Unit(props: { unit: string }) {
   return props.unit ? <span class="muted"> {props.unit}</span> : null;
+}
+
+/** A number against what it is compared with (`base`, or a ratio given):
+ *  colored better or worse by the metric's direction past `tol`, and shown
+ *  as the value, relative (a ratio, or a change for `pct`), or both, as the
+ *  bar above the tabs says. The compared-with one itself is `isBase`. */
+export function Num(props: {
+  value: number | null; base?: number | null; ratio?: number | null; better: "lower" | "higher" | null;
+  isBase?: boolean; pct?: boolean; tol?: number; strong?: boolean; digits?: number; as?: "td" | "span"; title?: string;
+  /** a ratio alone, with no value to show (a geometric mean of ratios) */
+  forceRel?: boolean;
+}) {
+  const show = props.forceRel ? "rel" : route.value.show;
+  const r = props.ratio !== undefined ? props.ratio
+    : props.base === undefined ? undefined
+    : props.base === 0 && props.value !== null && props.value !== 0 ? Infinity : ratio(props.value, props.base);
+  const value = sig(props.value, props.digits);
+  const rel = r === undefined ? null : props.pct ? (r === Infinity ? "∞" : pct(r === null ? null : r - 1)) : ratioText(r);
+  const h = props.isBase || r === undefined ? { class: "num" } : heat(r, props.better, props.tol);
+  let body;
+  if (rel === null) body = value;
+  else if (props.isBase) body = show === "rel" && !props.pct ? "1×" : value;
+  else if (show === "abs") body = value;
+  else if (show === "rel") body = rel;
+  else body = <><span class="v">{value}</span><span class="r">{rel}</span></>;
+  const cls = `${h.class}${show === "both" && rel !== null ? " both" : ""}${props.isBase ? " ref" : ""}${props.strong ? " best" : ""}`;
+  const title = props.title ?? (show === "rel" ? value : show === "abs" && rel !== null && !props.isBase ? rel : undefined);
+  const Tag = props.as ?? "td";
+  return <Tag class={cls} style={h.style} title={title}>{body}</Tag>;
+}
+
+/** The switch of every number: its value, relative, or both. */
+export function ShowSwitch() {
+  return <Seg label="Values" value={route.value.show} options={[["abs", "Absolute"], ["rel", "Relative"], ["both", "Both"]]}
+    onChange={x => navigate({ show: x as Show })} />;
 }

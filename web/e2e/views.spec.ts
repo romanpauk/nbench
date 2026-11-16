@@ -36,6 +36,16 @@ for (const name of readdirSync(FIXTURES).filter(f => f.endsWith(".b64")).map(f =
     await first.click();
     await expect(p.locator("table.metrics")).toBeVisible();
     await shot(p, `${name}-3-case`);
+    // every number as its value, relative, or both
+    const values = p.getByRole("group", { name: "Values" });
+    if (await p.locator("table.metrics th.variant").count() > 1) {
+      await expect(p.locator("table.metrics td.both").first()).toBeVisible();
+      await values.getByRole("button", { name: "Relative" }).click();
+      await expect(p.locator("table.metrics td.both")).toHaveCount(0);
+      await expect(p.locator("table.metrics td.num", { hasText: "×" }).first()).toBeVisible();
+      await shot(p, `${name}-3-case-relative`);
+      await values.getByRole("button", { name: "Both" }).click();
+    }
     const plot = p.locator(".panel .plot svg").first();
     if (await plot.count()) {
       await plot.scrollIntoViewIfNeeded();
