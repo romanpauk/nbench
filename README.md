@@ -163,7 +163,12 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
 - Cases are static objects linked at startup; arguments (up to 64 rows of 4) and
   thread counts are fixed arrays. Names are `NAME/ARG.../threads:N`, as Google
   Benchmark forms them. A template with commas goes in parentheses:
-  `NBENCH((f<int, long>), "f<int, long>")`.
+  `NBENCH((f<int, long>), "f<int, long>")`. `NBENCH` names its static object by
+  the line, so a macro that registers several on one line declares
+  `nbench::Case name(function, "name", options...)` objects itself.
+- The loop is `for (auto _ : s)` or `while (s.keep_running())`; clang-tidy's
+  analyzer reports the first as a dead store, so a project that runs it uses the
+  second.
 - `--list`, `--run NAME [--min-time-ns N] [--iterations N] [--no-counters]`;
   without `--run`, every case whose name contains `--filter TEXT` runs in the
   process and prints a table.

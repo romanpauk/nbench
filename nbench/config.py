@@ -105,6 +105,8 @@ def load(path=None):
                           "--show-toplevel"], capture_output=True, text=True)
     if top.returncode == 0 and top.stdout.strip() not in sys.path:
         sys.path.insert(1, top.stdout.strip())
+    # no __pycache__ beside the config or the project modules it imports
+    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("nbench_conf", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules["nbench_conf"] = module

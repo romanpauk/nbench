@@ -396,9 +396,7 @@ public:
   struct End {};
   class Iterator {
   public:
-    struct Value {
-      Value() {}
-    };
+    struct Value {};
     Iterator(State *s, uint64_t n) : state(s), left(n) {}
     bool operator!=(End) {
       if (left != 0) {
