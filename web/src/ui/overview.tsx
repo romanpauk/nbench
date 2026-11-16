@@ -112,7 +112,7 @@ function Changes({ v }: { v: View }) {
             return (
               <tr key={i}><td class="name"><CaseLink s={x.suite} name={x.suite.cases[x.c]} text={`${x.suite.name} · ${x.suite.cases[x.c]}`} /></td>
                 <td>{m.label(x.entry)}</td><td class="text">{def.label}<span class="muted"> {def.unit}</span></td>
-                <Num value={x.was} isBase better={def.better} /><Num value={x.now} base={x.was} pct better={def.better ?? (x.verdict === "worse" ? "lower" : "higher")} tol={0} /></tr>
+                <Num value={x.was} isBase pct better={def.better} /><Num value={x.now} base={x.was} pct better={def.better ?? (x.verdict === "worse" ? "lower" : "higher")} tol={0} /></tr>
             );
           })}</tbody>
         </table></div>

@@ -43,6 +43,8 @@ for (const name of readdirSync(FIXTURES).filter(f => f.endsWith(".b64")).map(f =
       await values.getByRole("button", { name: "Relative" }).click();
       await expect(p.locator("table.metrics td.both")).toHaveCount(0);
       await expect(p.locator("table.metrics td.num", { hasText: "×" }).first()).toBeVisible();
+      // the reference is 1×, its value on hover
+      await expect(p.locator("table.metrics td.ref").first()).toHaveText("1×");
       await shot(p, `${name}-3-case-relative`);
       await values.getByRole("button", { name: "Both" }).click();
     }

@@ -113,8 +113,8 @@ export function Num(props: {
   const rel = r === undefined ? null : props.pct ? (r === Infinity ? "∞" : pct(r === null ? null : r - 1)) : ratioText(r);
   const h = props.isBase || r === undefined ? { class: "num" } : heat(r, props.better, props.tol);
   let body;
-  if (rel === null) body = value;
-  else if (props.isBase) body = show === "rel" && !props.pct ? "1×" : value;
+  if (props.isBase) body = show === "rel" && !props.pct && props.value !== null ? "1×" : value;
+  else if (rel === null) body = value;
   else if (show === "abs") body = value;
   else if (show === "rel") body = rel;
   else body = <><span class="v">{value}</span><span class="r">{rel}</span></>;

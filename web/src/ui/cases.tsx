@@ -289,7 +289,7 @@ function Point({ v, c, runs, at, entryOf, line }: { v: View; c: number; runs: nu
             if (a === null && b === null) return null;
             const d = s.metric(key);
             const past = Math.abs((b ?? 0) - (a ?? 0)) > (d.abs_tol || 0);
-            return <tr key={key}><td>{d.label}<Unit unit={d.unit} /></td><Num value={a} isBase better={d.better} digits={4} />
+            return <tr key={key}><td>{d.label}<Unit unit={d.unit} /></td><Num value={a} isBase pct better={d.better} digits={4} />
               <Num value={b} base={a} pct better={past ? d.better : null} tol={tolerance(m, s, key, R)} digits={4} /></tr>;
           })}</tbody>
         </table></div>
