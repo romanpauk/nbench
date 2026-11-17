@@ -123,13 +123,17 @@ def build(history, project="", back="", href=lambda _: ""):
             for (c, e) in s.cells
             if s.error(c, e) is not None
         ]
-        values = {}
-        for key in s.keys:
-            column = [math.nan] * size
-            for (c, e), result in s.cells.items():
-                if "error" not in result and key in result:
-                    column[c * width + position[e]] = number(result[key])
-            values[key] = blobs.add("d", column)
+        # one pass over the cells, each value into its key's column
+        wanted = set(s.keys)
+        columns_of = {key: [math.nan] * size for key in s.keys}
+        for (c, e), result in s.cells.items():
+            if "error" in result:
+                continue
+            at = c * width + position[e]
+            for key, value in result.items():
+                if key in wanted:
+                    columns_of[key][at] = number(value)
+        values = {key: blobs.add("d", columns_of[key]) for key in s.keys}
         rep_keys = list(
             dict.fromkeys(
                 k for result in s.cells.values() for k in result.get("reps", {})

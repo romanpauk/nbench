@@ -26,6 +26,8 @@ from .store import Document
 SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"]
 # statistics of another metric, not metrics of their own
 STATISTIC = re.compile(r"_(median|worst|spread|noise)$")
+# the same, for str.endswith (a regular expression per key is slow)
+STATISTICS = ("_median", "_worst", "_spread", "_noise")
 UNKNOWN: dict[str, Any] = {
     "label": "",
     "unit": "",
@@ -95,7 +97,8 @@ class Run:
         meta = document["meta"]
         self.index = index
         self.directory = directory
-        self.document = document
+        # its meta only: the results live in the suites (all of a document
+        # would be kept twice)
         self.id: str = meta.get("id") or (
             directory.name if directory else f"run{index}"
         )
@@ -196,6 +199,7 @@ class Suite:
         self._case_index: dict[str, int] = {}
         self._has: set[int] = set()
         self._keys: list[str] | None = None
+        self._shown: list[str] | None = None
 
     def add_case(self, name: str) -> int:
         c = self._case_index.get(name)
@@ -209,7 +213,7 @@ class Suite:
 
     def add_result(self, c: int, entry: int, result: dict[str, Any]) -> None:
         self.cells[(c, entry)] = result
-        self._keys = None
+        self._keys = self._shown = None
         if entry not in self._has:
             self._has.add(entry)
             self.entries.append(entry)
@@ -238,7 +242,7 @@ class Suite:
             for k, v in result.items()
             if k not in ("error", "reps")
             and number(v) is not None
-            and not re.search(r"_(median|worst)$", k)
+            and not k.endswith(("_median", "_worst"))
         }
 
         def order(k: str) -> tuple[int, float, str]:
@@ -255,11 +259,13 @@ class Suite:
     def shown(self) -> list[str]:
         """The metrics a reader looks at: not bookkeeping, not statistics
         of another."""
-        return [
-            k
-            for k in self.keys
-            if self.metric(k)["section"] != "run" and not STATISTIC.search(k)
-        ]
+        if self._shown is None:
+            self._shown = [
+                k
+                for k in self.keys
+                if self.metric(k)["section"] != "run" and not k.endswith(STATISTICS)
+            ]
+        return self._shown
 
     def index(self, name: str) -> int:
         return self._case_index.get(name, -1)
@@ -314,13 +320,11 @@ class Suite:
 def single(result: dict[str, Any]) -> dict[str, Any]:
     """A result without statistics of its repetitions when it had one:
     older runs recorded a spread of 0 for it, which is not known."""
-    if result.get("repetitions") != 1:
+    if result.get("repetitions") != 1 or not any(
+        k.endswith(STATISTICS) for k in result
+    ):
         return result
-    return {
-        k: v
-        for k, v in result.items()
-        if not re.search(r"_(median|worst|spread|noise)$", k)
-    }
+    return {k: v for k, v in result.items() if not k.endswith(STATISTICS)}
 
 
 def number(value: Any) -> float | None:

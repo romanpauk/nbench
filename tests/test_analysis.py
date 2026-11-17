@@ -66,7 +66,7 @@ class Analysis(unittest.TestCase):
         found = analysis.changes(h, 1, 0)
         got = [
             (
-                h.runs[0].document["suites"][0]["name"],
+                x.suite.name,
                 x.suite.cases[x.case],
                 x.key,
                 x.verdict,
