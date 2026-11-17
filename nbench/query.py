@@ -112,8 +112,10 @@ class Query:
         if len(by_id) > 1:
             raise QueryError(f"{ref!r} names {len(by_id)} runs: "
                              + ", ".join(r.id for r in by_id[:5]))
-        by_commit = [r for r in h.runs if r.commit and
-                     r.commit.startswith(ref)]
+        # a commit by any prefix, or by its whole hash (CI names it so)
+        by_commit = [r for r in h.runs if r.commit and (
+            r.commit.startswith(ref) or
+            (len(ref) == 40 and ref.startswith(r.commit)))]
         if by_commit:
             return by_commit[-1].index
         raise QueryError(f"no run {ref!r}; the latest are "

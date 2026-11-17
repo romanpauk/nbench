@@ -1,0 +1,99 @@
+# nbench in GitHub Actions: copy into .github/workflows/bench.yml.
+#
+# Every build of the kept branch keeps the runs so far as an artifact,
+# nbench-history (an archive, history.tar.zst), even when it fails on a
+# regression: it takes the previous build's, adds its own run and leaves
+# out old ones. A pull request compares
+# its run with the kept branch's latest in that history, fails on a
+# regression, and keeps the explorer page of the history and its run as
+# nbench-explorer.
+#
+# The kept branch is the repository's default branch, or the repository
+# variable NBENCH_BRANCH (Settings, Secrets and variables, Actions,
+# Variables): pushes to other branches are not measured.
+#
+# Times move with whatever else a shared runner does: compare runs of one
+# quiet machine (a self-hosted runner, NBENCH_MACHINE naming it); counts
+# (instructions, misses where the runner counts them) hold on any.
+
+name: bench
+
+on:
+  push:                     # of the kept branch only: the job's if
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read           # the artifacts of earlier builds
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bench:
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.ref_name == (vars.NBENCH_BRANCH || github.event.repository.default_branch)
+    runs-on: ubuntu-latest          # better: [self-hosted, bench]
+    env:
+      NBENCH_MACHINE: ci            # the machine runs are compared on
+      # the branch whose builds keep the history, and runs are compared with
+      NBENCH_BRANCH: ${{ vars.NBENCH_BRANCH || github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"    # zstd in the standard library
+
+      - name: nbench
+        run: pip install git+https://github.com/romanpauk/nbench
+
+      - name: The history so far (the kept branch's latest build that kept one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ci
+          for id in $(gh run list --workflow "${{ github.workflow }}" \
+                --branch "$NBENCH_BRANCH" --event push --status completed --limit 20 \
+                --json databaseId --jq '.[].databaseId'); do
+            gh run download "$id" --name nbench-history --dir ci && break
+          done
+          ls -la ci
+
+      - name: Run, against the kept branch's latest run
+        run: |
+          baseline=()
+          if [ -f ci/history.tar.zst ]; then
+            baseline=(--baseline ci/history.tar.zst
+                      --baseline-run "branch:$NBENCH_BRANCH")
+          fi
+          nbench run "${baseline[@]}" --fail-on regression
+
+      - name: Keep the history (the kept branch)
+        if: always() && github.event_name == 'push'
+        run: |
+          nbench history add build/nbench/reports --to ci/history.tar.zst
+          nbench history prune ci/history.tar.zst --days 365 --runs 1000
+
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push'
+        with:
+          name: nbench-history
+          path: ci/history.tar.zst
+          retention-days: 90        # each build keeps it again
+
+      - name: The explorer page (the history and this run)
+        if: always()
+        run: |
+          nbench history add build/nbench/reports --to ci/page.tar.zst
+          [ -f ci/history.tar.zst ] && \
+            nbench history add ci/history.tar.zst --to ci/page.tar.zst
+          nbench explore --dir ci/page.tar.zst -o ci/explorer.html
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nbench-explorer
+          path: ci/explorer.html

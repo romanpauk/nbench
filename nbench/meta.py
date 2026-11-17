@@ -41,9 +41,23 @@ def machine_name(configured=None):
             platform.node().split(".")[0] or "unknown")
 
 
+def ci_branch():
+    """The branch a CI build is of, where its checkout has none (a detached
+    commit): a pull request's own branch, else the branch pushed."""
+    env = os.environ
+    if env.get("GITHUB_ACTIONS"):
+        return env.get("GITHUB_HEAD_REF") or (
+            env.get("GITHUB_REF_NAME", "")
+            if env.get("GITHUB_REF", "").startswith("refs/heads/") else "")
+    return (env.get("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME")      # GitLab
+            or env.get("CI_COMMIT_BRANCH") or "")
+
+
 def host_meta(root, host, machine=None, tags=None):
     now = datetime.datetime.now()
     branch = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch in ("HEAD", ""):
+        branch = ci_branch()
     return {"id": uuid.uuid4().hex, "date": f"{now:%Y-%m-%d %H:%M}",
             "stamp": f"{now:%Y-%m-%d-%H%M%S}",
             "machine": machine_name(machine),

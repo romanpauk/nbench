@@ -3,10 +3,15 @@
 The page is built from web/ into explorer.html (npm run build) and carries
 the packed dataset (dataset.py)."""
 
+import os
 from importlib import resources
 from pathlib import Path
 
 from .. import store
+
+# the runs a page shows by default: a page opened from a file carries every
+# run it shows, about 30 KB each
+WINDOW = 200
 from ..model import History
 from ..store import Store
 from . import dataset
@@ -48,15 +53,24 @@ def export(path, limit=None):
                          href=lambda directory: "")
 
 
-def write_directory(directory, project="", limit=None):
-    """explorer.html of every run in a reports directory (the last `limit`);
-    None when it has none."""
+def write_directory(directory, project="", limit=WINDOW, out=None):
+    """explorer.html of the last `limit` runs (None: every one) of a
+    reports directory, history or archive, into the directory (beside an
+    archive) or `out`; None when it has none."""
     found = Store(directory).runs(limit)
     if not found:
         return None
     project = project or found[-1][1]["meta"].get("project", "")
-    packed = dataset.build(History.of(found), project,
-                           href=lambda directory: f"{directory.name}/")
-    out = Path(directory) / "explorer.html"
+    out = Path(out) if out else (
+        Path(directory).parent if store.is_archive(directory)
+        else Path(directory)) / "explorer.html"
+
+    def href(run_directory):
+        # a run directory's reports, from the page; a run file has none
+        if run_directory is None:
+            return ""
+        return os.path.relpath(run_directory, out.parent).replace(
+            os.sep, "/") + "/"
+    packed = dataset.build(History.of(found), project, href=href)
     out.write_text(page(packed, project))
     return out

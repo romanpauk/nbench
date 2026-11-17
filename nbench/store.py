@@ -1,12 +1,24 @@
-"""Where results live: a reports directory of runs, each a directory with
-its results.json. Every reader (reports, the explorer, queries, the agent
-interface) finds and loads runs here, and nowhere else."""
+"""Where results live. Every reader (reports, the explorer, queries, the
+agent interface) finds and loads runs here, and nowhere else, from any of:
 
+    a reports directory   runs as directories, each with its results.json
+                          (and its reports and raw output)
+    a history             runs as files, RUN.json.zst (or .json.gz), each a
+                          results.json alone: what CI keeps between builds
+    an archive            a history in one file, HISTORY.tar.zst (or
+                          .tar.gz): a CI artifact, compressed as one stream
+
+A directory may hold both run directories and run files. history.py
+writes histories and archives."""
+
+import gzip
+import io
 import json
 import math
 import shutil
 import statistics
 import sys
+import tarfile
 from pathlib import Path
 
 from .aggregate import worse_by
@@ -29,27 +41,91 @@ DIGITS = 6
 # statistics of the primary metric that its repetitions give (fill)
 OF_REPETITIONS = ("_median", "_worst", "_spread", "_noise")
 
+# a run kept as a file, compressed; a history in one file
+RUN_FILES = (".json.zst", ".json.gz")
+ARCHIVES = (".tar.zst", ".tar.gz", ".tgz")
+
 _warned = set()
 
 
+def warn(where, text):
+    if where not in _warned:
+        _warned.add(where)
+        print(f"nbench: {where}: {text}", file=sys.stderr)
+
+
+def zstd():
+    """The standard library's zstd (Python 3.14 and later), else None."""
+    try:
+        from compression import zstd as module
+    except ImportError:
+        return None
+    return module
+
+
+def compress(data):
+    """(bytes, suffix): zstd where Python has it, else gzip."""
+    module = zstd()
+    if module:
+        return module.compress(data, 19), ".zst"
+    return gzip.compress(data, 9, mtime=0), ".gz"
+
+
+def is_archive(path):
+    return str(path).endswith(ARCHIVES)
+
+
 def load(path):
-    """The results document of a run's directory or its results.json, in
-    the current shape; None when there is none, or it is not a results
-    document nbench reads (one of a newer nbench is, with a warning)."""
+    """The results document of a run's directory, its results.json or a run
+    file (RUN.json.zst, RUN.json.gz), in the current shape; None when there
+    is none, or it is not a results document nbench reads (one of a newer
+    nbench, or compressed by a zstd this Python lacks, with a warning)."""
     path = Path(path)
     if path.is_dir():
         path = path / "results.json"
     try:
-        document = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if path.name.endswith(".zst"):
+        module = zstd()
+        if module is None:
+            warn(path, "compressed with zstd, which Python reads from 3.14 "
+                       "on; left out")
+            return None
+        data = module.decompress(data)
+    elif path.name.endswith(".gz"):
+        data = gzip.decompress(data)
+    return parse(data, path)
+
+
+def parse(data, where):
+    try:
+        document = json.loads(data)
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return None
     version = document.get("schema") if isinstance(document, dict) else None
-    if isinstance(version, int) and version > SCHEMA and path not in _warned:
-        _warned.add(path)
-        print(f"nbench: {path} is of results version {version}, written by "
-              f"a newer nbench (this one reads up to {SCHEMA}); left out: "
-              "update nbench", file=sys.stderr)
+    if isinstance(version, int) and version > SCHEMA:
+        warn(where, f"results of version {version}, written by a newer "
+                    f"nbench (this one reads up to {SCHEMA}); left out: "
+                    "update nbench")
     return upgrade(document)
+
+
+def archived(path):
+    """(name, document) of an archive's runs."""
+    if str(path).endswith(".tar.zst") and zstd() is None:
+        warn(path, "compressed with zstd, which Python reads from 3.14 on")
+        return []
+    found = []
+    with tarfile.open(path, "r:*") as archive:
+        for member in archive:
+            if member.isfile() and member.name.endswith(".json"):
+                document = parse(archive.extractfile(member).read(),
+                                 f"{path}:{member.name}")
+                if document is not None:
+                    found.append((member.name, document))
+    return found
 
 
 def upgrade(document):
@@ -184,33 +260,66 @@ def definitions(stored):
 
 
 def key_of(directory, document):
-    """What makes a run itself, whichever directory it was copied to."""
-    return document["meta"].get("id") or str(Path(directory).resolve())
+    """What makes a run itself, wherever it was copied to: its id, else
+    (an nbench that gave runs none) what it says of itself."""
+    return document["meta"].get("id") or json.dumps(
+        document["meta"], sort_keys=True, default=str)
 
 
 class Store:
-    """A reports directory: its runs, oldest first."""
+    """A reports directory, a history or an archive: its runs, oldest
+    first."""
 
     def __init__(self, directory):
         self.directory = Path(directory)
+        self.archive = is_archive(self.directory)
+
+    def files(self):
+        """The files runs are read from."""
+        if self.archive:
+            return [self.directory] if self.directory.is_file() else []
+        # run directories first: a run in both is read from its directory
+        found = sorted(r for r in self.directory.glob("*/results.json")
+                       if not r.parent.is_symlink())
+        return found + sorted(p for suffix in RUN_FILES
+                              for p in self.directory.glob("*" + suffix))
+
+    def signature(self):
+        """What changes when its runs do (a reader reloads on it)."""
+        return [(str(p), p.stat().st_mtime_ns) for p in self.files()]
 
     def runs(self, limit=None):
-        """(directory, document) of every run, oldest first; a run copied
-        twice is there once, and links (latest) are skipped."""
+        """(directory, document) of every run, oldest first: the directory
+        of a run directory, None of a run file or an archive's run. A run
+        there twice (by its id) is there once, a run directory before a
+        run file; links (latest) are skipped."""
+        # (directory, document, name): a run directory's or file's name
+        # orders runs of the same second
+        if self.archive:
+            candidates = [(None, d, name) for name, d in (
+                archived(self.directory) if self.directory.is_file()
+                else [])]
+        else:
+            candidates = []
+            for path in self.files():
+                document = load(path)
+                if document is None:
+                    continue
+                if path.name == "results.json":
+                    candidates.append((path.parent, document,
+                                       path.parent.name))
+                else:
+                    candidates.append((None, document, path.name))
         found, seen = [], set()
-        for results in self.directory.glob("*/results.json"):
-            if results.parent.is_symlink():
-                continue
-            document = load(results)
-            if document is None:
-                continue
-            key = key_of(results.parent, document)
+        for directory, document, name in candidates:
+            key = key_of(directory, document)
             if key in seen:
                 continue
             seen.add(key)
-            found.append((results.parent, document))
+            found.append((directory, document, name))
         found.sort(key=lambda r: (r[1]["meta"].get("stamp")
-                                  or r[1]["meta"].get("date", ""), r[0].name))
+                                  or r[1]["meta"].get("date", ""), r[2]))
+        found = [(directory, document) for directory, document, _ in found]
         return found[-limit:] if limit else found
 
     def history(self, limit=None):

@@ -824,6 +824,121 @@ class Schemas(unittest.TestCase):
         self.assertIn(f"export const SCHEMA = {dataset.SCHEMA};", ts)
 
 
+class Histories(unittest.TestCase):
+    """Runs kept between builds: a history of run files, or an archive."""
+
+    def setUp(self):
+        from nbench import store
+        self.dir = Path(tempfile.mkdtemp(prefix="nbench-history-"))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.reports = self.dir / "reports"
+        for i, (day, branch, commit, ns) in enumerate([
+                ("2026-01-01", "main", "aaaaaaa", 10),
+                ("2026-03-01", "main", "bbbbbbb", 11),
+                ("2026-03-02", "pr", "ccccccc", 12)]):
+            doc = document(["a"], {"x": {"a": {"ns_per_op": ns}}}, "a")
+            doc["schema"] = store.SCHEMA
+            doc["meta"].update(id=f"run{i}", date=f"{day} 10:00",
+                               stamp=f"{day}-100000", branch=branch,
+                               commit=commit, machine="ci")
+            (self.reports / f"r{i}").mkdir(parents=True)
+            store.save(self.reports / f"r{i}" / "results.json", doc)
+
+    def ids(self, path):
+        from nbench import store
+        return [d["meta"]["id"] for _, d in store.Store(path).runs()]
+
+    def test_add_once_into_a_history_and_an_archive(self):
+        from nbench import history, store
+        kept = self.dir / "history"
+        self.assertEqual(len(history.add([self.reports], kept)), 3)
+        self.assertEqual(history.add([self.reports / "r1"], kept), [])
+        files = sorted(p.name for p in kept.iterdir())
+        self.assertEqual(len(files), 3)
+        self.assertTrue(all(f.endswith(".json.zst") for f in files), files)
+        archive = self.dir / "history.tar.zst"
+        history.add([kept / files[0]], archive)
+        history.add([kept, self.reports], archive)
+        self.assertEqual(self.ids(archive), ["run0", "run1", "run2"])
+        # the same answers from any of them
+        values = [[s.value(0, "ns_per_op", e.index) for s in h.suites
+                   for e in h.entries]
+                  for h in (store.Store(p).history()
+                            for p in (self.reports, kept, archive))]
+        self.assertEqual(values[0], values[1])
+        self.assertEqual(values[0], values[2])
+
+    def test_prune_by_age_branch_and_count(self):
+        from datetime import datetime
+        from nbench import history
+        for to in (self.dir / "history", self.dir / "history.tar.gz"):
+            history.add([self.reports], to)
+            now = datetime(2026, 3, 10)
+            history.prune(to, days=30, keep=["main"], now=now)
+            self.assertEqual(self.ids(to), ["run0", "run1", "run2"])
+            history.prune(to, days=30, now=now)
+            self.assertEqual(self.ids(to), ["run1", "run2"])
+            history.prune(to, runs=1)
+            self.assertEqual(self.ids(to), ["run2"])
+
+    def test_without_zstd(self):
+        from unittest import mock
+        from nbench import history, store
+        with mock.patch.object(store, "zstd", return_value=None):
+            history.add([self.reports], self.dir / "history")
+            self.assertTrue(all(p.name.endswith(".json.gz") for p in
+                                (self.dir / "history").iterdir()))
+            with self.assertRaises(history.HistoryError):
+                history.add([self.reports], self.dir / "h.tar.zst")
+        history.add([self.reports], self.dir / "zst")
+        err = io.StringIO()
+        with mock.patch.object(store, "zstd", return_value=None), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(self.ids(self.dir / "zst"), [])
+        self.assertIn("3.14", err.getvalue())
+
+    def test_the_branch_of_a_ci_build(self):
+        from unittest import mock
+        from nbench.meta import ci_branch
+        github = {"GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/pull/7/merge",
+                  "GITHUB_REF_NAME": "7/merge", "GITHUB_HEAD_REF": "fix"}
+        with mock.patch.dict(os.environ, github, clear=True):
+            self.assertEqual(ci_branch(), "fix")
+        push = {"GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/main",
+                "GITHUB_REF_NAME": "main"}
+        with mock.patch.dict(os.environ, push, clear=True):
+            self.assertEqual(ci_branch(), "main")
+        with mock.patch.dict(os.environ, {"CI_COMMIT_BRANCH": "dev"},
+                             clear=True):
+            self.assertEqual(ci_branch(), "dev")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(ci_branch(), "")
+
+    def test_baseline_and_page_of_an_archive(self):
+        from nbench import history
+        from nbench.cli import baseline_of
+        from nbench.report import explorer
+        archive = self.dir / "ci" / "history.tar.zst"
+        history.add([self.reports], archive)
+        new = {"meta": {"id": "new", "machine": "ci"}}
+        self.assertEqual(baseline_of(archive, None, new)[1]["meta"]["id"],
+                         "run2")
+        self.assertEqual(baseline_of(archive, "branch:main", new)[1]["meta"]
+                         ["id"], "run1")
+        whole = "aaaaaaa" + "0" * 33
+        self.assertEqual(baseline_of(archive, whole, new)[1]["meta"]["id"],
+                         "run0")
+        page = explorer.write_directory(archive)
+        self.assertEqual(page, self.dir / "ci" / "explorer.html")
+        self.assertIn("nbench-data", page.read_text())
+        page = explorer.write_directory(self.reports, out=self.dir / "p.html")
+        from nbench.report import dataset
+        packed = re.search(r'id="nbench-data"[^>]*>([^<]+)<',
+                           page.read_text()).group(1)
+        self.assertEqual([r["href"] for r in dataset.unpack(packed)["runs"]],
+                         ["reports/r0/", "reports/r1/", "reports/r2/"])
+
+
 class Vectors(unittest.TestCase):
     def test_vectors_are_current(self):
         """web/test/vectors.json is what tests/vectors.py writes from the

@@ -138,8 +138,7 @@ class Server:
         self._seen = None
 
     def query(self):
-        seen = sorted((str(p), p.stat().st_mtime_ns) for p in
-                      self.directory.glob("*/results.json"))
+        seen = Store(self.directory).signature()
         if self._query is None or seen != self._seen:
             self._query = Query(Store(self.directory).history(),
                                 self.directory / "explorer.html")

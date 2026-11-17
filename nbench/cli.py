@@ -7,6 +7,8 @@
     nbench diff BASE NEW                what changed between two runs
     nbench explore                      explorer.html: every run on one page
     nbench import PATH...               runs of another machine or CI, merged
+    nbench history add|prune ...        runs kept between builds (CI): a
+                                        history of run files or an archive
     nbench export PATH -o FILE          the explorer's packed data (web/fixtures)
     nbench query WHAT [--json]          runs, changes, gaps, case, trend,
                                         compare, explain: the answers the
@@ -27,7 +29,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import present, report, store
+from . import history, present, report, store
 from .config import load
 from .query import Query, QueryError, of_documents
 from .report import explorer
@@ -86,6 +88,32 @@ def latest_of(config):
     return link.resolve() if link.exists() else None
 
 
+def baseline_of(path, name, document):
+    """(directory, document) of the run a new run is compared with: the run
+    of a run directory or file; of a reports directory, history or archive,
+    the run named (as queries name runs: branch:main, a commit...), else the
+    latest of the new run's machine, else the latest."""
+    path = Path(path)
+    if (path / "results.json").exists() or (
+            path.is_file() and not store.is_archive(path)):
+        before = store.load(path)
+        if before is None:
+            raise QueryError(f"{path} holds no results nbench reads")
+        return path, before
+    ours = document["meta"].get("id")
+    runs = [(d, doc) for d, doc in history.runs_of(path)
+            if doc["meta"].get("id") != ours]
+    q = of_documents(runs)
+    if name:
+        index = q.run(name)
+    else:
+        try:
+            index = q.run(f"machine:{document['meta'].get('machine', '')}")
+        except QueryError:
+            index = q.run("latest")
+    return runs[index]
+
+
 def has_errors(document):
     return bool(document["disagreements"]) or any(
         "error" in result for suite in document["suites"]
@@ -96,12 +124,15 @@ def has_errors(document):
 def command_run(args):
     config = load(args.config)
     baseline = None
-    if args.baseline:
-        baseline = (latest_of(config) if args.baseline == "latest"
-                    else Path(args.baseline))
+    if args.baseline == "latest":
+        baseline = latest_of(config)
         if baseline is None:
             print("nbench: no latest report to compare with yet",
                   file=sys.stderr)
+    elif args.baseline:
+        baseline = Path(args.baseline)
+        if not baseline.exists():
+            sys.exit(f"nbench: no baseline {baseline}")
     run = Run(config, specs=variant_specs(args.variant), quick=args.quick,
               filter=args.filter, suites=args.suite,
               repetitions=args.repetitions, min_time=args.min_time,
@@ -118,13 +149,16 @@ def command_run(args):
     failed = has_errors(document)
     worse = False
     if baseline is not None:
-        q = of_documents([(Path(baseline), report.load(baseline)),
-                          (run.out, document)])
         try:
+            where, before = baseline_of(baseline, args.baseline_run, document)
+            q = of_documents([(where, before), (run.out, document)])
             answer = q.changes(1, 0, limit=60, threshold=run.threshold)
         except QueryError as e:
             sys.exit(f"nbench: {e}")
-        print(f"against {baseline}: {present.summary(answer)}")
+        meta = before["meta"]
+        print(f"against {baseline} ({meta.get('date', '')} "
+              f"{meta.get('commit', '')} {meta.get('branch', '')} "
+              f"{meta.get('machine', '')}): {present.summary(answer)}")
         print("\n".join(present.change_line(x) for x in answer["items"]))
         worse = answer["summary"]["worse"] > 0
     if not (args.filter or args.quick or args.suite or args.out):
@@ -222,10 +256,29 @@ def reports_of(args):
 
 def command_explore(args):
     directory, project = reports_of(args)
-    out = explorer.write_directory(directory, project, args.runs)
+    out = explorer.write_directory(directory, project, args.runs or None,
+                                   out=args.out)
     if out is None:
-        sys.exit(f"nbench: no reports in {directory}")
+        sys.exit(f"nbench: no runs in {directory}")
     print(out)
+    return 0
+
+
+def command_history(args):
+    try:
+        if args.action == "add":
+            added = history.add(args.paths, args.to)
+            for document in added:
+                print(f"added {history.name_of(document)}")
+            print(f"{len(added)} runs added to {args.to}")
+        else:
+            dropped = history.prune(args.to, days=args.days,
+                                    keep=args.keep or (), runs=args.runs)
+            for document in dropped:
+                print(f"left out {history.name_of(document)}")
+            print(f"{len(dropped)} runs left out of {args.to}")
+    except history.HistoryError as e:
+        sys.exit(f"nbench: {e}")
     return 0
 
 
@@ -375,8 +428,15 @@ def main(argv=None):
                           "fraction (default: the config's)")
     run.add_argument("--out", type=Path, help="the report directory")
     run.add_argument("--baseline", metavar="latest|PATH",
-                     help="compare with a previous report: latest, or its "
-                          "directory or results.json")
+                     help="compare with a previous run: latest, a run's "
+                          "directory or results.json, or a run of a "
+                          "reports directory, history or archive (see "
+                          "--baseline-run)")
+    run.add_argument("--baseline-run", metavar="RUN",
+                     help="the run of a --baseline with many, as queries "
+                          "name runs: branch:main, a commit, an id "
+                          "(default: the latest of this machine, else the "
+                          "latest)")
     run.add_argument("--fail-on", choices=["never", "error", "regression"],
                      default="never",
                      help="exit 1 when a case fails or variants disagree "
@@ -407,9 +467,14 @@ def main(argv=None):
                                              "the reports directory")
     common(explore, variants=False)
     explore.add_argument("--dir", type=Path,
-                         help="the reports directory (default: the config's)")
-    explore.add_argument("--runs", type=int,
-                         help="only the last this many runs")
+                         help="the reports directory, a history or an "
+                              "archive (default: the config's reports)")
+    explore.add_argument("--runs", type=int, default=explorer.WINDOW,
+                         help="only the last this many runs (default: "
+                              f"{explorer.WINDOW}; 0: every one)")
+    explore.add_argument("-o", "--out", type=Path,
+                         help="the page (default: explorer.html in the "
+                              "reports directory or history)")
     explore.set_defaults(handler=command_explore)
 
     merge = sub.add_parser("import", help="copy runs into the reports "
@@ -421,6 +486,29 @@ def main(argv=None):
     merge.add_argument("--dir", type=Path,
                        help="the reports directory (default: the config's)")
     merge.set_defaults(handler=command_import)
+
+    kept = sub.add_parser(
+        "history", help="runs kept between builds (CI): a history "
+                        "directory of run files, or an archive "
+                        "(.tar.zst, .tar.gz)",
+        description="add: the runs of run directories, results.json or run "
+                    "files, reports directories, histories or archives, "
+                    "into a history or archive (made when there is none); "
+                    "a run there already (by its id) is kept once. prune: "
+                    "leaves out runs older than --days (but those of --keep "
+                    "branches), then the oldest beyond --runs.")
+    actions = kept.add_subparsers(dest="action", required=True)
+    adding = actions.add_parser("add", help="add runs")
+    adding.add_argument("paths", nargs="+", type=Path)
+    adding.add_argument("--to", type=Path, required=True,
+                        help="the history (a directory) or archive")
+    pruning = actions.add_parser("prune", help="leave old runs out")
+    pruning.add_argument("to", type=Path, help="the history or archive")
+    pruning.add_argument("--days", type=float)
+    pruning.add_argument("--keep", action="append", metavar="BRANCH",
+                         help="a branch whose runs --days keeps")
+    pruning.add_argument("--runs", type=int, help="at most this many runs")
+    kept.set_defaults(handler=command_history)
 
     packed = sub.add_parser("export", help="the explorer's packed data of a "
                                            "run or a reports directory")
