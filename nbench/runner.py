@@ -169,7 +169,9 @@ class Run:
         self.host = Host(cpus)
         self.cache = self.root / config.cache
         self.threshold = config.threshold if threshold is None else threshold
-        self.meta = host_meta(self.root, self.host, machine or config.machine, tags)
+        self.meta = host_meta(
+            self.root, self.host, machine or config.machine, tags, config.commit_url
+        )
         self.out = (
             Path(out)
             if out

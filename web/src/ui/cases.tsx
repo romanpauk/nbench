@@ -10,7 +10,7 @@ import { navigate } from "../state/route";
 import { metricOf, type View } from "../state/view";
 import { CurveChart, RepStrip, TrendChart, type Series } from "./charts";
 import { PALETTE, sig } from "./format";
-import { FlagMarks, Icon, Num, Panel, Select, SortHead, Unit, sortRows, useSort } from "./parts";
+import { FlagMarks, Icon, Num, Panel, RunLabel, Select, SortHead, sortRows, Unit, useSort } from "./parts";
 
 /** Suites unfolded in the list; the selected one always is. */
 export const unfolded = signal<Set<string>>(new Set());
@@ -281,7 +281,7 @@ function Point({ v, c, runs, at, entryOf, line }: { v: View; c: number; runs: nu
       : `nbench ab -s ${s.name} -v before=git:${prun.commit} -v after=git:${run.commit} -c '${s.cases[c]}' -r ${why.repetitions}`;
     against = (
       <>
-        <h3 class="gap-above">Against {prun.label}</h3>
+        <h3 class="gap-above">Against <RunLabel run={prun} /></h3>
         <div class="verdict">{why.lines.map((x, i) => <div key={i}>{x}</div>)}</div>
         <div class="scroll"><table>
           <thead><tr><th>metric</th><th>{prun.date.slice(5)}</th><th>{run.date.slice(5)}</th></tr></thead>
@@ -300,7 +300,7 @@ function Point({ v, c, runs, at, entryOf, line }: { v: View; c: number; runs: nu
     );
   }
   return (
-    <Panel title={<>{line} in {run.label} <span class="count">{run.machine}</span></>}>
+    <Panel title={<>{line} in <RunLabel run={run} /> <span class="count">{run.machine}</span></>}>
       <dl class="meta">
         <dt>{def.label}</dt>
         <dd>{sig(s.value(c, k, e), 4)} {def.unit}{reps && reps.length > 1 ? ` · best of ${reps.length}: ${Array.from(reps).map(x => sig(x, 4)).join(", ")}; median ${sig(median(reps), 4)}, spread ${pct(Math.max(...reps) / Math.min(...reps) - 1, false)}` : ""}</dd>
@@ -322,7 +322,7 @@ function CaseView({ v }: { v: View }) {
     <>
       <Panel title={<><span class="name">{s.cases[c]}</span> <FlagMarks flags={v.flags.of(s, c)} /> <span class="count">{s.title}</span></>}>
         {params.length ? <div class="params">{params.map(([a, b]) => <span key={a}>{a}={b}</span>)}</div> : null}
-        <p class="note">{m.runs[run].label}: the best of each variant's repetitions against the reference, green better and red worse; in bold the variant ahead of the others past the metric's noise. Click a metric to follow it over the runs.</p>
+        <p class="note"><RunLabel run={m.runs[run]} />: the best of each variant's repetitions against the reference, green better and red worse; in bold the variant ahead of the others past the metric's noise. Click a metric to follow it over the runs.</p>
         {entries.length ? <><MetricTable v={v} c={c} /><Repetitions v={v} c={c} /></> : <p class="note">Not in this run.</p>}
         {entries.filter(e => s.error(c, e) !== null).map(e => <p key={e} class="warn">{m.label(e)}: {s.error(c, e)}</p>)}
       </Panel>

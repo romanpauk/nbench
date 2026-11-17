@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { FLAGS, type Flags } from "../analysis/flags";
 import { pct } from "../analysis/explain";
 import { ratio } from "../analysis/stats";
+import type { Run } from "../data/schema";
 import { navigate, route, type Show } from "../state/route";
 import { heat, ratioText, sig } from "./format";
 
@@ -79,6 +80,20 @@ export function FlagMarks(props: { flags: Flags; counts?: Partial<Record<keyof F
       ))}
     </span>
   );
+}
+
+/** A commit, a link to its page in the repository when one is known (it
+ *  opens apart, and does not choose the row it is in). */
+export function Commit(props: { commit: string; url?: string | null }) {
+  if (!props.url) return <>{props.commit}</>;
+  return <a class="commit" href={props.url} target="_blank" rel="noopener noreferrer" title="The commit in its repository"
+    onClick={e => e.stopPropagation()}>{props.commit}</a>;
+}
+
+/** A run as its label reads (its date and commit), the commit a link. */
+export function RunLabel(props: { run: Run }) {
+  const r = props.run;
+  return <>{r.date}{r.commit ? <> <Commit commit={r.commit + (r.dirty ? "+" : "")} url={r.commit_url} /></> : null}</>;
 }
 
 export function Panel(props: { title?: ComponentChildren; note?: ComponentChildren; children?: ComponentChildren }) {

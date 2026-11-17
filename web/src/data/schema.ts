@@ -47,6 +47,8 @@ export interface Run {
   min_time: string | null;
   serial: boolean;
   href: string;
+  /** the commit's page in its repository; "" or absent: none known */
+  commit_url?: string;
   variants: Record<string, VariantInfo>;
   order: string[];
 }

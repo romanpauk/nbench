@@ -146,6 +146,13 @@ export class Model {
   entryIn(run: number, name: string): number | null {
     return this.byRun[run].find(e => this.entries[e].name === name) ?? null;
   }
+  /** The page of a commit ("abc1234", or "abc1234+" of a dirty tree): a
+   *  run's of that commit; null when none is known. */
+  commitUrl(commit: string): string | null {
+    const bare = commit.replace(/\+$/, "");
+    const run = [...this.runs].reverse().find(r => r.commit === bare && r.commit_url);
+    return run?.commit_url || null;
+  }
   /** A suite's entries in a run. */
   entriesOf(s: Suite, run: number): number[] {
     return this.byRun[run].filter(e => s.has(e));

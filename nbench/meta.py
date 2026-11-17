@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import uuid
@@ -63,7 +64,30 @@ def ci_branch():
     )
 
 
-def host_meta(root, host, machine=None, tags=None):
+def commit_url(remote):
+    """Where a commit of a repository is shown: its remote's web address
+    with {commit} for the commit (GitHub, GitLab, Gitea: /commit/;
+    Bitbucket: /commits/); "" for a remote that is no web host's. Any
+    credentials in the remote are left out."""
+    remote = remote.strip()
+    found = re.match(r"^(?:[\w.+-]+@)?([\w.-]+):(?!//)(.+?)(?:\.git)?/?$", remote)
+    if found:  # git@host:owner/repo.git
+        host, path = found.groups()
+    else:
+        found = re.match(
+            r"^(?:https?|ssh|git)://(?:[^@/]+@)?([\w.-]+)(?::\d+)?/(.+?)(?:\.git)?/?$",
+            remote,
+        )
+        if not found:
+            return ""
+        host, path = found.groups()
+    if "." not in host:  # a local path (C:/repo), not a host
+        return ""
+    where = "commits" if "bitbucket" in host else "commit"
+    return f"https://{host}/{path}/{where}/{{commit}}"
+
+
+def host_meta(root, host, machine=None, tags=None, commit_link=None):
     now = datetime.datetime.now()
     branch = git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if branch in ("HEAD", ""):
@@ -76,6 +100,10 @@ def host_meta(root, host, machine=None, tags=None):
         "branch": "" if branch == "HEAD" else branch,
         "tags": dict(tags or {}),
         "commit": git(root, "rev-parse", "--short", "HEAD"),
+        # where a commit is shown: the config's, else the remote's web page
+        "commit_url": commit_link
+        if commit_link is not None
+        else commit_url(git(root, "remote", "get-url", "origin")),
         "dirty": bool(git(root, "status", "--porcelain", "--untracked-files=no")),
         "cpu": cpu_model(),
         "cpu_count": len(host.allowed),

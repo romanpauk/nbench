@@ -43,6 +43,9 @@ class Config:
     ab_metrics        the metrics `nbench ab` prints beside the primary one
     machine           the machine's name in results (default: NBENCH_MACHINE,
                       else the host's short name); --machine overrides it
+    commit_url        where a commit is shown, {commit} for it
+                      ("https://git.example/p/commit/{commit}"; default:
+                      the origin remote's web page, "" for none)
     fail_metrics      the metrics (keys or patterns) whose regression fails
                       --fail-on regression (default: every one);
                       --fail-metrics overrides it
@@ -76,6 +79,7 @@ class Config:
         root=None,
         renamed=None,
         fail_metrics=None,
+        commit_url=None,
     ):
         self.name, self.suites = name, list(suites)
         self.metrics = Metrics(list(metrics) + [m for d in derive for m in d.metrics])
@@ -94,6 +98,7 @@ class Config:
         self.path: Path | None = None  # the config file, once loaded
         self.renamed = dict(renamed or {})
         self.fail_metrics = list(fail_metrics or [])
+        self.commit_url = commit_url
         self.root = Path(root) if root else None
         names = [s.name for s in self.suites] + [d.name for d in self.derive]
         duplicate = {n for n in names if names.count(n) > 1}

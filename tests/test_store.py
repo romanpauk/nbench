@@ -234,6 +234,35 @@ class Histories(unittest.TestCase):
         self.assertEqual(self.ids(self.dir / "imported"), ["run0", "run1", "run2"])
         self.assertEqual(reports.import_runs([archive, self.reports]), [])
 
+    def test_commit_links(self):
+        from nbench.meta import commit_url
+        from nbench.store import Store
+
+        github = "https://github.com/o/r/commit/{commit}"
+        for remote, link in [
+            ("git@github.com:o/r.git", github),
+            ("https://github.com/o/r", github),
+            ("https://x-access-token:SECRET@github.com/o/r.git", github),
+            (
+                "ssh://git@gitlab.example.com:2222/g/p.git",
+                "https://gitlab.example.com/g/p/commit/{commit}",
+            ),
+            ("git@bitbucket.org:t/r.git", "https://bitbucket.org/t/r/commits/{commit}"),
+            ("/home/someone/r", ""),
+            ("C:/r", ""),
+        ]:
+            self.assertEqual(commit_url(remote), link, remote)
+        # a run recorded before links: the latest run's
+        last = self.reports / "r2" / "results.json"
+        document = json.loads(last.read_text())
+        document["meta"]["commit_url"] = github
+        last.write_text(json.dumps(document))
+        h = Store(self.reports).history()
+        self.assertEqual(
+            [h.commit_url(r.index) for r in h.runs],
+            [github.format(commit=c) for c in ("aaaaaaa", "bbbbbbb", "ccccccc")],
+        )
+
     def test_an_archive_is_zstd(self):
         from nbench import history
 

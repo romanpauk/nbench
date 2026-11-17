@@ -4,7 +4,7 @@ import { gmean, ratio } from "../analysis/stats";
 import { navigate } from "../state/route";
 import type { View } from "../state/view";
 import { openCase } from "./overview";
-import { Num, Panel, Seg, Select, SortHead, Unit, sortRows, useSort } from "./parts";
+import { Commit, Num, Panel, RunLabel, Seg, Select, SortHead, sortRows, Unit, useSort } from "./parts";
 
 const MODES: [CompareMode, string][] = [["base", "Against the baseline"], ["norm", "Each against its run's reference first"]];
 
@@ -26,7 +26,7 @@ function ByParameter({ v, param }: { v: View; param: string }) {
       <div class="controls">
         <Select label="Baseline" id="base" value={base} options={values.map(x => [x, x])} onChange={x => navigate({ base: x })} />
       </div>
-      <p class="note">{def.label} in {m.runs[run].label}: the cases of each combination of the other parameters, by {param}, under each variant, against {param}={base}. Click a row for the case.</p>
+      <p class="note">{def.label} in <RunLabel run={m.runs[run]} />: the cases of each combination of the other parameters, by {param}, under each variant, against {param}={base}. Click a row for the case.</p>
       {out.length ? (
         <div class="scroll"><table>
           <thead><tr><SortHead sort={sort} col={-1}>{param} →</SortHead>{values.map((x, j) => (
@@ -92,7 +92,7 @@ export function Compare({ v }: { v: View }) {
       {p.rows.length ? (
         <div class="scroll"><table>
           <thead><tr><SortHead sort={sort} col={-1}>case</SortHead>{p.values.map((x, j) => (
-            <SortHead key={x} sort={sort} col={j} title={x === p.base ? undefined : "Sort by the ratio to the baseline"}>{x}{x === p.base ? <span class="muted"> (baseline)</span> : null}</SortHead>
+            <SortHead key={x} sort={sort} col={j} title={x === p.base ? undefined : "Sort by the ratio to the baseline"}>{dim === "commit" ? <Commit commit={x} url={m.commitUrl(x)} /> : x}{x === p.base ? <span class="muted"> (baseline)</span> : null}</SortHead>
           ))}</tr></thead>
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({p.rows.length} rows)</span></td>{p.values.map((x, i) => (

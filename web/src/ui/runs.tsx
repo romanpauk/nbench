@@ -1,6 +1,6 @@
 import { navigate } from "../state/route";
 import type { View } from "../state/view";
-import { Panel } from "./parts";
+import { Commit, Panel, RunLabel } from "./parts";
 
 export function Runs({ v }: { v: View }) {
   const { m, run } = v;
@@ -16,7 +16,7 @@ export function Runs({ v }: { v: View }) {
           <tbody>{m.runs.map((x, R) => (
             <tr key={x.id} class={`click${R === run ? " on" : ""}`} style={scope.has(R) ? undefined : { opacity: 0.55 }}
               onClick={() => navigate({ run: x.id, point: "" })}>
-              <td>{x.date}{x.quick ? " (quick)" : ""}</td><td class="name">{x.commit}{x.dirty ? "+" : ""}</td><td>{x.branch}</td>
+              <td>{x.date}{x.quick ? " (quick)" : ""}</td><td class="name"><Commit commit={x.commit + (x.dirty ? "+" : "")} url={x.commit_url} /></td><td>{x.branch}</td>
               <td>{x.machine}</td><td>{x.cpu}</td>{tags.map(t => <td key={t}>{x.tags?.[t] ?? ""}</td>)}
               <td>{x.order.join(", ")}</td><td>{m.suites.filter(s => m.entriesOf(s, R).length).map(s => s.name).join(", ")}</td>
               <td>{x.href ? <a href={`${x.href}report.md`} onClick={e => e.stopPropagation()}>report.md</a> : null}</td>
@@ -24,7 +24,7 @@ export function Runs({ v }: { v: View }) {
           ))}</tbody>
         </table></div>
       </Panel>
-      <Panel title={r.label}>
+      <Panel title={<RunLabel run={r} />}>
         <dl class="meta">
           <dt>machine</dt><dd>{r.machine}: {r.cpu}, kernel {r.kernel}, CPUs {r.cpus}</dd>
           <dt>repetitions</dt><dd>{r.repetitions}, at least {r.min_time} each{r.quick ? ", quick" : ""}{r.serial ? ", one at a time" : ", side by side"}</dd>

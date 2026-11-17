@@ -156,3 +156,7 @@ dl.meta dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wr
 .both.heat .r { opacity: 1; font-weight: 600; }
 span.num { font-family: var(--mono); font-size: 12.5px; padding: 1px 6px; border-radius: 4px; }
 .context .push { margin-left: auto; flex-direction: row; align-items: center; gap: 8px; }
+
+/* a commit, linked to its page in the repository */
+a.commit { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
+a.commit:hover { text-decoration-style: solid; }

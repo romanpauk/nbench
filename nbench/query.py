@@ -224,10 +224,12 @@ class Query:
 
     def describe(self, run: int) -> dict[str, Any]:
         r = self.h.runs[run]
+        link = self.h.commit_url(run)
         return {
             "id": r.id,
             "date": r.date,
             "commit": r.commit,
+            **({"commit_url": link} if link else {}),
             "dirty": r.dirty,
             "branch": r.branch,
             "machine": r.machine,

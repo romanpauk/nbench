@@ -5,7 +5,7 @@ import { view, type View } from "../state/view";
 import { Cases, isOpen, listed } from "./cases";
 import { Compare } from "./compare";
 import { Overview } from "./overview";
-import { Select, ShowSwitch } from "./parts";
+import { RunLabel, Select, ShowSwitch } from "./parts";
 import { Runs } from "./runs";
 
 const TABS: [Tab, string][] = [["overview", "Overview"], ["cases", "Cases"], ["compare", "Compare"], ["runs", "Runs"]];
@@ -65,7 +65,7 @@ export function App({ m }: { m: Model }) {
     <>
       <header class="top">
         <h1>{m.project ? `${m.project} bench` : "bench"}</h1>
-        <div class="sub">{m.runs.length > 1 ? `${m.runs.length} runs, ${first.date} to ${last.date}` : `${first.label} · ${first.machine}`}</div>
+        <div class="sub">{m.runs.length > 1 ? `${m.runs.length} runs, ${first.date} to ${last.date}` : <><RunLabel run={first} /> · {first.machine}</>}</div>
         {m.back ? <a class="sub" href={m.back}>every run</a> : null}
       </header>
       <div class="bar">

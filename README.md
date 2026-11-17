@@ -227,7 +227,12 @@ quick runs), and how every number shows: its value, relative to what it is
 compared with, or both. In each mode a number is tinted green where better
 and red where worse, deeper the further off. A table sorts by a column's header:
 a variant's column by its ratio to the reference (to the baseline in
-Compare), whichever way the numbers show.
+Compare), whichever way the numbers show. A commit links to its page in the
+repository: the `origin` remote's web page (GitHub, GitLab, Gitea, Bitbucket;
+credentials in the remote are left out), or the config's
+`commit_url="https://git.example/p/commit/{commit}"`; runs recorded before
+take the latest run's. Answers of `nbench query --json` and the agent
+interface give it as `commit_url`.
 
 - **Overview**: one run: each suite's geometric means against the reference,
   the gaps (as many as there are, by suite and ratio), what changed past its

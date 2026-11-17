@@ -106,7 +106,9 @@ def build(history, project="", back="", href=lambda _: ""):
 
     blobs = Blobs()
     h = history
-    runs = [run.describe(href(run.directory)) for run in h.runs]
+    runs = [
+        run.describe(href(run.directory), h.commit_url(run.index)) for run in h.runs
+    ]
     entries = [
         {"run": e.run, "name": e.name, "dims": e.dims, "ref": e.reference}
         for e in h.entries

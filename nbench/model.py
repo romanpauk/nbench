@@ -99,13 +99,14 @@ class Run:
         )
         self.meta: Document = meta
 
-    def describe(self, href: str = "") -> dict[str, Any]:
+    def describe(self, href: str = "", commit_url: str = "") -> dict[str, Any]:
         """The run as the explorer's data has it (web/src/data/schema.ts)."""
         meta = self.meta
         return {
             "id": self.id,
             "label": self.label,
             "date": self.date,
+            "commit_url": commit_url,
             "commit": self.commit,
             "dirty": self.dirty,
             "branch": self.branch,
@@ -423,6 +424,21 @@ class History:
             h.add(directory, document)
         h.rename()
         return h
+
+    def commit_url(self, run: int) -> str:
+        """Where a run's commit is shown: its own link, else the latest
+        run's that has one (a run recorded before nbench recorded links);
+        "" for none."""
+        commit = self.runs[run].commit
+        template = self.runs[run].meta.get("commit_url") or next(
+            (
+                r.meta["commit_url"]
+                for r in reversed(self.runs)
+                if r.meta.get("commit_url")
+            ),
+            "",
+        )
+        return template.replace("{commit}", commit) if commit and template else ""
 
     def rename(self) -> None:
         """Every run read by the names its runs' renames give (the latest

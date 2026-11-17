@@ -4,7 +4,7 @@ import { gmean, ratio } from "../analysis/stats";
 import type { Suite } from "../data/model";
 import { navigate } from "../state/route";
 import type { View } from "../state/view";
-import { FlagMarks, Icon, Num, Pager, Panel, Select, Seg, paged } from "./parts";
+import { FlagMarks, Icon, Num, paged, Pager, Panel, RunLabel, Seg, Select } from "./parts";
 
 export const openCase = (s: Suite, name: string) => navigate({ tab: "cases", suite: s.name, case: name, point: "" });
 
@@ -98,7 +98,7 @@ function Changes({ v }: { v: View }) {
   const worse = all.filter(x => x.verdict === "worse").length, better = all.filter(x => x.verdict === "better").length;
   const shown = (r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind)).sort(byRank);
   return (
-    <Panel title={<>Changes since {m.runs[vs].label} <span class="count">{worse} worse, {better} better{all.length > worse + better ? `, ${all.length - worse - better} other` : ""}</span></>}
+    <Panel title={<>Changes since <RunLabel run={m.runs[vs]} /> <span class="count">{worse} worse, {better} better{all.length > worse + better ? `, ${all.length - worse - better} other` : ""}</span></>}
       note="Each metric of each case and variant that moved past its noise. Times of different sessions move with the host; a case shows whether its counters moved with them.">
       <div class="controls">
         <Seg label="Changes" value={r.chKind} options={[["worse", `worse (${worse})`], ["better", `better (${better})`], ["all", "all"]]}
@@ -167,8 +167,8 @@ export function Overview({ v }: { v: View }) {
   const { m, run, vs } = v, r = m.runs[run];
   return (
     <div class="stack">
-      <Panel title={<>{r.label} <span class="muted light">{r.machine}{r.branch ? ` · ${r.branch}` : ""}{r.quick ? " · quick" : ""}</span></>}
-        note={<>{m.byRun[run].length} variants, the best of {r.repetitions ?? "?"} repetitions of each case, reference {r.reference}{vs !== null ? <>; compared with {m.runs[vs].label}</> : null}.</>}>
+      <Panel title={<><RunLabel run={r} /> <span class="muted light">{r.machine}{r.branch ? ` · ${r.branch}` : ""}{r.quick ? " · quick" : ""}</span></>}
+        note={<>{m.byRun[run].length} variants, the best of {r.repetitions ?? "?"} repetitions of each case, reference {r.reference}{vs !== null ? <>; compared with <RunLabel run={m.runs[vs]} /></> : null}.</>}>
         <Tiles v={v} />
       </Panel>
       <Gaps v={v} />

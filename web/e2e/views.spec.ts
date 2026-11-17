@@ -153,3 +153,17 @@ test("typing a filter is one entry", async ({ page: p }) => {
   await expect(p.locator("#filter")).toHaveValue("");
   expect(new URL(p.url()).hash).toContain("suite=allocation");
 });
+
+test("a commit links to its page in the repository", async ({ page: p }) => {
+  await p.goto(page("example") + "#tab=runs");
+  const link = p.locator("main table a.commit").first();
+  await expect(link).toHaveAttribute("href", /^https:\/\/github\.com\/example\/project\/commit\/[0-9a-f]+$/);
+  await expect(link).toHaveAttribute("target", "_blank");
+  // following it does not choose the run of its row
+  const before = p.url();
+  await link.click({ modifiers: ["ControlOrMeta"] });
+  expect(p.url()).toBe(before);
+  // run labels link the commit too
+  await p.goto(page("example") + "#tab=overview");
+  await expect(p.locator(".panel h2 a.commit").first()).toBeVisible();
+});
