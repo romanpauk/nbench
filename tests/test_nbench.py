@@ -19,7 +19,7 @@ from pathlib import Path
 from nbench import analysis, cli, parsers
 from nbench.aggregate import aggregate, disagreements
 from nbench.derive import Expression, difference, steady_state
-from nbench.metrics import Metrics
+from nbench.metrics import Metric, Metrics
 from nbench.variants import Missing, expand, from_spec, plain
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -146,6 +146,21 @@ class Derived(unittest.TestCase):
                              "big": {"cycles": 1100, "n": 510}}}
         d = steady_state("guest", "hello", "n")
         self.assertEqual(d.fn(results, None), {"big": {"cycles_per_n": 2.0}})
+        # ratios of the steady state: each count less hello's
+        results["guest"]["hello"].update(slots=80, idle=5)
+        results["guest"]["big"].update(slots=4080, idle=505)
+        d = steady_state("guest", "hello", "n", of=(), derive={
+            "bound": "slots / (8 * cycles)", "latency": "idle / cycles",
+            "never": "slots / missing"}, metrics=[
+                Metric("bound", "Bound", "of slots", better="higher")])
+        self.assertEqual(d.fn(results, None),
+                         {"big": {"bound": 0.5, "latency": 0.5}})
+        self.assertEqual(d.primary, "bound")
+        self.assertEqual(Metrics(d.metrics).get("bound").better, "higher")
+        self.assertEqual(Metrics(d.metrics).get("latency").label,
+                         "idle / cycles, steady")
+        self.assertEqual(d.reads["guest"], ["n", "cycles", "idle", "missing",
+                                            "slots"])
         d = difference("s", {"one more": ("b", "a", 4)}, ["code"])
         self.assertEqual(d.fn({"s": {"a": {"code": 10}, "b": {"code": 30}}},
                               None), {"one more": {"code": 5.0}})

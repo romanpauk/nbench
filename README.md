@@ -146,6 +146,20 @@ suite of differences of cases; `Derive(name, fn, into=suite)` does either
 (`reads={suite: [keys]}` names what it needs, for the warning when a variant
 has none of a key).
 
+A steady state's `derive={key: expression}` is computed from it: each metric the
+expression names is the case's less the base's, per unit, so a ratio of two is
+theirs past the fixed cost; `metrics=[Metric(...)]` defines what it makes.
+
+```python
+steady_state("pipeline", "hello", "guest_instructions", of={"cycles": "cycles_steady"},
+             derive={"frontend_bound": "frontend_slots / (8 * cycles)",
+                     "retiring": "ops_retired / (8 * cycles)"},
+             metrics=[Metric("frontend_bound", "Front-end bound", "of dispatch slots",
+                             section="time"),
+                      Metric("retiring", "Retiring", "of dispatch slots",
+                             better="higher", section="time")])
+```
+
 ### Metrics
 
 `Metric(key, label, unit, better="lower"|"higher"|None, section, noise, abs_tol,

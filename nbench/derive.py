@@ -99,15 +99,20 @@ class Derive:
 
 
 def steady_state(suite, base, per, of=("cycles",), name="steady",
-                 title=None, into=True):
+                 title=None, into=True, derive=None, metrics=()):
     """Each case of suite less its base case, per unit of `per`: what a run
     costs past a trivial program's fixed cost (startup, memory setup).
     of: the metrics to divide, whole-process counts, or {metric: key of the
-    result}. The values join the suite's cases as more metrics, unless into
-    is False."""
+    result}. derive: {key: expression} over the steady state, where each
+    metric it names is the case's less base's, per unit of `per`: a ratio
+    of two is theirs in the steady state ("frontend_slots / (8 *
+    cycles)"). metrics: definitions of the keys it makes. The values join
+    the suite's cases as more metrics, unless into is False."""
     keys = (dict(of) if isinstance(of, dict) else
             {k: f"{k}_per_{per}" for k in ([of] if isinstance(of, str)
                                            else of)})
+    expressions = {k: Expression(v) for k, v in (derive or {}).items()}
+    names = sorted({n for e in expressions.values() for n in e.names})
 
     def fn(results, variant):
         cases = results.get(suite, {})
@@ -119,21 +124,29 @@ def steady_state(suite, base, per, of=("cycles",), name="steady",
             units = metrics[per] - floor[per]
             if units <= 0:
                 continue
-            row = {}
-            for key, out in keys.items():
-                if key in metrics and key in floor:
-                    row[out] = (metrics[key] - floor[key]) / units
+            steady = {k: (metrics[k] - floor[k]) / units
+                      for k in {*keys, *names}
+                      if k in metrics and k in floor}
+            row = {out: steady[key] for key, out in keys.items()
+                   if key in steady}
+            row.update({k: v for k, v in
+                        apply(expressions, dict(steady)).items()
+                        if k in expressions})
             if row:
                 table[case] = row
         return table
 
-    first = next(iter(keys.values()))
+    first = next(iter([*keys.values(), *expressions]), None)
     return Derive(name, fn, title=title or f"Steady state over {base}",
                   primary=first, into=suite if into else None,
-                  reads={suite: [per, *keys]},
-                  metrics=[Metric(out, f"{key} / {per}, steady",
-                                  section="time" if out == first else "cpu")
-                           for key, out in keys.items()])
+                  reads={suite: [per, *keys, *names]},
+                  metrics=list(metrics)
+                  + [Metric(out, f"{key} / {per}, steady",
+                            section="time" if out == first else "cpu")
+                     for key, out in keys.items()]
+                  + [Metric(k, f"{e.text}, steady", better=None,
+                            section="cpu")
+                     for k, e in expressions.items()])
 
 
 def difference(suite, pairs, metrics, name="costs", title=None,
