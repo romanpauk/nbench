@@ -7,6 +7,7 @@ The dict holds numbers by key, and may hold "error" (the run failed) and
 
 import json
 import re
+from typing import Any
 
 # Google Benchmark keys that describe the run, not the case.
 GBENCH_BOOKKEEPING = {
@@ -117,7 +118,7 @@ def gbench(stdout, stderr, returncode):
     entry = entries[0]
     if entry.get("error_occurred"):
         return {"error": entry.get("error_message", "error"), "context": context}
-    metrics = {
+    metrics: dict[str, Any] = {
         k: v
         for k, v in entry.items()
         if isinstance(v, (int, float))

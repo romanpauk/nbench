@@ -21,32 +21,35 @@ counts move by large fractions, so noise alone cannot tell)."""
 
 import math
 import statistics
+from collections.abc import Collection, Container, Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from .aggregate import worse_by
+from .model import History, Suite
 
 # Numbers of a few values -------------------------------------------------
 
 
-def median(xs):
-    xs = [x for x in xs if x is not None]
-    return statistics.median(xs) if xs else None
+def median(xs: Iterable[float | None]) -> float | None:
+    known = [x for x in xs if x is not None]
+    return statistics.median(known) if known else None
 
 
-def spread(xs):
+def spread(xs: Iterable[float | None]) -> float | None:
     """The worst against the best of repetitions, as a fraction."""
-    xs = [x for x in xs if x is not None]
-    if len(xs) < 2 or min(xs) <= 0:
+    known = [x for x in xs if x is not None]
+    if len(known) < 2 or min(known) <= 0:
         return None
-    return max(xs) / min(xs) - 1
+    return max(known) / min(known) - 1
 
 
-def gmean(xs):
+def gmean(xs: Iterable[float | None]) -> float | None:
     ok = [x for x in xs if x is not None and x > 0 and math.isfinite(x)]
     return math.exp(sum(map(math.log, ok)) / len(ok)) if ok else None
 
 
-def ratio(value, base):
+def ratio(value: float | None, base: float | None) -> float | None:
     """value / base; 1 for 0 against 0, None when there is no ratio."""
     if value is None or base is None:
         return None
@@ -55,14 +58,14 @@ def ratio(value, base):
     return value / base
 
 
-def change(was, now):
+def change(was: float | None, now: float | None) -> float | None:
     """now against was, as a fraction (0.1 = 10% more)."""
     if was is None or now is None or was == 0:
         return None
     return now / was - 1
 
 
-def moved(was, now):
+def moved(was: float, now: float) -> float:
     """How far now is from was, as a fraction of was (any change from 0 is
     a large one)."""
     return abs(now - was) / max(abs(was), 1e-12)
@@ -71,29 +74,31 @@ def moved(was, now):
 # Noise --------------------------------------------------------------------
 
 
-def noise(h, suite, key, run, threshold=None):
+def noise(
+    h: History, suite: Suite, key: str, run: int, threshold: float | None = None
+) -> float:
     """How much a metric moves by itself between runs: its noise, else the
     threshold (the run's unless given)."""
-    n = suite.metric(key).get("noise")
+    n: float | None = suite.metric(key).get("noise")
     if n is not None:
         return n
     return h.runs[run].threshold if threshold is None else threshold
 
 
-def floor(s, c, key, *entries):
+def floor(s: Suite, c: int, key: str, *entries: int) -> float:
     """The absolute difference of a metric of a case below which it has
     not moved: its abs_tol, or min_events over a run of the entries (per
     operation, by the fewest operations, for a count per operation)."""
     d = s.metric(key)
-    tol = d.get("abs_tol") or 0
-    events = d.get("min_events")
+    tol: float = d.get("abs_tol") or 0
+    events: float | None = d.get("min_events")
     if events:
         if not d.get("per_op"):
             return max(tol, events)
         ops = [s.value(c, "operations", e) for e in entries]
-        ops = [o for o in ops if o]
-        if ops:
-            return max(tol, events / min(ops))
+        known = [o for o in ops if o]
+        if known:
+            return max(tol, events / min(known))
     return tol
 
 
@@ -102,19 +107,24 @@ def floor(s, c, key, *entries):
 
 @dataclass
 class Change:
-    suite: object
+    suite: Suite
     case: int
     entry: int  # in the later run
     before: int  # the entry it is compared with, in the earlier run
     key: str  # a metric, or "error"
-    was: object
-    now: object
-    change: float  # now against was (None from 0, or for an error)
+    was: Any  # a value; None for an error
+    now: Any  # a value; for an error its message
+    change: float | None  # now against was (None from 0, or for an error)
     noise: float
     verdict: str  # "worse", "better", or "changed" (no better way)
 
 
-def pairs(h, before, after, mapping=None):
+def pairs(
+    h: History,
+    before: int,
+    after: int,
+    mapping: Iterable[tuple[str, str]] | None = None,
+) -> list[tuple[int, int]]:
     """(earlier entry, later entry) of two runs: by mapping (names), else
     by name, else the only two."""
     old = {h.label(e): e for e in h.by_run[before]}
@@ -130,13 +140,20 @@ def pairs(h, before, after, mapping=None):
 
 
 def changes(
-    h, after, before, suites=None, mapping=None, threshold=None, case=None, keys=None
-):
+    h: History,
+    after: int,
+    before: int,
+    suites: Container[str] | None = None,
+    mapping: Iterable[tuple[str, str]] | None = None,
+    threshold: float | None = None,
+    case: str | None = None,
+    keys: Container[str] | None = None,
+) -> list[Change]:
     """Every metric (of `keys`, else every one shown) of every case (or
     the one case named) and variant that moved past its noise from run
     `before` to run `after`, and every case that newly failed; worse first,
     then better, then the rest, the largest first (rank)."""
-    found = []
+    found: list[Change] = []
     matched = pairs(h, before, after, mapping)
     for s in h.suites:
         if suites is not None and s.name not in suites:
@@ -203,7 +220,7 @@ def changes(
     )
 
 
-def rank(x):
+def rank(x: Change) -> tuple[int, float]:
     """Where a change goes among those of its verdict: the largest first,
     and changes from 0, which have no size relative to what was, after
     those that have one, the largest difference first."""
@@ -219,22 +236,28 @@ def rank(x):
 
 @dataclass
 class Gap:
-    suite: object
+    suite: Suite
     case: int
     ref: int  # the reference entry
     who: int  # the best other entry
     ours: float
     theirs: float
     ratio: float  # how many times worse the reference is (inf: of 0)
-    counters: list = field(default_factory=list)  # [(key, ours, theirs)]
+    # [(key, ours, theirs)]
+    counters: list[tuple[str, float, float]] = field(default_factory=list)
 
 
-def gaps(h, run, suites=None, threshold=None):
+def gaps(
+    h: History,
+    run: int,
+    suites: Container[str] | None = None,
+    threshold: float | None = None,
+) -> list[Gap]:
     """Cases where a reference's best is behind the best of the variants
     compared with it by more than the threshold, the metric's noise and
     its own; with the counters where it spends noticeably more. The
     largest first."""
-    found = []
+    found: list[Gap] = []
     limit = h.runs[run].threshold if threshold is None else threshold
     for s in h.suites:
         if suites is not None and s.name not in suites:
@@ -252,9 +275,7 @@ def gaps(h, run, suites=None, threshold=None):
                 if ours is None:
                     continue
                 rivals = [
-                    (s.value(c, p, e), e)
-                    for e in h.peers(ref)
-                    if s.value(c, p, e) is not None
+                    (v, e) for e in h.peers(ref) if (v := s.value(c, p, e)) is not None
                 ]
                 if not rivals:
                     continue
@@ -272,7 +293,9 @@ def gaps(h, run, suites=None, threshold=None):
     return sorted(found, key=lambda g: g.ratio, reverse=True)
 
 
-def counters(s, c, ours, theirs):
+def counters(
+    s: Suite, c: int, ours: int, theirs: int
+) -> list[tuple[str, float, float]]:
     """The metrics (with an explain threshold) where entry `ours` spends
     noticeably more than `theirs`: [(key, ours, theirs)]."""
     found = []
@@ -295,30 +318,32 @@ def counters(s, c, ours, theirs):
 @dataclass
 class Explanation:
     key: str
-    was: float
-    now: float
-    change: float
+    was: float | None
+    now: float | None
+    change: float | None
     noise: float
-    spread: float  # the larger repetition spread of the two; None
+    spread: float | None  # the larger repetition spread of the two; None
     # when only each run's best repetition was kept
     past: bool  # moved past its noise
-    real: bool  # past its noise and more than its repetitions
+    real: bool | None  # past its noise and more than its repetitions
     # spread; None when the spread is not known
     cause: str  # code, layout, host, unknown; none when not past
-    lines: list
+    lines: list[str]
     repetitions: int  # an interleaved A/B's repetitions to tell it apart
 
 
 MISSES = ["l1d_misses", "l2_misses", "dtlb_misses", "branch_misses", "minor_faults"]
 
 
-def explain(h, s, c, before, after, key):
+def explain(
+    h: History, s: Suite, c: int, before: int, after: int, key: str
+) -> Explanation:
     """Why a metric of a case moved from entry `before` to entry `after`,
     from what moved with it: instructions are the code's work, cycles with
     the same instructions layout, caches or memory, and time with the same
     cycles the host."""
 
-    def ch(k):
+    def ch(k: str) -> float | None:
         return change(s.value(c, k, before), s.value(c, k, after))
 
     was, now = s.value(c, key, before), s.value(c, key, after)
@@ -385,7 +410,9 @@ def explain(h, s, c, before, after, key):
         )
     elif cyc is not None and abs(cyc) > 0.02:
         cause = "layout"
-        misses = [(k, ch(k)) for k in MISSES if ch(k) is not None and abs(ch(k)) > 0.1]
+        misses = [
+            (k, ch(k)) for k in MISSES if ch(k) is not None and abs(ch(k) or 0) > 0.1
+        ]
         lines.append(
             f"Same instructions, cycles {pct(cyc)}: layout, caches "
             "or memory"
@@ -418,7 +445,7 @@ def explain(h, s, c, before, after, key):
     return Explanation(key, was, now, m, n, sp, True, real, cause, lines, repetitions)
 
 
-def pct(x, sign=True):
+def pct(x: float | None, sign: bool = True) -> str:
     if x is None or not math.isfinite(x):
         return "–"
     digits = 1 if abs(x) < 0.1 else 0
@@ -430,23 +457,32 @@ def pct(x, sign=True):
 
 @dataclass
 class Band:
-    lo: list
-    hi: list
-    steps: list  # [{"at": i, "dir": "up"/"down", "worse": bool/None}]
+    lo: list[float | None]
+    hi: list[float | None]
+    steps: list[dict[str, Any]]  # [{"at": i, "dir": "up"/"down", "worse": bool/None}]
 
 
-def band(points, spreads, n, least, better, window=5):
+def band(
+    points: Sequence[float | None],
+    spreads: Sequence[float | None],
+    n: float,
+    least: float,
+    better: str | None,
+    window: int = 5,
+) -> Band:
     """The noise band of a series: at each point, the median of up to
     `window` earlier points, give or take the larger of the noise and
     their own spread; a point out of it is a step."""
-    lo, hi, steps = [], [], []
+    lo: list[float | None] = []
+    hi: list[float | None] = []
+    steps: list[dict[str, Any]] = []
     for j, v in enumerate(points):
         before = [x for x in points[max(0, j - window) : j] if x is not None]
         if not before:
             lo.append(None)
             hi.append(None)
             continue
-        base = median(before)
+        base = statistics.median(before)
         tol = max(n, median(spreads[max(0, j - window) : j]) or 0)
         lo.append(base * (1 - tol))
         hi.append(base * (1 + tol))
@@ -467,22 +503,23 @@ def band(points, spreads, n, least, better, window=5):
 
 @dataclass
 class Trend:
-    runs: list  # run indices, oldest first
-    entries: list  # the variant's entry in each (None where it is not)
-    points: list
-    spreads: list
-    ranges: list  # (lowest, highest, median) of the repetitions
+    runs: list[int]  # run indices, oldest first
+    entries: list[int | None]  # the variant's entry in each (None where it is not)
+    points: list[float | None]
+    spreads: list[float | None]
+    # (lowest, highest, median) of the repetitions
+    ranges: list[tuple[float, float, float | None] | None]
     band: Band
 
 
-def trend(h, s, c, key, name, runs):
+def trend(h: History, s: Suite, c: int, key: str, name: str, runs: list[int]) -> Trend:
     """A metric of a case under a variant's name over runs, with its noise
     band."""
     entries = [h.entry_in(r, name) for r in runs]
     entries = [e if e is not None and s.has(e) else None for e in entries]
     points = [s.value(c, key, e) for e in entries]
     spreads = [s.value(c, key + "_spread", e) for e in entries]
-    ranges = []
+    ranges: list[tuple[float, float, float | None] | None] = []
     for e in entries:
         reps = s.reps(c, key, e)
         ranges.append((min(reps), max(reps), median(reps)) if reps else None)
@@ -506,12 +543,14 @@ def trend(h, s, c, key, name, runs):
 # Comparing along a dimension ----------------------------------------------
 
 
-def varying(h, entries):
+def varying(h: History, entries: Collection[int]) -> list[str]:
     """The dimensions that vary among entries ("run" among them)."""
     return [d for d in [*h.dims, "run"] if len({h.dim(e, d) for e in entries}) > 1]
 
 
-def default_held(h, entries, dim, others):
+def default_held(
+    h: History, entries: Collection[int], dim: str, others: Iterable[str]
+) -> list[str]:
     """The dimensions held equal by default when comparing by `dim`: what
     the variant is, not what the run is, and not one the compared dimension
     determines (a git variant's ref goes with its name)."""
@@ -520,7 +559,7 @@ def default_held(h, entries, dim, others):
     for d in others:
         if d in run_dims:
             continue
-        by_value = {}
+        by_value: dict[str, set[str]] = {}
         for e in entries:
             by_value.setdefault(h.dim(e, dim), set()).add(h.dim(e, d))
         determined = all(len([x for x in v if x]) <= 1 for v in by_value.values())
@@ -533,15 +572,24 @@ def default_held(h, entries, dim, others):
 @dataclass
 class Pivot:
     dim: str
-    values: list
+    values: list[str]
     base: str
-    held: list
-    rows: list  # [{"case", "group", "cells": [{entry, value, ratio}]}]
+    held: list[str]
+    rows: list[dict[str, Any]]  # [{"case", "group", "cells": [{entry, value, ratio}]}]
     runs: int
     machines: int
 
 
-def pivot(h, s, key, entries, dim, base, held, mode="base"):
+def pivot(
+    h: History,
+    s: Suite,
+    key: str,
+    entries: Iterable[int],
+    dim: str,
+    base: str | None,
+    held: Iterable[str],
+    mode: str = "base",
+) -> Pivot:
     """One dimension of the entries against a baseline value, the held
     dimensions equal: for each combination of them the latest run's entry
     of each value, a row per case. A cell's ratio is to the baseline's
@@ -549,7 +597,7 @@ def pivot(h, s, key, entries, dim, base, held, mode="base"):
     reference."""
     values = list(dict.fromkeys(h.dim(e, dim) for e in entries))
     b = base if base in values else (values[0] if values else "")
-    groups = {}
+    groups: dict[tuple[str, ...], dict[str, int]] = {}
     for e in entries:
         g = tuple(h.dim(e, d) for d in held)
         by_value = groups.setdefault(g, {})
@@ -558,16 +606,16 @@ def pivot(h, s, key, entries, dim, base, held, mode="base"):
             by_value[v] = e
     used = [(g, bv) for g, bv in groups.items() if b in bv and len(bv) > 1]
 
-    def rel(c, e):
+    def rel(c: int, e: int) -> float | None:
         r = h.reference(e)
         return None if r is None else ratio(s.value(c, key, e), s.value(c, key, r))
 
-    def cell(c, e, be):
+    def cell(c: int, e: int, be: int) -> float | None:
         if mode == "base":
             return ratio(s.value(c, key, e), s.value(c, key, be))
         return ratio(rel(c, e), rel(c, be))
 
-    rows = []
+    rows: list[dict[str, Any]] = []
     for c in range(len(s.cases)):
         for g, bv in used:
             be = bv[b]
@@ -601,35 +649,23 @@ def pivot(h, s, key, entries, dim, base, held, mode="base"):
     )
 
 
-def along(s, param, cases=None):
-    """A suite's cases along one of their parameters: {the other
-    parameters: {value: case}} and the values in order."""
-    rows, values = {}, []
-    for c in range(len(s.cases)) if cases is None else cases:
-        ps = s.params[c] or {}
-        if param not in ps:
-            continue
-        rest = " · ".join(f"{k}={ps[k]}" for k in sorted(ps) if k != param)
-        rows.setdefault(rest, {})[ps[param]] = c
-        if ps[param] not in values:
-            values.append(ps[param])
-    try:
-        values.sort(key=float)
-    except ValueError:
-        pass
-    return rows, values
-
-
 # What stands out about a case ---------------------------------------------
 
 
-def flags(h, s, c, run, vs, gapped=frozenset()):
+def flags(
+    h: History,
+    s: Suite,
+    c: int,
+    run: int,
+    vs: int | None,
+    gapped: Container[tuple[str, str]] = frozenset(),
+) -> set[str]:
     """What stands out about a case in a run, against run `vs`: gap (its
     reference is behind; `gapped` holds the (suite, case) of the run's
     gaps), worse or better (its primary metric moved past its noise),
     noisy (repetitions spread widely), host (off CPU a quarter of its
     time), error."""
-    found = set()
+    found: set[str] = set()
     p = s.primary
     if (s.name, s.cases[c]) in gapped:
         found.add("gap")

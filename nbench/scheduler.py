@@ -5,6 +5,7 @@ import platform
 import shutil
 import subprocess
 import time
+from typing import Any
 
 
 class Job:
@@ -58,9 +59,10 @@ def schedule(phases, host, serial, progress):
     is called as each job ends."""
     cores, groups, order = host.cores, host.groups, host.order
     for jobs in phases:
-        pending, running = list(jobs), []
+        pending = list(jobs)
+        running: list[Any] = []
         free_cores = set(range(len(cores)))
-        held = set()
+        held: set[Any] = set()
         while pending or running:
             while pending:
                 job = pending[0]

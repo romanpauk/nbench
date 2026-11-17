@@ -30,12 +30,14 @@ branch, machine once. A reference's (a baseline's) own value says so
 one that cannot be (against 0)."""
 
 import fnmatch
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any, Self, cast
 from urllib.parse import urlencode
 
 from . import analysis
-from .model import History
-from .store import Store
+from .model import History, Suite
+from .store import Document, Store
 
 LIMIT = 50
 
@@ -45,7 +47,7 @@ class QueryError(Exception):
     metric that is not there. The message says what is."""
 
 
-def rounded(x, digits=6):
+def rounded(x: Any, digits: int = 6) -> Any:
     """A number as an answer gives it: integers exact, the rest to
     `digits` significant digits; None for none or an infinity."""
     if x is None or isinstance(x, bool) or not isinstance(x, (int, float)):
@@ -61,19 +63,21 @@ class Query:
     """The questions of one history; `page` is the explorer page of it,
     for the `view` of each answer."""
 
-    def __init__(self, history, page=None):
+    def __init__(self, history: History, page: str | Path | None = None) -> None:
         self.h = history
         self.page = page
 
     @classmethod
-    def open(cls, directory, limit=None):
+    def open(cls, directory: str | Path, limit: int | None = None) -> Self:
         """The runs of a reports directory."""
         directory = Path(directory)
         return cls(Store(directory).history(limit), directory / "explorer.html")
 
     # naming things ---------------------------------------------------------
 
-    def run(self, ref="latest", relative_to=None):
+    def run(
+        self, ref: int | str | None = "latest", relative_to: int | None = None
+    ) -> int:
         """The index of a named run (see the module's description)."""
         h = self.h
         if not h.runs:
@@ -83,12 +87,15 @@ class Query:
                 raise QueryError(f"no run {ref}: there are {len(h.runs)}")
             return ref % len(h.runs)
         ref = str(ref or "latest").strip()
+        # there are runs: the latest is one
         if ref == "latest":
-            return h.latest()
+            return cast(int, h.latest())
         if ref == "latest-full":
-            return h.latest(quick=False)
+            return cast(int, h.latest(quick=False))
         if ref == "previous":
-            found = h.previous(h.latest() if relative_to is None else relative_to)
+            found = h.previous(
+                cast(int, h.latest()) if relative_to is None else relative_to
+            )
             if found is None:
                 raise QueryError(
                     "no earlier run on the same machine (and "
@@ -136,7 +143,7 @@ class Query:
             + ", ".join(r.id for r in reversed(h.runs[-5:]))
         )
 
-    def suite(self, name):
+    def suite(self, name: str) -> Suite:
         s = self.h.suite(name)
         if s is None:
             raise QueryError(
@@ -145,7 +152,7 @@ class Query:
             )
         return s
 
-    def case_index(self, s, name):
+    def case_index(self, s: Suite, name: str) -> int:
         c = s.index(name)
         if c < 0:
             near = [x for x in s.cases if name.lower() in x.lower()][:10]
@@ -159,7 +166,7 @@ class Query:
             )
         return c
 
-    def metric(self, s, key):
+    def metric(self, s: Suite, key: str | None) -> str:
         key = key or s.primary or (s.shown[0] if s.shown else None)
         if key not in s.shown:
             raise QueryError(
@@ -167,7 +174,7 @@ class Query:
             )
         return key
 
-    def entry(self, s, run, name=None):
+    def entry(self, s: Suite, run: int, name: str | None = None) -> int:
         """A variant's entry in a run (the reference's by default)."""
         h = self.h
         entries = h.entries_of(s, run)
@@ -184,12 +191,12 @@ class Query:
             )
         return found
 
-    def latest_with(self, s, c=-1):
+    def latest_with(self, s: Suite, c: int = -1) -> int:
         """The latest full run that has the suite (and case), else the
         latest that has it."""
         h = self.h
 
-        def has(r):
+        def has(r: int) -> bool:
             es = h.entries_of(s, r)
             return s.ran(c, es) if c >= 0 else bool(es)
 
@@ -203,7 +210,7 @@ class Query:
             )
         return found
 
-    def view(self, **route):
+    def view(self, **route: Any) -> str:
         """The explorer page showing this, its address as web/src/state
         holds it (defaults left out)."""
         defaults = {"vs": "auto", "cmode": "base"}
@@ -215,7 +222,7 @@ class Query:
         address = "#" + urlencode(params) if params else ""
         return f"{self.page or 'explorer.html'}{address}"
 
-    def describe(self, run):
+    def describe(self, run: int) -> dict[str, Any]:
         r = self.h.runs[run]
         return {
             "id": r.id,
@@ -227,7 +234,7 @@ class Query:
             "quick": r.quick,
         }
 
-    def table(self, *runs):
+    def table(self, *runs: int) -> dict[str, dict[str, Any]]:
         """The runs an answer names (by id elsewhere in it), each once."""
         return {
             self.h.runs[r].id: {k: v for k, v in self.describe(r).items() if k != "id"}
@@ -236,7 +243,13 @@ class Query:
 
     # questions -----------------------------------------------------------
 
-    def runs(self, machine=None, branch=None, last=None, quick=True):
+    def runs(
+        self,
+        machine: str | None = None,
+        branch: str | None = None,
+        last: int | None = None,
+        quick: bool = True,
+    ) -> dict[str, Any]:
         """What has been measured, latest first: each run's id, date,
         commit, branch, machine, tags, variants and suites."""
         h = self.h
@@ -265,16 +278,16 @@ class Query:
 
     def changes(
         self,
-        run="latest",
-        against="previous",
-        suite=None,
-        verdict=None,
-        metrics=None,
-        limit=LIMIT,
-        offset=0,
-        threshold=None,
-        mapping=None,
-    ):
+        run: int | str | None = "latest",
+        against: int | str | None = "previous",
+        suite: str | None = None,
+        verdict: str | None = None,
+        metrics: str | Iterable[str] | None = None,
+        limit: int = LIMIT,
+        offset: int = 0,
+        threshold: float | None = None,
+        mapping: Iterable[tuple[str, str]] | None = None,
+    ) -> dict[str, Any]:
         """What moved past its noise from run `against` to `run`: each
         metric of each case and variant (worse, better, or changed when it
         has no better way), and cases that newly failed. Worse first, the
@@ -343,7 +356,7 @@ class Query:
             "view": self.view(run=a.id, vs=b.id),
         }
 
-    def metric_keys(self, patterns, *runs):
+    def metric_keys(self, patterns: str | Iterable[str], *runs: int) -> set[str]:
         """The metric keys of runs' suites that patterns name; a pattern
         naming none is an error (a filter that never matches is a typo)."""
         if isinstance(patterns, str):
@@ -354,7 +367,7 @@ class Query:
             if any(self.h.entries_of(s, r) for r in runs)
             for k in s.shown
         }
-        found = set()
+        found: set[str] = set()
         for pattern in patterns:
             named = {k for k in keys if fnmatch.fnmatchcase(k, pattern.strip())}
             if not named:
@@ -366,13 +379,13 @@ class Query:
 
     def gaps(
         self,
-        run="latest",
-        suite=None,
-        min_ratio=None,
-        limit=LIMIT,
-        offset=0,
-        threshold=None,
-    ):
+        run: int | str | None = "latest",
+        suite: str | None = None,
+        min_ratio: float | None = None,
+        limit: int = LIMIT,
+        offset: int = 0,
+        threshold: float | None = None,
+    ) -> dict[str, Any]:
         """Where a reference's best is behind the best variant compared
         with it, past the threshold and its noise, with the counters where
         it spends more. The largest first; ratio None is behind a 0."""
@@ -385,7 +398,8 @@ class Query:
             found = [g for g in found if g.ratio >= min_ratio]
         items = []
         for g in found[offset : offset + limit]:
-            s, d = g.suite, g.suite.metric(g.suite.primary)
+            # a gap is of a suite's primary metric
+            s, d = g.suite, g.suite.metric(cast(str, g.suite.primary))
             items.append(
                 {
                     "suite": s.name,
@@ -419,7 +433,9 @@ class Query:
             "view": self.view(run=h.runs[r].id, gapSuite=suite),
         }
 
-    def case(self, suite, case, run=None):
+    def case(
+        self, suite: str, case: str, run: int | str | None = None
+    ) -> dict[str, Any]:
         """A case in a run (by default the latest that has it): every metric
         under every variant, each against its reference, with repetitions,
         spread, errors and what stands out (flags)."""
@@ -436,7 +452,7 @@ class Query:
         }
         metrics = []
         for key in s.shown:
-            values = {}
+            values: dict[str, dict[str, Any]] = {}
             d = s.metric(key)
             for e in entries:
                 v = s.value(c, key, e)
@@ -474,7 +490,9 @@ class Query:
             {
                 "name": h.label(e),
                 "reference": (
-                    h.label(h.reference(e)) if h.reference(e) is not None else None
+                    h.label(cast(int, h.reference(e)))
+                    if h.reference(e) is not None
+                    else None
                 ),
                 **({"error": s.error(c, e)} if s.error(c, e) else {}),
             }
@@ -496,15 +514,15 @@ class Query:
 
     def trend(
         self,
-        suite,
-        case,
-        metric=None,
-        variant=None,
-        last=None,
-        machine=None,
-        branch=None,
-        quick=False,
-    ):
+        suite: str,
+        case: str,
+        metric: str | None = None,
+        variant: str | None = None,
+        last: int | None = None,
+        machine: str | None = None,
+        branch: str | None = None,
+        quick: bool = False,
+    ) -> dict[str, Any]:
         """A metric of a case under a variant (the reference by default)
         over the runs that have it, oldest first: each run's value, the
         range of its repetitions, and the noise band of the runs before
@@ -535,17 +553,18 @@ class Query:
         points = []
         for j, r in enumerate(runs):
             st = steps.get(j)
+            span = t.ranges[j]
             points.append(
                 {
                     "run": h.runs[r].id,
                     "value": rounded(t.points[j]),
                     **(
                         {
-                            "low": rounded(t.ranges[j][0]),
-                            "high": rounded(t.ranges[j][1]),
-                            "median": rounded(t.ranges[j][2]),
+                            "low": rounded(span[0]),
+                            "high": rounded(span[1]),
+                            "median": rounded(span[2]),
                         }
-                        if t.ranges[j]
+                        if span
                         else {}
                     ),
                     "band": (
@@ -581,19 +600,19 @@ class Query:
 
     def compare(
         self,
-        suite,
-        metric=None,
-        dim=None,
-        base=None,
-        held=None,
-        mode="base",
-        machine=None,
-        branch=None,
-        last=None,
-        limit=LIMIT,
-        offset=0,
-        quick=False,
-    ):
+        suite: str,
+        metric: str | None = None,
+        dim: str | None = None,
+        base: str | None = None,
+        held: list[str] | None = None,
+        mode: str = "base",
+        machine: str | None = None,
+        branch: str | None = None,
+        last: int | None = None,
+        limit: int = LIMIT,
+        offset: int = 0,
+        quick: bool = False,
+    ) -> dict[str, Any]:
         """A metric of a suite along one dimension (variant, compiler,
         machine, branch, commit, a tag, or run), against a baseline value,
         the held dimensions equal; for each combination of them the latest
@@ -644,9 +663,10 @@ class Query:
             )
             for i, v in enumerate(p.values)
         ]
-        rows, named = [], []
+        rows: list[dict[str, Any]] = []
+        named: list[int] = []
         for row in p.rows[offset : offset + limit]:
-            cells = {}
+            cells: dict[str, dict[str, Any]] = {}
             for v, cell in zip(p.values, row["cells"], strict=True):
                 if cell:
                     e = h.entries[cell["entry"]]
@@ -696,8 +716,14 @@ class Query:
         }
 
     def explain(
-        self, suite, case, run=None, against="previous", variant=None, metric=None
-    ):
+        self,
+        suite: str,
+        case: str,
+        run: int | str | None = None,
+        against: int | str | None = "previous",
+        variant: str | None = None,
+        metric: str | None = None,
+    ) -> dict[str, Any]:
         """Why a metric of a case (the suite's primary by default) moved
         from run `against` to `run` under a variant (the reference by
         default): past its noise or not, more than its repetitions spread
@@ -760,7 +786,9 @@ class Query:
         }
 
 
-def of_documents(documents, page=None):
+def of_documents(
+    documents: Iterable[tuple[Path | None, Document]], page: str | Path | None = None
+) -> Query:
     """A Query of (directory, document) pairs (nbench diff, run
     --baseline): runs that need not share a reports directory."""
     return Query(History.of(documents), page)

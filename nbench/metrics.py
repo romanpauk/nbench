@@ -40,6 +40,15 @@ class Metric:
     unit keeps neither abs_tol nor explain, which are in the unit.
     """
 
+    label: str | None
+    unit: str
+    better: str | None
+    section: str
+    noise: float | None
+    abs_tol: float
+    min_events: float | None
+    explain: float | None
+
     FIELDS: ClassVar[dict[str, object]] = {
         "label": None,
         "unit": "",

@@ -4,6 +4,8 @@ import itertools
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
+from typing import Any
 
 from . import parsers
 from .collectors import perf_stat, time
@@ -100,8 +102,8 @@ class Suite:
     percentile's call) belongs in the case, not in a metric's name.
     """
 
-    kind = "suite"
-    default_primary = "ns_per_op"
+    kind: str = "suite"
+    default_primary: str | None = "ns_per_op"
 
     def __init__(
         self,
@@ -242,7 +244,7 @@ class Suite:
             wrapped += collector.argv(part)
         return wrapped + argv
 
-    default_parse = None
+    default_parse: Callable[..., dict[str, Any]] | None = None
     # whether default_parse reads a protocol of the suite's programs (the
     # harness', Google Benchmark's), which a variant's parser of every
     # suite does not replace

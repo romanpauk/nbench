@@ -208,7 +208,8 @@ class Jobs:
             from .query import QueryError, of_documents
             from .store import load
 
-            q = of_documents([(results.parent, load(results))])
+            document = load(results)
+            q = of_documents([(results.parent, document)] if document else [])
             cases = []
             for s in q.h.suites:
                 for c in s.cases:

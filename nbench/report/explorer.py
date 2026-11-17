@@ -44,8 +44,10 @@ def export(path, limit=None):
     """The packed dataset of a run directory or a reports directory, for
     the page's development (web/public/fixtures)."""
     path = Path(path)
+    found: list[tuple[Path | None, store.Document]]
     if (path / "results.json").exists():
-        found = [(path, store.load(path))]
+        document = store.load(path)
+        found = [(path, document)] if document else []
     else:
         found = Store(path).runs(limit)
     if not found:

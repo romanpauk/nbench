@@ -17,11 +17,16 @@ every run: older runs are read by today's noise and tolerances."""
 
 import math
 import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any, Self
+
+from .store import Document
 
 SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"]
 # statistics of another metric, not metrics of their own
 STATISTIC = re.compile(r"_(median|worst|spread|noise)$")
-UNKNOWN = {
+UNKNOWN: dict[str, Any] = {
     "label": "",
     "unit": "",
     "better": None,
@@ -35,31 +40,31 @@ UNKNOWN = {
 RUN_DIMS = ["machine", "branch", "commit"]
 
 
-def rename(document, names):
+def rename(document: Document, names: dict[str, str]) -> Document:
     """A document with its metrics renamed ({old: new}, as runs record
     their config's renamed; a rename of a rename followed): keys of results,
     their statistics and repetitions, definitions, a suite's primary. A
     result having both keeps the new one's value."""
 
-    def final(key):
-        seen = set()
+    def final(key: str) -> str:
+        seen: set[str] = set()
         while key in names and key not in seen:
             seen.add(key)
             key = names[key]
         return key
 
-    def of(key):
+    def of(key: str) -> str:
         m = STATISTIC.search(key)
         return final(key[: m.start()]) + m.group(0) if m else final(key)
 
-    def keys(d):
+    def keys(d: dict[str, Any]) -> dict[str, Any]:
         out = {}
         for k, v in d.items():
             if of(k) == k or of(k) not in d:
                 out[of(k)] = v
         return out
 
-    def result(r):
+    def result(r: Any) -> Any:
         if not isinstance(r, dict) or "error" in r:
             return r
         r = keys(r)
@@ -86,29 +91,33 @@ def rename(document, names):
 class Run:
     """One nbench run."""
 
-    def __init__(self, index, directory, document):
+    def __init__(self, index: int, directory: Path | None, document: Document) -> None:
         meta = document["meta"]
         self.index = index
         self.directory = directory
         self.document = document
-        self.id = meta.get("id") or (directory.name if directory else f"run{index}")
-        self.date = meta.get("date", "")
-        self.commit = meta.get("commit", "")
-        self.dirty = meta.get("dirty", False)
-        self.label = self.date + (
+        self.id: str = meta.get("id") or (
+            directory.name if directory else f"run{index}"
+        )
+        self.date: str = meta.get("date", "")
+        self.commit: str = meta.get("commit", "")
+        self.dirty: bool = meta.get("dirty", False)
+        self.label: str = self.date + (
             f" {self.commit}{'+' if self.dirty else ''}" if self.commit else ""
         )
-        self.branch = meta.get("branch", "")
-        self.machine = meta.get("machine") or meta.get("cpu", "")
-        self.quick = meta.get("quick", False)
-        self.reference = meta.get("reference", "")
-        self.threshold = meta.get("threshold", 0.03)
-        self.repetitions = meta.get("repetitions")
-        self.tags = meta.get("tags", {})
-        self.order = meta.get("variant_order", list(meta.get("variants", {})))
-        self.meta = meta
+        self.branch: str = meta.get("branch", "")
+        self.machine: str = meta.get("machine") or meta.get("cpu", "")
+        self.quick: bool = meta.get("quick", False)
+        self.reference: str = meta.get("reference", "")
+        self.threshold: float = meta.get("threshold", 0.03)
+        self.repetitions: int | None = meta.get("repetitions")
+        self.tags: dict[str, Any] = meta.get("tags", {})
+        self.order: list[str] = meta.get(
+            "variant_order", list(meta.get("variants", {}))
+        )
+        self.meta: Document = meta
 
-    def describe(self, href=""):
+    def describe(self, href: str = "") -> dict[str, Any]:
         """The run as the explorer's data has it (web/src/data/schema.ts)."""
         meta = self.meta
         return {
@@ -147,39 +156,48 @@ class Run:
 class Entry:
     """A variant in a run."""
 
-    def __init__(self, index, run, name, dims, base, cell):
+    def __init__(
+        self,
+        index: int,
+        run: int,
+        name: str,
+        dims: dict[str, str],
+        base: str,
+        cell: dict[str, Any],
+    ) -> None:
         self.index = index
         self.run = run  # the run's index
         self.name = name
         self.dims = dims
         self.base = base  # the variant's name without its matrix cell
         self.cell = cell  # its matrix cell: {"compiler": "g++"}
-        self.reference = None  # the entry it is compared with
+        self.reference: int | None = None  # the entry it is compared with
 
 
 class Suite:
     """A suite over every run it ran in: its cases (in the order first
     seen) and each case's result under each entry."""
 
-    def __init__(self, name, history):
+    def __init__(self, name: str, history: History) -> None:
         self.name = name
         self.history = history
         self.title = name
         self.description = ""
         self.kind = ""
-        self.primary = None
-        self.cases = []
-        self.params = []
-        self.groups = []
-        self.threads = []
-        self.definitions = {}
-        self.cells = {}  # (case index, entry) -> result
-        self.entries = []  # the entries of its results, in order
-        self._case_index = {}
-        self._has = set()
-        self._keys = None
+        self.primary: str | None = None
+        self.cases: list[str] = []
+        self.params: list[dict[str, Any]] = []
+        self.groups: list[str] = []
+        self.threads: list[int] = []
+        self.definitions: dict[str, dict[str, Any]] = {}
+        # (case index, entry) -> result
+        self.cells: dict[tuple[int, int], dict[str, Any]] = {}
+        self.entries: list[int] = []  # the entries of its results, in order
+        self._case_index: dict[str, int] = {}
+        self._has: set[int] = set()
+        self._keys: list[str] | None = None
 
-    def add_case(self, name):
+    def add_case(self, name: str) -> int:
         c = self._case_index.get(name)
         if c is None:
             c = self._case_index[name] = len(self.cases)
@@ -189,14 +207,14 @@ class Suite:
             self.threads.append(1)
         return c
 
-    def add_result(self, c, entry, result):
+    def add_result(self, c: int, entry: int, result: dict[str, Any]) -> None:
         self.cells[(c, entry)] = result
         self._keys = None
         if entry not in self._has:
             self._has.add(entry)
             self.entries.append(entry)
 
-    def metric(self, key):
+    def metric(self, key: str) -> dict[str, Any]:
         """What a key is in this suite: the suite's definition, else the
         runs'."""
         return (
@@ -206,13 +224,13 @@ class Suite:
         )
 
     @property
-    def keys(self):
+    def keys(self) -> list[str]:
         """Every metric of its results, by section and definition."""
         if self._keys is None:
             self._keys = self._sorted_keys()
         return self._keys
 
-    def _sorted_keys(self):
+    def _sorted_keys(self) -> list[str]:
         found = {
             k
             for result in self.cells.values()
@@ -223,7 +241,7 @@ class Suite:
             and not re.search(r"_(median|worst)$", k)
         }
 
-        def order(k):
+        def order(k: str) -> tuple[int, float, str]:
             section = self.metric(k)["section"]
             return (
                 SECTIONS.index(section) if section in SECTIONS else 99,
@@ -234,7 +252,7 @@ class Suite:
         return sorted(found, key=order)
 
     @property
-    def shown(self):
+    def shown(self) -> list[str]:
         """The metrics a reader looks at: not bookkeeping, not statistics
         of another."""
         return [
@@ -243,16 +261,16 @@ class Suite:
             if self.metric(k)["section"] != "run" and not STATISTIC.search(k)
         ]
 
-    def index(self, name):
+    def index(self, name: str) -> int:
         return self._case_index.get(name, -1)
 
-    def has(self, entry):
+    def has(self, entry: int) -> bool:
         return entry in self._has
 
-    def result(self, c, entry):
+    def result(self, c: int, entry: int) -> dict[str, Any] | None:
         return self.cells.get((c, entry))
 
-    def value(self, c, key, entry):
+    def value(self, c: int, key: str, entry: int | None) -> float | None:
         """A metric of a case under an entry; None for none (or an
         error)."""
         if entry is None or c < 0:
@@ -262,18 +280,18 @@ class Suite:
             return None
         return number(result.get(key))
 
-    def reps(self, c, key, entry):
+    def reps(self, c: int, key: str, entry: int | None) -> list[float] | None:
         """Every repetition of a value; None when only the best was kept."""
         if entry is None or c < 0:
             return None
         found = (self.cells.get((c, entry)) or {}).get("reps", {}).get(key)
         return list(found) if found else None
 
-    def error(self, c, entry):
+    def error(self, c: int, entry: int) -> str | None:
         result = self.cells.get((c, entry))
         return str(result["error"]) if result and "error" in result else None
 
-    def ran(self, c, entries):
+    def ran(self, c: int, entries: Iterable[int]) -> bool:
         """Whether the case has anything (a value or an error) under one of
         the entries."""
         shown = self.shown
@@ -284,16 +302,16 @@ class Suite:
         )
 
     @property
-    def varying(self):
+    def varying(self) -> list[str]:
         """The parameters that vary among the cases."""
-        seen = {}
+        seen: dict[str, set[Any]] = {}
         for p in self.params:
             for k, v in p.items():
                 seen.setdefault(k, set()).add(v)
         return [k for k, v in seen.items() if len(v) > 1]
 
 
-def single(result):
+def single(result: dict[str, Any]) -> dict[str, Any]:
     """A result without statistics of its repetitions when it had one:
     older runs recorded a spread of 0 for it, which is not known."""
     if result.get("repetitions") != 1:
@@ -305,7 +323,7 @@ def single(result):
     }
 
 
-def number(value):
+def number(value: Any) -> float | None:
     """A finite number, or None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -315,22 +333,22 @@ def number(value):
 class History:
     """Runs, oldest first, with their entries and suites."""
 
-    def __init__(self):
-        self.runs = []
-        self.entries = []
-        self.by_run = []
-        self.metrics = {}
-        self.suites = []
-        self.disagreements = []
-        self.skipped = []
-        self._suite = {}
+    def __init__(self) -> None:
+        self.runs: list[Run] = []
+        self.entries: list[Entry] = []
+        self.by_run: list[list[int]] = []
+        self.metrics: dict[str, dict[str, Any]] = {}
+        self.suites: list[Suite] = []
+        self.disagreements: list[dict[str, Any]] = []
+        self.skipped: list[dict[str, Any]] = []
+        self._suite: dict[str, Suite] = {}
 
     @classmethod
-    def of(cls, found):
+    def of(cls, found: Iterable[tuple[Path | None, Document]]) -> Self:
         """The history of (directory, document) pairs, oldest first; a
         directory may be None (a document from elsewhere)."""
         found = list(found)
-        names = {}
+        names: dict[str, str] = {}
         for _, document in found:
             names.update(document.get("renamed") or {})
         h = cls()
@@ -339,12 +357,12 @@ class History:
         return h
 
     @classmethod
-    def of_dataset(cls, data):
+    def of_dataset(cls, data: dict[str, Any]) -> Self:
         """The history of the explorer's data (report/dataset.unpack): the
         page's numbers, read by the same model, for checking that the page
         computes what this does. Its entries' references are the data's
         (older data has none: the reference's name in the entry's cell)."""
-        documents = []
+        documents: list[tuple[Path | None, Document]] = []
         for i, run in enumerate(data["runs"]):
             entries = [(k, e) for k, e in enumerate(data["entries"]) if e["run"] == i]
             meta = {
@@ -383,7 +401,7 @@ class History:
             suites = []
             for s in data["suites"]:
                 width = len(s["entries"])
-                cases = {}
+                cases: dict[str, dict[str, Any]] = {}
                 for col, k in enumerate(s["entries"]):
                     if data["entries"][k]["run"] != i:
                         continue
@@ -460,13 +478,13 @@ class History:
                 )
         return h
 
-    def add(self, directory, document):
+    def add(self, directory: Path | None, document: Document) -> Run:
         run = Run(len(self.runs), directory, document)
         self.runs.append(run)
         self.by_run.append([])
         self.metrics.update(document.get("metrics", {}))
         meta = document["meta"]
-        index = {}
+        index: dict[str, int] = {}
         for name in run.order:
             info = meta.get("variants", {}).get(name, {})
             dims = {
@@ -515,7 +533,7 @@ class History:
                         suite.add_result(c, index[name], single(result))
         return run
 
-    def _reference_of(self, run, e, index):
+    def _reference_of(self, run: Run, e: int, index: dict[str, int]) -> int | None:
         """The reference of an entry: the run's reference, or the variant
         of that name in the entry's own matrix cell."""
         if run.reference in index:
@@ -532,9 +550,9 @@ class History:
         )
 
     @property
-    def dims(self):
+    def dims(self) -> list[str]:
         """Every dimension of the entries, the run's last."""
-        names = []
+        names: list[str] = []
         for e in self.entries:
             names += [k for k in e.dims if k not in names]
         return sorted(
@@ -543,33 +561,33 @@ class History:
         )
 
     @property
-    def run_dims(self):
+    def run_dims(self) -> list[str]:
         """The dimensions of the run, not of the variant."""
         tags = {k for run in self.runs for k in run.tags}
         return [d for d in self.dims if d in RUN_DIMS or d in tags]
 
-    def suite(self, name):
+    def suite(self, name: str) -> Suite | None:
         return self._suite.get(name)
 
-    def label(self, entry):
+    def label(self, entry: int) -> str:
         return self.entries[entry].name
 
-    def entry_in(self, run, name):
+    def entry_in(self, run: int, name: str) -> int | None:
         """The entry of a variant's name in a run."""
         return next((e for e in self.by_run[run] if self.entries[e].name == name), None)
 
-    def entries_of(self, suite, run):
+    def entries_of(self, suite: Suite, run: int) -> list[int]:
         """A suite's entries in a run."""
         return [e for e in self.by_run[run] if suite.has(e)]
 
-    def reference(self, entry):
+    def reference(self, entry: int) -> int | None:
         return self.entries[entry].reference
 
-    def references(self, run):
+    def references(self, run: int) -> list[int]:
         """The entries of a run that others are compared with."""
         return [e for e in self.by_run[run] if self.reference(e) == e]
 
-    def peers(self, entry):
+    def peers(self, entry: int) -> list[int]:
         """The entries compared with a reference entry."""
         return [
             e
@@ -577,12 +595,12 @@ class History:
             if e != entry and self.reference(e) == entry
         ]
 
-    def dim(self, entry, d):
+    def dim(self, entry: int, d: str) -> str:
         if d == "run":
             return self.runs[self.entries[entry].run].label
         return self.entries[entry].dims.get(d, "")
 
-    def previous(self, run):
+    def previous(self, run: int) -> int | None:
         """The run a run is compared with by default: the latest earlier one
         on the same machine (and branch) that shares a suite, full runs
         before quick."""
@@ -601,7 +619,7 @@ class History:
                 return p
         return None
 
-    def latest(self, quick=True):
+    def latest(self, quick: bool = True) -> int | None:
         """The latest run (full ones only unless quick), else the latest."""
         for run in reversed(self.runs):
             if quick or not run.quick:

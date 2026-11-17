@@ -13,6 +13,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from typing import Any
 
 from . import derive as derived
 from .aggregate import aggregate, disagreements
@@ -40,7 +41,7 @@ def case_like_keys(name, table, metrics):
     """A warning when a suite's metric keys look like cases: many keys,
     most of them in few of the cases (an operation's or a phase's name in
     the key, where it should name a case)."""
-    seen = {}
+    seen: dict[str, int] = {}
     for by_variant in table.values():
         keys = {
             k
@@ -68,7 +69,7 @@ def lacking(wanted, have, say):
     """Warnings of keys no result of a variant has: wanted {name: keys},
     have {variant: keys its results have}; say(name, missing, under)
     words one."""
-    found = {}
+    found: dict[tuple[str, tuple[str, ...]], list[str]] = {}
     for variant, keys in have.items():
         for name, needs in wanted.items():
             missing = sorted(set(needs) - keys)
@@ -360,7 +361,8 @@ class Run:
                 continue
             if any(isinstance(c, Time) and not c.available() for c in suite.collectors):
                 sys.exit(f"nbench: suite {suite.name} needs /usr/bin/time")
-            listed, cases = {}, {}
+            listed: dict[str, Any] = {}
+            cases: dict[str, Any] = {}
             for variant in variants:
                 try:
                     found = suite.list_cases(self, variant)
@@ -383,7 +385,7 @@ class Run:
         return plans
 
     def jobs(self, plans):
-        buckets = {"core": [], "group": [], "alone": []}
+        buckets: dict[str, list[Any]] = {"core": [], "group": [], "alone": []}
         for plan in plans:
             suite = plan.suite
             if isinstance(suite, Python):
@@ -569,7 +571,7 @@ class Run:
                     flush=True,
                 )
 
-        passes = {}
+        passes: dict[tuple[str, str, str, int], dict[int, Any]] = {}
 
         def finished(job, metrics):
             progress(f"{job.suite.name}/{job.case.name}")
@@ -612,7 +614,8 @@ class Run:
 
     def document(self, plans):
         suites, disagreed, warnings = [], [], []
-        view, mixed = {}, {}
+        view: dict[str, Any] = {}
+        mixed: dict[str, Any] = {}
         for plan in plans:
             suite = plan.suite
             if not isinstance(suite, Python):
@@ -634,7 +637,7 @@ class Run:
                     m is not FALLBACK and "*" not in m.key and m.section != "run"
                 )
 
-            children = {}
+            children: dict[str, Any] = {}
             for sub, parent in self.parents.get(suite.name, {}).items():
                 children.setdefault(parent, []).append(sub)
             table, params, groups, threads = {}, {}, {}, {}
@@ -701,7 +704,7 @@ class Run:
             if warning:
                 warnings.append(warning)
             # an expression whose keys a variant's runs lack yields nothing
-            have = {}
+            have: dict[str, set[str]] = {}
             for by_variant in recorded.values():
                 for name, runs in by_variant.items():
                     for r in runs:

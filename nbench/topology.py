@@ -3,11 +3,12 @@ that takes one CPU per core before any sibling."""
 
 import os
 from pathlib import Path
+from typing import Any
 
 
 def parse_cpus(text):
     """A taskset list (0-3,8,10-11) as a set of CPU numbers."""
-    cpus = set()
+    cpus: set[int] = set()
     for part in text.split(","):
         low, _, high = part.partition("-")
         cpus.update(range(int(low), int(high or low) + 1))
@@ -20,7 +21,7 @@ def allowed_cpus(text=None):
 
 def cpu_cores(allowed):
     """Allowed CPUs grouped by physical core."""
-    by_core = {}
+    by_core: dict[Any, list[int]] = {}
     for cpu in sorted(allowed):
         topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
         try:
@@ -38,14 +39,14 @@ def cache_groups(cores):
     """Indexes of the cores that share a last-level cache. A virtual machine
     may report one cache for many cores; groups of eight are then assumed, as
     in one chiplet of current AMD processors."""
-    groups = {}
+    by_cache: dict[str, list[int]] = {}
     for index, cpus in enumerate(cores):
         path = Path(
             f"/sys/devices/system/cpu/cpu{cpus[0]}/cache/index3/shared_cpu_list"
         )
         key = path.read_text().strip() if path.exists() else ""
-        groups.setdefault(key, []).append(index)
-    groups = list(groups.values())
+        by_cache.setdefault(key, []).append(index)
+    groups = list(by_cache.values())
     if len(groups) == 1 and len(groups[0]) > 8:
         groups = [groups[0][i : i + 8] for i in range(0, len(groups[0]), 8)]
     return groups
@@ -53,7 +54,8 @@ def cache_groups(cores):
 
 def cpu_order(cores):
     """CPUs one per core first, then their siblings."""
-    order, level = [], 0
+    order: list[Any] = []
+    level = 0
     while len(order) < sum(map(len, cores)):
         order += [cpus[level] for cpus in cores if len(cpus) > level]
         level += 1

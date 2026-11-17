@@ -1,0 +1,509 @@
+"""nbench run, report, diff, import, query, mcp and jobs on a project of
+commands (NBENCH_EXAMPLE, when set, is the example harness program, run
+through a Native suite)."""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+
+from support import CONFIG, ROOT, packed_data
+
+from nbench import analysis, cli
+from nbench.query import QueryError
+
+
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="nbench-test-"))
+        example = os.environ.get("NBENCH_EXAMPLE")
+        native = (
+            f'Native("cases", "{example}", quick=["hash"], variants=["one"]),'
+            if example
+            else ""
+        )
+        (self.dir / "nbench_conf.py").write_text(
+            textwrap.dedent(CONFIG)
+            .replace("NATIVE", native)
+            .replace("{{", "{")
+            .replace("}}", "}")
+        )
+        self.config = self.dir / "nbench_conf.py"
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def nbench(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_run_report_diff(self):
+        code, out, _ = self.nbench(
+            "run",
+            "-C",
+            str(self.config),
+            "--out",
+            str(self.dir / "r1"),
+            "--fail-on",
+            "error",
+            "--quick",
+        )
+        doc = json.loads((self.dir / "r1" / "results.json").read_text())
+        suites = {s["name"]: s for s in doc["suites"]}
+        work = suites["work"]["cases"]
+        self.assertEqual(work["n3"]["one"]["work"], 3)
+        self.assertEqual(work["n5"]["two"]["work"], 10)
+        self.assertEqual(work["n5"]["two"]["per"], 2)
+        self.assertEqual(work["n3"]["one"]["repetitions"], 2)
+        # every run reports t=n, so they agree; count differs by variant
+        self.assertEqual([d["key"] for d in doc["disagreements"]], ["count"])
+        self.assertEqual(code, 1, "a disagreement fails --fail-on error")
+        compile_ = suites["compile"]["cases"]
+        self.assertEqual(compile_["headers"]["two"]["object/code"], 14)
+        self.assertEqual(
+            suites["costs"]["cases"]["container"]["one"], {"object/code": 6.0}
+        )
+        # sub-cases, their parameters, the suite's own metric definitions
+        ops = suites["operations"]
+        self.assertEqual(
+            list(ops["cases"]),
+            [
+                "runtime/unique/register",
+                "runtime/unique/resolve",
+                "runtime/unique/broken",
+            ],
+        )
+        self.assertEqual(
+            ops["cases"]["runtime/unique/resolve"]["two"]["instructions"], 6
+        )
+        self.assertEqual(
+            ops["cases"]["runtime/unique/broken"]["one"], {"error": "no record"}
+        )
+        self.assertEqual(
+            ops["params"]["runtime/unique/register"],
+            {"container": "runtime", "operation": "register"},
+        )
+        self.assertEqual(ops["metrics"]["instructions"]["unit"], "per operation")
+        self.assertEqual(suites["costs"]["params"]["container"], {"part": "container"})
+        # the steady state joins the work suite's cases
+        self.assertEqual(work["n5"]["two"]["work_steady"], 2)
+        self.assertNotIn("steady", suites)
+        self.assertEqual(len(doc["warnings"]), 1)
+        self.assertIn("suite phases", doc["warnings"][0])
+        if "cases" in suites:
+            hash_ = suites["cases"]["cases"]["hash"]
+            self.assertEqual(list(hash_), ["one"])
+            self.assertGreater(hash_["one"]["ns_per_op"], 0)
+            self.assertIn(
+                ("cases", "*", "two"),
+                {(s["suite"], s["case"], s["variant"]) for s in doc["skipped"]},
+            )
+        report = (self.dir / "r1" / "report.md").read_text()
+        for heading in (
+            "## Variants",
+            "## Gaps",
+            "## work",
+            "## operations",
+            "## Disagreements",
+            "## costs",
+        ):
+            self.assertIn(heading, report)
+        page = (self.dir / "r1" / "report.html").read_text()
+        self.assertNotIn("__NBENCH_DATA__", page)
+        self.assertNotIn("https://", page)
+        data = packed_data(page)
+        self.assertEqual([r["href"] for r in data["runs"]], ["./"])
+        self.assertEqual(
+            {s["name"] for s in data["suites"]} - {"cases"},
+            {"work", "same", "compile", "operations", "phases", "costs"},
+        )
+
+        # the same run again differs in nothing past its noise
+        self.nbench(
+            "run",
+            "-C",
+            str(self.config),
+            "--out",
+            str(self.dir / "r2"),
+            "--quick",
+            "-s",
+            "work|compile",
+            "--machine",
+            "other",
+            "--tag",
+            "governor=powersave",
+        )
+        code, out, _ = self.nbench(
+            "diff",
+            str(self.dir / "r1"),
+            str(self.dir / "r2"),
+            "--fail-on",
+            "regression",
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 metrics changed", out)
+        # a variant renamed: compared by --pair
+        before = json.loads((self.dir / "r1" / "results.json").read_text())
+        after = json.loads((self.dir / "r2" / "results.json").read_text())
+        after["suites"][0]["cases"]["n3"]["one"]["work"] = 4
+        from nbench.query import of_documents
+
+        q = of_documents([(None, before), (None, after)])
+        found = q.changes(1, 0)["items"]
+        self.assertEqual(
+            [(x["case"], x["metric"], x["verdict"]) for x in found],
+            [("n3", "work", "worse")],
+        )
+        # judged by chosen metrics only; a filter naming none is an error
+        self.assertEqual(q.changes(1, 0, metrics=["wo*"])["summary"]["worse"], 1)
+        self.assertEqual(q.changes(1, 0, metrics="per")["summary"]["worse"], 0)
+        with self.assertRaises(QueryError):
+            q.changes(1, 0, metrics=["nope"])
+        (self.dir / "r3").mkdir()
+        (self.dir / "r3" / "results.json").write_text(json.dumps(after))
+        for keys, failed in (("per", 0), ("per,work", 1)):
+            code, out, _ = self.nbench(
+                "diff",
+                str(self.dir / "r1"),
+                str(self.dir / "r3"),
+                "--fail-on",
+                "regression",
+                "--fail-metrics",
+                keys,
+            )
+            self.assertEqual(code, failed, out)
+        h = q.h
+        self.assertEqual(
+            [
+                (h.label(a), h.label(b))
+                for a, b in analysis.pairs(h, 0, 1, [("one", "two")])
+            ],
+            [("one", "two")],
+        )
+
+        # both runs on one page, merged into a reports directory
+
+        (self.dir / "latest").symlink_to("r2")
+        reports = self.dir / "reports"
+        code, out, _ = self.nbench(
+            "import",
+            "--dir",
+            str(reports),
+            str(self.dir / "r1"),
+            str(self.dir / "r2" / "results.json"),
+        )
+        self.assertIn("2 runs imported", out)
+        code, out, _ = self.nbench("import", "--dir", str(reports), str(self.dir))
+        self.assertIn("0 runs imported", out)
+        # every question answers as text too
+        for argv in (
+            ["runs"],
+            ["changes", "-a", "-2"],
+            ["gaps", "-r", "-2"],
+            ["case", "-s", "work", "-c", "n3"],
+            ["trend", "-s", "work", "-c", "n3"],
+            ["compare", "-s", "work", "--dim", "machine"],
+            ["explain", "-s", "work", "-c", "n3", "-a", "-2"],
+        ):
+            code, out, err = self.nbench("query", "--dir", str(reports), *argv)
+            self.assertEqual(code, 0, (argv, err))
+            self.assertTrue(out.strip(), argv)
+        page = (reports / "explorer.html").read_text()
+        data = packed_data(page)
+        self.assertEqual([r["href"] for r in data["runs"]], ["r1/", "r2/"])
+        self.assertEqual(
+            [(e["run"], e["name"], e["dims"]["machine"]) for e in data["entries"]][2:],
+            [(1, "one", "other"), (1, "two", "other")],
+        )
+        self.assertEqual(data["entries"][3]["dims"]["governor"], "powersave")
+        self.assertIn("governor", data["run_dims"])
+        self.assertNotIn("variant", data["run_dims"])
+        work = next(s for s in data["suites"] if s["name"] == "work")
+        # cases × entries, NaN where an entry has none
+        cell = {
+            (c, e): v
+            for i, v in enumerate(work["values"]["work"])
+            for c, e in [divmod(i, len(work["entries"]))]
+        }
+        n3 = work["cases"].index("n3")
+        self.assertEqual([cell[(n3, i)] for i in range(4)], [3, 6, 3, 6])
+        self.assertEqual(work["entries"], [0, 1, 2, 3])
+        reps = work["reps"]["work"]
+        self.assertEqual(
+            reps["values"][reps["offsets"][n3 * 4] : reps["offsets"][n3 * 4 + 1]],
+            [3, 3],
+        )
+        compile_ = next(s for s in data["suites"] if s["name"] == "compile")
+        self.assertNotIn("object/code_median", compile_["keys"])
+        # every entry names its reference
+        self.assertEqual([e["ref"] for e in data["entries"]], [0, 0, 2, 2])
+
+        # the same runs answered as JSON: what the agent interface gives
+        def ask(*args):
+            code, out, _ = self.nbench("query", *args, "--dir", str(reports), "--json")
+            return code, json.loads(out)
+
+        code, runs = ask("runs")
+        self.assertEqual(code, 0)
+        self.assertEqual(next(r["machine"] for r in runs["runs"]), "other")
+        self.assertEqual(runs["runs"][0]["variants"], ["one", "two"])
+        code, answer = ask("changes", "--against", "-2")
+        self.assertEqual(answer["summary"]["worse"], 0)
+        self.assertTrue(
+            answer["view"].endswith(
+                f"#run={runs['runs'][0]['id']}&vs={runs['runs'][1]['id']}"
+            )
+        )
+        code, answer = ask("case", "-s", "work", "-c", "n3")
+        self.assertEqual(
+            answer["variants"],
+            [{"name": "one", "reference": "one"}, {"name": "two", "reference": "one"}],
+        )
+        work_metric = next(m for m in answer["metrics"] if m["metric"] == "work")
+        self.assertEqual(work_metric["values"]["two"]["ratio"], 2)
+        self.assertTrue(work_metric["values"]["one"]["reference"])
+        self.assertNotIn("ratio", work_metric["values"]["one"])
+        self.assertEqual(work_metric["values"]["one"]["reps"], [3, 3])
+        self.assertEqual(list(answer["runs"]), [answer["run"]])
+        code, answer = ask("trend", "-s", "work", "-c", "n3", "-m", "work", "--quick")
+        self.assertEqual([p["value"] for p in answer["points"]], [3, 3])
+        code, answer = ask("compare", "-s", "work", "-m", "work", "--dim", "variant")
+        self.assertEqual(answer["base"], "one")
+        row = answer["rows"][0]["cells"]
+        self.assertTrue(row["one"]["base"])
+        self.assertEqual(row["two"]["ratio"], 2)
+        self.assertEqual(answer["geomean"], {"one": 1, "two": 2})
+        self.assertEqual(set(answer["runs"]), {row["one"]["run"]})
+        code, answer = ask("case", "-s", "work", "-c", "nope")
+        self.assertEqual(code, 2)
+        self.assertIn("no case 'nope' in work", answer["error"])
+
+        # and as tools of an agent: nbench mcp, its own process on stdio
+        def message(i, method, params=None):
+            return json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": i,
+                    "method": method,
+                    **({"params": params} if params else {}),
+                }
+            )
+
+        session = (
+            "\n".join(
+                [
+                    message(
+                        1,
+                        "initialize",
+                        {
+                            "protocolVersion": "2025-06-18",
+                            "capabilities": {},
+                            "clientInfo": {"name": "t", "version": "1"},
+                        },
+                    ),
+                    json.dumps(
+                        {"jsonrpc": "2.0", "method": "notifications/initialized"}
+                    ),
+                    message(2, "tools/list"),
+                    message(
+                        3,
+                        "tools/call",
+                        {"name": "case", "arguments": {"suite": "work", "case": "n3"}},
+                    ),
+                    message(
+                        4,
+                        "tools/call",
+                        {
+                            "name": "case",
+                            "arguments": {"suite": "work", "case": "nope"},
+                        },
+                    ),
+                    message(
+                        5,
+                        "tools/call",
+                        {"name": "case", "arguments": {"suite": "work"}},
+                    ),
+                    message(6, "no/such"),
+                ]
+            )
+            + "\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-m", "nbench", "mcp", "--dir", str(reports)],
+            input=session,
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            timeout=60,
+        )
+        replies = {r["id"]: r for r in map(json.loads, done.stdout.splitlines())}
+        self.assertEqual(sorted(replies), [1, 2, 3, 4, 5, 6], done.stderr)
+        self.assertEqual(replies[1]["result"]["protocolVersion"], "2025-06-18")
+        tools = {x["name"]: x for x in replies[2]["result"]["tools"]}
+        self.assertEqual(
+            sorted(tools),
+            sorted(["runs", "changes", "gaps", "case", "trend", "compare", "explain"]),
+        )
+        self.assertEqual(tools["case"]["inputSchema"]["required"], ["suite", "case"])
+        called = replies[3]["result"]
+        self.assertFalse(called["isError"])
+        self.assertEqual(
+            json.loads(called["content"][0]["text"]), called["structuredContent"]
+        )
+        self.assertEqual(called["structuredContent"]["case"], "n3")
+        self.assertTrue(replies[4]["result"]["isError"])
+        self.assertEqual(replies[5]["error"]["code"], -32602)
+        self.assertEqual(replies[6]["error"]["code"], -32601)
+
+    def test_jobs(self):
+        """Measuring for an agent: nbench mcp --allow-run starts jobs that
+        outlive it; their runs are then asked about like any other."""
+        from nbench.config import load
+        from nbench.jobs import JobError, Jobs
+        from nbench.query import Query
+
+        def wait(jobs, ident):
+            for _ in range(600):
+                job = jobs.read(ident)
+                if job["state"] != "running":
+                    return job
+                time.sleep(0.1)
+            self.fail(f"job {ident} still running: {jobs.answer(ident)}")
+
+        def message(i, method, params=None):
+            return json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": i,
+                    "method": method,
+                    **({"params": params} if params else {}),
+                }
+            )
+
+        session = (
+            "\n".join(
+                [
+                    message(
+                        1,
+                        "initialize",
+                        {
+                            "protocolVersion": "2025-06-18",
+                            "capabilities": {},
+                            "clientInfo": {"name": "t", "version": "1"},
+                        },
+                    ),
+                    message(2, "tools/list"),
+                    message(
+                        3,
+                        "tools/call",
+                        {
+                            "name": "start_run",
+                            "arguments": {"suites": "work", "quick": True},
+                        },
+                    ),
+                ]
+            )
+            + "\n"
+        )
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "nbench",
+                "mcp",
+                "-C",
+                str(self.config),
+                "--allow-run",
+            ],
+            input=session,
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            timeout=60,
+        )
+        replies = {r["id"]: r for r in map(json.loads, done.stdout.splitlines())}
+        self.assertIn("start_run", [x["name"] for x in replies[2]["result"]["tools"]])
+        started = replies[3]["result"]["structuredContent"]
+        self.assertEqual(started["kind"], "run")
+        jobs = Jobs(load(self.config))
+        job = wait(jobs, started["id"])
+        self.assertEqual(job["state"], "done", jobs.answer(job["id"]))
+        q = Query.open(self.dir / "reports")
+        self.assertEqual(q.runs()["runs"][0]["id"], job["run"])
+        self.assertEqual(q.runs()["runs"][0]["suites"], ["work"])
+
+        # an ab: each case under each variant, from its own results
+        ab = jobs.start_ab(["one=1", "two=2"], ["n3"], suites="work", repetitions=2)
+        self.assertEqual(wait(jobs, ab["id"])["state"], "done")
+        answer = jobs.job(ab["id"])
+        self.assertEqual([c["case"] for c in answer["cases"]], ["n3"])
+        work = next(m for m in answer["cases"][0]["metrics"] if m["metric"] == "work")
+        self.assertEqual(work["values"]["two"]["ratio"], 2)
+
+        # one at a time; a job stopped
+        stopped = jobs.start_run(suites="work", quick=True)
+        with self.assertRaisesRegex(JobError, "still running"):
+            jobs.start_run()
+        self.assertEqual(jobs.cancel_job(stopped["id"])["state"], "cancelled")
+        from nbench.jobs import alive
+
+        pid = jobs.read(stopped["id"])["pid"]
+        for _ in range(50):
+            if not alive(pid):
+                break
+            time.sleep(0.1)
+        self.assertFalse(alive(pid), "the cancelled job still runs")
+        self.assertEqual(
+            [j["state"] for j in jobs.jobs()["jobs"]], ["cancelled", "done", "done"]
+        )
+        with self.assertRaisesRegex(JobError, "NAME=VALUE"):
+            jobs.start_ab(["one", "two=2"], ["n3"])
+
+        # without --allow-run there is no measuring
+        done = subprocess.run(
+            [sys.executable, "-m", "nbench", "mcp", "--dir", str(self.dir / "reports")],
+            input=message(1, "tools/call", {"name": "start_run", "arguments": {}})
+            + "\n",
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            timeout=60,
+        )
+        self.assertIn("--allow-run", json.loads(done.stdout)["error"]["message"])
+
+    def test_verify_and_variants(self):
+        code, out, _ = self.nbench("list", "-C", str(self.config), "-v", "solo=3")
+        self.assertEqual(code, 0)
+        self.assertIn("work (command, 2 cases", out)
+        self.assertIn("  n3 [core]", out)
+        if os.environ.get("NBENCH_EXAMPLE"):
+            # verify rejects variant value 9: every case fails
+            self.nbench(
+                "run",
+                "-C",
+                str(self.config),
+                "-v",
+                "one=9",
+                "--out",
+                str(self.dir / "r"),
+                "-s",
+                "cases",
+                "-f",
+                "^hash$",
+                "-r",
+                "1",
+            )
+            doc = json.loads((self.dir / "r" / "results.json").read_text())
+            self.assertEqual(
+                doc["suites"][0]["cases"]["hash"]["one"], {"error": "not ok"}
+            )

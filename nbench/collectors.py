@@ -102,7 +102,8 @@ class PerfStat(Collector):
         self.preferred = events is None
         self.wanted = dict(events or PERF_EVENTS)
         self.limit = limit
-        self.events = self.groups = None
+        self.events: dict[str, str] | None = None
+        self.groups: list[dict[str, str]] = []
         self.missing, self.shared = [], set()
 
     def probe(self):
@@ -162,7 +163,7 @@ class PerfStat(Collector):
     def parse(self, stdout, stderr, returncode):
         """The counts of the events of the pass, whichever it was; an event
         counted part of the time (sharing a counter, scaled) is noted."""
-        metrics = {}
+        metrics: dict[str, float] = {}
         for key, event in (self.events or {}).items():
             counted = re.search(
                 rf"^(\d+),[^,]*,{re.escape(event)}(?=,|$)"

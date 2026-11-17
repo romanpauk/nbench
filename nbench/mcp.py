@@ -16,6 +16,7 @@ import json
 import sys
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 from .jobs import JobError, Jobs
 from .query import Query, QueryError
@@ -29,7 +30,7 @@ RUN = (
     "machine and branch), -1/-2... (from the latest), a run id or commit "
     "prefix, or branch:NAME / machine:NAME"
 )
-PARAMETERS = {
+PARAMETERS: dict[str, tuple[dict[str, Any], str]] = {
     "run": ({"type": "string"}, f"The run: {RUN}."),
     "against": ({"type": "string"}, f"The run compared with: {RUN}."),
     "suite": ({"type": "string"}, "A suite's name (runs lists them)."),

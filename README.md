@@ -435,13 +435,30 @@ they are (`rss_kb` and `peak_rss_kb` become `rss_mb` and `peak_rss_mb`).
 
 ```sh
 cmake -S . -B build && cmake --build build && ctest --test-dir build
-python3 -m unittest discover -s tests -t .
+python3 -m unittest discover -s tests
 ```
 
 `harness` builds the example with `-fno-exceptions -fno-rtti -nostdlib++` and
 strict warnings, checks its undefined symbols and counts its allocations;
 `python` runs the runner end to end on commands, a Python suite and the example,
 and checks the results packed in its pages.
+
+The development tools are pinned in `pyproject.toml` (the `dev` group; nbench
+itself needs only the standard library):
+
+```sh
+uv sync --group dev
+uv run ruff check nbench tests && uv run ruff format nbench tests   # lint, format
+uv run mypy                       # types: the core (store, model, analysis,
+                                  # query, history) annotated throughout
+uv run coverage run -m unittest discover -s tests && uv run coverage combine \
+  && uv run coverage report       # branches, nbench's own processes too; 80% at least
+uv run pre-commit install         # the same before each commit
+```
+
+`.github/workflows/ci.yml` runs all of these, the harness' test, and the
+explorer's types, tests, build (the committed page must be what the source
+builds) and browser tests.
 
 ## Inside
 

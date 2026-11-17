@@ -3,10 +3,12 @@ the aggregated cases of a suite (differences of scenarios, steady state)."""
 
 import ast
 import operator
+from collections.abc import Callable
+from typing import Any
 
 from .metrics import Metric
 
-OPERATORS = {
+OPERATORS: dict[type, Callable[..., Any]] = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,

@@ -17,18 +17,20 @@ import io
 import json
 import os
 import tarfile
+from collections.abc import Collection, Iterable
 from compression import zstd
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import store
+from .store import Document
 
 
 class HistoryError(Exception):
     """A history that cannot be read or written; the message says why."""
 
 
-def name_of(document):
+def name_of(document: Document) -> str:
     """A run's file name, without its suffix: its time, then its id."""
     meta = document["meta"]
     stamp = meta.get("stamp") or meta.get("date", "").replace(" ", "-").replace(":", "")
@@ -39,12 +41,12 @@ def name_of(document):
     return f"{stamp}-{ident[:12]}".strip("-")
 
 
-def stored(document):
+def stored(document: Document) -> bytes:
     """A run's results.json as every run is kept."""
     return json.dumps(store.kept(document), separators=(",", ":"), default=str).encode()
 
 
-def runs_of(path):
+def runs_of(path: str | Path) -> list[tuple[Path | None, Document]]:
     """(directory, document) of the runs of a run directory, a results.json
     or run file, a reports directory, a history or an archive."""
     path = Path(path)
@@ -59,7 +61,7 @@ def runs_of(path):
     return store.Store(path).runs()
 
 
-def add(sources, to):
+def add(sources: Iterable[str | Path], to: str | Path) -> list[Document]:
     """Adds the runs of sources (anything runs_of reads) that `to` (a
     history or an archive, made when there is none) has not; returns the
     documents added."""
@@ -88,13 +90,14 @@ def add(sources, to):
     return added
 
 
-def write_archive(path, documents):
+def write_archive(path: str | Path, documents: Iterable[Document]) -> None:
     """An archive of documents, written whole (atomically)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     named = sorted((name_of(d), d) for d in documents)
-    with tarfile.open(temporary, "w:zst", level=19) as archive:
+    # typeshed's open has no level for zst, which tarfile takes
+    with tarfile.open(temporary, "w:zst", level=19) as archive:  # type: ignore[call-overload]
         for name, document in named:
             data = stored(document)
             info = tarfile.TarInfo(f"{name}.json")
@@ -103,13 +106,13 @@ def write_archive(path, documents):
     temporary.replace(path)
 
 
-def write(path, data):
+def write(path: Path, data: bytes) -> None:
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_bytes(data)
     temporary.replace(path)
 
 
-def when(document):
+def when(document: Document) -> datetime | None:
     meta = document["meta"]
     for text, form in (
         (meta.get("stamp"), "%Y-%m-%d-%H%M%S"),
@@ -122,7 +125,13 @@ def when(document):
     return None
 
 
-def prune(path, days=None, keep=(), runs=None, now=None):
+def prune(
+    path: str | Path,
+    days: float | None = None,
+    keep: Collection[str] = (),
+    runs: int | None = None,
+    now: datetime | None = None,
+) -> list[Document]:
     """Leaves out of a history or an archive the runs older than `days`,
     except those of the branches in `keep`, then the oldest beyond `runs`.
     Run directories are left alone (they are a reports directory's, not a
@@ -137,8 +146,8 @@ def prune(path, days=None, keep=(), runs=None, now=None):
             d
             for _, d in found
             if d["meta"].get("branch") not in keep
-            and when(d) is not None
-            and when(d) < limit
+            and (at := when(d)) is not None
+            and at < limit
         ]
     left = [d for _, d in found if not any(d is x for x in dropped)]
     if runs is not None and len(left) > runs:

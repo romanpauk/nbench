@@ -44,3 +44,32 @@ ignore = [
 "nbench/suites.py" = ["ARG002"]
 "nbench/variants.py" = ["ARG002"]
 "nbench/derive.py" = ["ARG001"]
+
+[tool.mypy]
+python_version = "3.14"
+files = ["nbench", "tests"]
+# the tests import their shared helpers (support.py) as a top-level module
+mypy_path = "tests"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+strict_equality = true
+
+# the core every reader goes through: typed throughout
+[[tool.mypy.overrides]]
+module = ["nbench.store", "nbench.model", "nbench.analysis", "nbench.query", "nbench.history"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_any_generics = true
+warn_return_any = true
+
+[tool.coverage.run]
+branch = true
+source = ["nbench"]
+# the tests run nbench as a process too (cli, mcp, jobs): measured as well
+patch = ["subprocess"]
+parallel = true
+
+[tool.coverage.report]
+fail_under = 80
+skip_covered = true

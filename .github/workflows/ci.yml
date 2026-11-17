@@ -1,0 +1,80 @@
+# nbench's own checks: the Python package (lint, types, tests with
+# coverage), the harness (C++), and the explorer page (types, tests, build,
+# browser tests).
+
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+
+      - name: Tools
+        run: uv sync --group dev --locked
+
+      - name: Lint
+        run: |
+          uv run ruff check nbench tests
+          uv run ruff format --check nbench tests
+
+      - name: Types
+        run: uv run mypy
+
+      - name: The harness and its example
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+          ctest --test-dir build -R harness --output-on-failure
+
+      - name: Tests, with coverage
+        env:
+          NBENCH_EXAMPLE: ${{ github.workspace }}/build/nbench_example
+        run: |
+          uv run coverage run -m unittest discover -s tests
+          uv run coverage combine
+          uv run coverage report
+
+  explorer:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - name: Types and tests
+        run: npx tsc --noEmit && npm test
+
+      - name: The built page is the source's
+        run: |
+          npm run build
+          git diff --exit-code -- ../nbench/report/explorer.html
+
+      - name: Browser tests
+        run: |
+          npx playwright install --with-deps chromium-headless-shell
+          npm run e2e

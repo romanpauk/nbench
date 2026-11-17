@@ -2,6 +2,7 @@
 relative to the reference."""
 
 import re
+from typing import Any
 
 from .. import analysis
 from ..model import UNKNOWN, History
@@ -352,7 +353,7 @@ def suite_section(r, suite):
     lines = [f"## {suite['title']}\n"]
     if suite.get("description"):
         lines.append(suite["description"] + "\n")
-    groups = {}
+    groups: dict[Any, list[Any]] = {}
     for case in suite["cases"]:
         groups.setdefault(suite["groups"].get(case, ""), []).append(case)
     if len(groups) == len(suite["cases"]):
@@ -365,7 +366,7 @@ def suite_section(r, suite):
             and r.metric(k, suite)["section"] != "run"
             and not STATISTICS.search(k)
         ]
-        by_section = {}
+        by_section: dict[str, list[str]] = {}
         for key in keys:
             by_section.setdefault(r.metric(key, suite)["section"], []).append(key)
         if len(groups) > 1:
@@ -427,7 +428,7 @@ def suite_section(r, suite):
 
 
 def scaling(r, suite):
-    families = {}
+    families: dict[str, dict[int, str]] = {}
     for case in suite["cases"]:
         if "threads:" in case:
             family = re.sub(r"threads:\d+", "threads:N", case)

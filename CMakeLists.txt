@@ -47,8 +47,8 @@ if(NBENCH_BUILD_TESTS)
     $<TARGET_FILE:nbench_example> $<TARGET_FILE:nbench_empty>
     $<TARGET_FILE:nbench_alloc_count> sum/4096)
   add_test(NAME python COMMAND Python3::Interpreter -m unittest discover -s
-    ${CMAKE_CURRENT_SOURCE_DIR}/tests -p "test_*.py" -t
-    ${CMAKE_CURRENT_SOURCE_DIR})
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests -p "test_*.py"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(python PROPERTIES ENVIRONMENT
     "NBENCH_EXAMPLE=$<TARGET_FILE:nbench_example>")
 endif()

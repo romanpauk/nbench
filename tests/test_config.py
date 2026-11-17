@@ -1,0 +1,259 @@
+"""Configs: variants of git commits, collectors, parsers of every suite,
+derivations."""
+
+import contextlib
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from nbench import cli
+
+
+class Worktree(unittest.TestCase):
+    def test_commit_tree(self):
+        repo = Path(tempfile.mkdtemp(prefix="nbench-repo-"))
+        try:
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "f.txt").write_text("one\n")
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-qm", "one"], check=True)
+            (repo / "f.txt").write_text("two\n")
+            from nbench.variants import Context, worktree
+
+            with open(repo / "log", "w") as log:
+                made = worktree("HEAD")(Context(repo, repo / "cache", log), {})
+            self.assertEqual((Path(made["tree"]) / "f.txt").read_text(), "one\n")
+        finally:
+            shutil.rmtree(repo)
+
+
+class Configs(unittest.TestCase):
+    """Runs of small configs, each a project of its own."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="nbench-conf-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def run_config(self, text, *args):
+        """The results of a run of the config, and its report."""
+        config = self.dir / "nbench_conf.py"
+        config.write_text("from nbench import *\n" + textwrap.dedent(text))
+        out = self.dir / "r"
+        shutil.rmtree(out, ignore_errors=True)
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            cli.main(["run", "-C", str(config), "--out", str(out), *args])
+        doc = json.loads((out / "results.json").read_text())
+        doc["suites"] = {s["name"]: s for s in doc["suites"]}
+        return doc, (out / "report.md").read_text()
+
+    def test_parser_of_every_suite(self):
+        from nbench import Command, Native, Variant, regex
+
+        stats = regex(r"guest=(?P<guest>\d+)", stream="stderr")
+        bare, named = (
+            Variant("bare", parse=stats),
+            Variant("named", parse={"*": stats, "own": regex(r"x=(?P<y>\d+)")}),
+        )
+        out, err = "x=8\n", "guest=4\n"
+        command = Command("runs", "true")
+        own = Command("own", "true", parse=regex(r"x=(?P<x>\d+)"))
+        self.assertEqual(command.parser(bare)(out, err, 0), {"guest": 4})
+        self.assertEqual(command.parser(named)(out, err, 0), {"guest": 4})
+        # a suite's own parser stays, unless the variant names the suite
+        self.assertEqual(own.parser(bare)(out, err, 0), {"x": 8})
+        self.assertEqual(own.parser(named)(out, err, 0), {"y": 8})
+        self.assertEqual(command.parser(Variant("none"))(out, err, 0), {})
+        # so does the protocol the harness prints
+        line = '{"case": "c", "iterations": 1, "ns": 5}\n'
+        self.assertEqual(Native("n", "b").parser(bare)(line, err, 0)["ns_per_op"], 5)
+
+    def test_derive_lacking_a_key(self):
+        doc, report = self.run_config("""
+            def runner(name, value):
+                return Variant(name, parse=None if value == "silent" else
+                               regex(r"guest=(?P<guest>\\d+)"))
+
+            config = Config(
+                variant=runner, repetitions=1,
+                default_variants=lambda run: [("one", "stats"),
+                                              ("quiet", "silent")],
+                suites=[Command("runs", "echo guest=4; echo x=2",
+                                values={"n": [1, 3]},
+                                derive={"half": "guest / 2"})],
+                derive=[steady_state("runs", "1", "guest",
+                                     of={"cycles": "steady"})],
+                reports="reports", cache="cache")
+        """)
+        runs = doc["suites"]["runs"]["cases"]
+        self.assertEqual(runs["1"]["one"]["half"], 2)
+        self.assertNotIn("half", runs["1"]["quiet"])
+        self.assertEqual(
+            doc["warnings"],
+            [
+                "suite runs: no half under quiet: no run has guest",
+                "derive steady: no case of runs has cycles under one",
+                "derive steady: no case of runs has cycles, guest under quiet",
+            ],
+        )
+        self.assertIn("## Warnings", report)
+        self.assertIn("- suite runs: no half under quiet", report)
+
+    def test_perf_events_in_groups(self):
+        from unittest import mock
+
+        from nbench import collectors, perf_stat
+
+        def probe(argv, **_):
+            event = argv[argv.index("-e") + 1]
+            return subprocess.CompletedProcess(
+                argv, 129 if event == "nope:u" else 0, "", ""
+            )
+
+        events = [f"e{i}:u" for i in range(8)] + ["nope:u"]
+        with (
+            mock.patch.object(collectors.shutil, "which", return_value="/usr/bin/perf"),
+            mock.patch.object(collectors.subprocess, "run", probe),
+        ):
+            perf = perf_stat(events, limit=3)
+            self.assertEqual(perf.passes(), 3)
+            self.assertEqual(perf.argv(1)[-2:], ["e3:u,e4:u,e5:u", "--"])
+            self.assertEqual(perf.argv(2)[-2:], ["e6:u,e7:u", "--"])
+            self.assertEqual(perf.argv(3), [])
+            # a pass's counts, whichever it was; one scaled is noted
+            self.assertEqual(
+                perf.parse(
+                    "",
+                    "7,,e3:u,100,100.00,,\n"
+                    "9,,e4:u,100,60.00,,\n"
+                    "<not counted>,,e5:u,0,0.00,,\n",
+                    0,
+                ),
+                {"e3": 7, "e4": 9},
+            )
+            self.assertEqual(
+                perf.warnings(),
+                [
+                    "perf_stat: the host does not count nope:u",
+                    "perf_stat: e4:u shared a counter (counted part of the run "
+                    "and scaled): lower the limit",
+                ],
+            )
+            # the default list: the first `limit` the host counts, one pass
+            preferred = perf_stat(limit=2)
+            self.assertEqual(preferred.passes(), 1)
+            self.assertEqual(list(preferred.probe()), ["instructions", "cycles"])
+            self.assertEqual(preferred.warnings(), [])
+
+    def test_passes(self):
+        doc, _ = self.run_config("""
+            import re
+            from nbench.collectors import Collector
+
+            class Groups(Collector):
+                \"\"\"Two counts a pass, the pass's own: g0 g1, g2 g3, g4 g5.\"\"\"
+                def passes(self):
+                    return 3
+
+                def argv(self, part=0):
+                    return ["env", f"PART={part}"]
+
+                def parse(self, stdout, stderr, returncode):
+                    p = int(re.search(r"part=(\\d)", stdout).group(1))
+                    return {f"g{k}": 10 * p + k for k in (2 * p, 2 * p + 1)}
+
+            config = Config(
+                repetitions=2, default_variants=lambda run: [("one", "1")],
+                suites=[Command(
+                    "work", "echo part=$PART guest=$(( {g} + $PART * {d} )) "
+                            "wall=$PART",
+                    values=[{"g": 4, "d": 0}, {"g": 4, "d": 1}],
+                    case="d{d}", collectors=[Groups()], agree=["guest"],
+                    parse=regex(r"guest=(?P<guest>\\d+) wall=(?P<wall>\\d+)"),
+                    derive={"sum": "g0 + g5"}, primary="g0")],
+                reports="reports", cache="cache")
+        """)
+        work = doc["suites"]["work"]["cases"]
+        # every pass's group, the first pass's other keys, derived after
+        self.assertEqual(
+            {
+                k: v
+                for k, v in work["d0"]["one"].items()
+                if k[0] in "gws" and "_" not in k
+            },
+            {
+                "g0": 0,
+                "g1": 1,
+                "g2": 12,
+                "g3": 13,
+                "g4": 24,
+                "g5": 25,
+                "guest": 4,
+                "wall": 0,
+                "sum": 25,
+            },
+        )
+        self.assertEqual(work["d0"]["one"]["repetitions"], 2)
+        # passes that did not run the same work fail the run
+        self.assertEqual(
+            work["d1"]["one"]["error"], "guest is 4 in pass 1, 5 in pass 2"
+        )
+        raw = self.dir / "r" / "raw" / "work"
+        self.assertTrue((raw / "one-1.3-d0.txt").is_file())
+        rows = (self.dir / "r" / "results.csv").read_text().splitlines()
+        self.assertEqual(len(rows), 1 + 2 * 2)
+
+    def test_derivations_of_one_repetition(self):
+        doc, _ = self.run_config(
+            """
+            # the first and the second run of a case print different counts
+            RUN = ("r=$(( $(cat {out}/{suite}-{k} 2>/dev/null || echo 0) + 1 )); "
+                   "echo $r > {out}/{suite}-{k}; "
+                   "if [ $r = 1 ]; then echo n={n} cycles={c1} slots={s1} p=1; "
+                   "else echo n={n} cycles={c2} slots={s2}; fi")
+            CASES = [{"k": "base", "n": 1, "c1": 100, "s1": 50, "c2": 110,
+                      "s2": 40},
+                     {"k": "big", "n": 11, "c1": 1100, "s1": 500, "c2": 1200,
+                      "s2": 300}]
+            STATS = regex(r"n=(?P<n>\\d+) cycles=(?P<cycles>\\d+) "
+                          r"slots=(?P<slots>\\d+)(?: p=(?P<p>\\d+))?")
+
+            config = Config(
+                repetitions=2, default_variants=lambda run: [("one", "1")],
+                suites=[Command(name, RUN.replace("{suite}", name),
+                                values=CASES, case="{k}", parse=STATS,
+                                primary=primary, aggregate="best-each")
+                        for name, primary in (("each", "cycles"),
+                                              ("loose", "p"))],
+                derive=[steady_state(name, "base", "n", of=("slots",),
+                                     derive={"share": "slots / cycles"},
+                                     name=f"{name}_steady")
+                        for name in ("each", "loose")],
+                reports="reports", cache="cache")
+        """,
+            "--serial",
+        )
+        big = doc["suites"]["each"]["cases"]["big"]["one"]
+        # the suite's own: each metric's best (slots, informational: the
+        # median); the steady state: the repetition best by cycles, both of
+        # its counts
+        self.assertEqual((big["cycles"], big["slots"]), (1100, 400))
+        self.assertEqual(big["slots_per_n"], 45)
+        self.assertEqual(big["share"], 0.45)
+        self.assertEqual(
+            doc["warnings"],
+            [
+                "derive loose_steady: not every run of loose has its primary p, "
+                "so a case's metrics come from different repetitions"
+            ],
+        )

@@ -91,6 +91,7 @@ class Config:
         self.quick_repetitions, self.threshold = quick_repetitions, threshold
         self.ab_metrics = list(ab_metrics)
         self.machine = machine
+        self.path: Path | None = None  # the config file, once loaded
         self.renamed = dict(renamed or {})
         self.fail_metrics = list(fail_metrics or [])
         self.root = Path(root) if root else None
@@ -135,6 +136,8 @@ def load(path=None):
     # no __pycache__ beside the config or the project modules it imports
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("nbench_conf", path)
+    if spec is None or spec.loader is None:
+        sys.exit(f"nbench: {path} is not a Python file")
     module = importlib.util.module_from_spec(spec)
     sys.modules["nbench_conf"] = module
     spec.loader.exec_module(module)

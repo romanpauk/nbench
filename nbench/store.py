@@ -17,10 +17,18 @@ import shutil
 import statistics
 import sys
 import tarfile
+from collections.abc import Callable, Iterable
 from compression import zstd
 from pathlib import Path
+from typing import IO, TYPE_CHECKING, Any, cast
 
 from .aggregate import worse_by
+
+if TYPE_CHECKING:
+    from .model import History
+
+# a results document, or any JSON object in one
+Document = dict[str, Any]
 
 # The version of results.json that nbench writes. A change that only adds
 # (a key, a metric, a field of a definition) keeps it: readers ignore what
@@ -31,7 +39,7 @@ from .aggregate import worse_by
 SCHEMA = 1
 
 # version -> a function bringing a document of that version to the next
-STEPS = {}
+STEPS: dict[int, Callable[[Document], Document]] = {}
 
 # significant digits a value is kept with: a hundred times finer than the
 # least noise of any metric (0.1%); the digits past it are noise, which no
@@ -41,20 +49,20 @@ DIGITS = 6
 RUN_FILE = ".json.zst"
 ARCHIVE = ".tar.zst"
 
-_warned = set()
+_warned: set[str | Path] = set()
 
 
-def warn(where, text):
+def warn(where: str | Path, text: str) -> None:
     if where not in _warned:
         _warned.add(where)
         print(f"nbench: {where}: {text}", file=sys.stderr)
 
 
-def is_archive(path):
+def is_archive(path: str | Path) -> bool:
     return str(path).endswith(ARCHIVE)
 
 
-def load(path):
+def load(path: str | Path) -> Document | None:
     """The results document of a run's directory, its results.json or a run
     file (RUN.json.zst), in the current shape; None when there is none, or
     it is not a results document nbench reads (one of a newer nbench is,
@@ -71,7 +79,7 @@ def load(path):
     return parse(data, path)
 
 
-def parse(data, where):
+def parse(data: bytes, where: str | Path) -> Document | None:
     try:
         document = json.loads(data)
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -87,21 +95,23 @@ def parse(data, where):
     return upgrade(document)
 
 
-def archived(path):
+def archived(path: Path) -> list[tuple[str, Document]]:
     """(name, document) of an archive's runs."""
     found = []
     with tarfile.open(path, "r:*") as archive:
         for member in archive:
             if member.isfile() and member.name.endswith(".json"):
                 document = parse(
-                    archive.extractfile(member).read(), f"{path}:{member.name}"
+                    # a file member always has its contents
+                    cast(IO[bytes], archive.extractfile(member)).read(),
+                    f"{path}:{member.name}",
                 )
                 if document is not None:
                     found.append((member.name, document))
     return found
 
 
-def upgrade(document):
+def upgrade(document: Any) -> Document | None:
     """A document in the shape of the current schema (one place for every
     older shape a reader would otherwise special-case): each version's step
     in turn, then what the current version added since; None when it is
@@ -118,17 +128,20 @@ def upgrade(document):
     return fill(document)
 
 
-def save(path, document):
+def save(path: str | Path, document: Document) -> Document:
     """Writes a results document as nbench keeps every run: compact, each
     value to DIGITS, without what its repetitions give. Returns the
     document as a reader loads it, for whatever is made of it now (its
     reports) to be what is made of it later."""
     text = json.dumps(kept(document), separators=(",", ":"), default=str)
     Path(path).write_text(text + "\n")
-    return upgrade(json.loads(text))
+    stored = upgrade(json.loads(text))
+    if stored is None:  # what nbench writes it reads: never
+        raise ValueError(f"{path}: not a results document")
+    return stored
 
 
-def rounded(x):
+def rounded(x: Any) -> Any:
     if isinstance(x, float) and math.isfinite(x):
         return float(f"{x:.{DIGITS}g}")
     if isinstance(x, list):
@@ -138,12 +151,12 @@ def rounded(x):
     return x
 
 
-def kept(document):
+def kept(document: Document) -> Document:
     """A document as it is stored: results' values rounded, and the
     primary metric's statistics left out where its kept repetitions give
     them back (fill)."""
 
-    def result(r, primary, better):
+    def result(r: Any, primary: str, better: str | None) -> Any:
         if not isinstance(r, dict) or "error" in r:
             return r
         r = rounded(r)
@@ -179,16 +192,19 @@ def kept(document):
     return out
 
 
-def better_of(document, suite, key):
+def better_of(document: Document, suite: Document, key: str | None) -> str | None:
     d = (
         (suite.get("metrics") or {}).get(key)
         or (document.get("metrics") or {}).get(key)
         or {}
     )
-    return d.get("better", "lower")
+    better: str | None = d.get("better", "lower")
+    return better
 
 
-def of_repetitions(result, primary, better):
+def of_repetitions(
+    result: Document, primary: str | None, better: str | None
+) -> dict[str, float] | None:
     """The primary metric's median, worst, spread and noise (as aggregate
     gives them) from its every repetition, kept best first; None when they
     are not all kept."""
@@ -204,7 +220,7 @@ def of_repetitions(result, primary, better):
     }
 
 
-def fill(document):
+def fill(document: Document) -> Document:
     """What a document of the current version may lack, having been written
     before it was added."""
     meta = document.setdefault("meta", {})
@@ -234,7 +250,7 @@ def fill(document):
     return document
 
 
-def definitions(stored):
+def definitions(stored: dict[str, Document]) -> dict[str, Document]:
     """Metric definitions with the fields added since they were written: a
     default's min_events, and whether a unit is per operation ("/op", or
     "per OPERATION" once a suite named its operation)."""
@@ -255,7 +271,7 @@ def definitions(stored):
     return out
 
 
-def key_of(document):
+def key_of(document: Document) -> str:
     """What makes a run itself, wherever it was copied to: its id, else
     (an nbench that gave runs none) what it says of itself."""
     return document["meta"].get("id") or json.dumps(
@@ -267,11 +283,11 @@ class Store:
     """A reports directory, a history or an archive: its runs, oldest
     first."""
 
-    def __init__(self, directory):
+    def __init__(self, directory: str | Path) -> None:
         self.directory = Path(directory)
         self.archive = is_archive(self.directory)
 
-    def files(self):
+    def files(self) -> list[Path]:
         """The files runs are read from."""
         if self.archive:
             return [self.directory] if self.directory.is_file() else []
@@ -283,17 +299,18 @@ class Store:
         )
         return found + sorted(self.directory.glob("*" + RUN_FILE))
 
-    def signature(self):
+    def signature(self) -> list[tuple[str, int]]:
         """What changes when its runs do (a reader reloads on it)."""
         return [(str(p), p.stat().st_mtime_ns) for p in self.files()]
 
-    def runs(self, limit=None):
+    def runs(self, limit: int | None = None) -> list[tuple[Path | None, Document]]:
         """(directory, document) of every run, oldest first: the directory
         of a run directory, None of a run file or an archive's run. A run
         there twice (by its id) is there once, a run directory before a
         run file; links (latest) are skipped."""
         # (directory, document, name): a run directory's or file's name
         # orders runs of the same second
+        candidates: list[tuple[Path | None, Document, str]]
         if self.archive:
             candidates = [
                 (None, d, name)
@@ -324,47 +341,54 @@ class Store:
                 r[2],
             )
         )
-        found = [(directory, document) for directory, document, _ in found]
-        return found[-limit:] if limit else found
+        pairs = [(directory, document) for directory, document, _ in found]
+        return pairs[-limit:] if limit else pairs
 
-    def history(self, limit=None):
+    def history(self, limit: int | None = None) -> History:
         """The runs as one model (model.History)."""
         from .model import History
 
         return History.of(self.runs(limit))
 
-    def import_runs(self, paths):
-        """Copies runs in: a run's directory or its results.json, or a
-        reports directory of runs (another machine's, a CI artifact's). A
-        run already here (by its id) is left out. Returns the directories
-        made."""
+    def import_runs(self, paths: Iterable[str | Path]) -> list[Path]:
+        """Copies runs in: a run's directory or its results.json, a run
+        file, a reports directory, a history or an archive (another
+        machine's, a CI artifact's); a run from a file gets a directory of
+        its own. A run already here (by its id) is left out. Returns the
+        directories made."""
+        from .history import name_of
+
         self.directory.mkdir(parents=True, exist_ok=True)
         have = {key_of(d) for _, d in self.runs()}
         made = []
         for path in map(Path, paths):
-            if path.is_file():
-                sources = [path.parent]
-            elif (path / "results.json").exists():
-                sources = [path]
+            found: list[tuple[Path | None, Document]]
+            if path.name == "results.json" or (path / "results.json").exists():
+                directory = path.parent if path.is_file() else path
+                document = load(directory)
+                found = [(directory, document)] if document is not None else []
+            elif path.is_file() and not is_archive(path):
+                document = load(path)
+                found = [(None, document)] if document is not None else []
             else:
-                sources = [p for p, _ in Store(path).runs()]
-            for source in sources:
-                document = load(source)
-                if document is None:
-                    continue
-                key = document["meta"].get("id") or source.name
+                found = Store(path).runs()
+            for source, document in found:
+                key = key_of(document)
                 if key in have:
                     continue
-                target = self.directory / source.name
+                name = source.name if source else name_of(document)
+                target = self.directory / name
                 if target.exists():
-                    target = self.directory / (
-                        f"{source.name}-{document['meta'].get('machine', 'imported')}"
-                    )
+                    machine = document["meta"].get("machine", "imported")
+                    target = self.directory / f"{name}-{machine}"
                 n = 2
                 while target.exists():
-                    target = self.directory / f"{source.name}-{n}"
+                    target = self.directory / f"{name}-{n}"
                     n += 1
-                shutil.copytree(source, target, symlinks=True)
+                if source:
+                    shutil.copytree(source, target, symlinks=True)
+                else:
+                    target.mkdir()
                 # in the form every run is kept in
                 save(target / "results.json", document)
                 have.add(key)

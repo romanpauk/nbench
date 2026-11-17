@@ -13,15 +13,28 @@ config = Config(
     # -v NAME=DIR: {build} is DIR; git:REF and cmake:OPTIONS build with this
     build=[cmake(targets=["nbench_example"])],
     suites=[
-        Native("work", "{build}/nbench_example", title="Work",
-               include="^(hash|sum|parallel|own)",
-               params=r"^(?P<workload>[a-z]+)(?:/(?P<words>\d+))?",
-               quick=["hash", "sum/4096", "parallel/threads:2"],
-               metrics=[Metric("words_read", "Words read", "per op",
-                               better=None, section="cache")]),
+        Native(
+            "work",
+            "{build}/nbench_example",
+            title="Work",
+            include="^(hash|sum|parallel|own)",
+            params=r"^(?P<workload>[a-z]+)(?:/(?P<words>\d+))?",
+            quick=["hash", "sum/4096", "parallel/threads:2"],
+            metrics=[
+                Metric(
+                    "words_read", "Words read", "per op", better=None, section="cache"
+                )
+            ],
+        ),
         # latency: the whole loop per call, and latency/mix: one call's
         # percentiles (p50_ns ... max_ns), a case of its own
-        Native("latency", "{build}/nbench_example", title="Latency",
-               include="^latency$", min_time="0.5s", primary="p99_ns"),
+        Native(
+            "latency",
+            "{build}/nbench_example",
+            title="Latency",
+            include="^latency$",
+            min_time="0.5s",
+            primary="p99_ns",
+        ),
     ],
 )

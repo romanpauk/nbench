@@ -4,7 +4,7 @@ requires the page's own analysis (web/src/analysis) to compute too.
 
     python3 tests/vectors.py        writes web/test/vectors.json
 
-tests/test_nbench.py checks that the file is what this writes, so a rule
+tests/test_analysis.py checks that the file is what this writes, so a rule
 changed on one side and not the other fails a test."""
 
 import json
@@ -70,7 +70,7 @@ def of(h, data):
             )
     for v in out["changes"][:EXPLAINED]:
         s = h.suite(v["suite"])
-        x = analysis.explain(
+        why = analysis.explain(
             h, s, s.index(v["case"]), v["before"], v["entry"], v["key"]
         )
         out["explain"].append(
@@ -80,11 +80,11 @@ def of(h, data):
                 "before": v["before"],
                 "after": v["entry"],
                 "key": v["key"],
-                "past": x.past,
-                "real": x.real,
-                "cause": x.cause,
-                "repetitions": x.repetitions,
-                "lines": x.lines,
+                "past": why.past,
+                "real": why.real,
+                "cause": why.cause,
+                "repetitions": why.repetitions,
+                "lines": why.lines,
             }
         )
     for s in h.suites:
