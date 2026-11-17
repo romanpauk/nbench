@@ -103,17 +103,37 @@ class Suite:
     kind = "suite"
     default_primary = "ns_per_op"
 
-    def __init__(self, name, *, title=None, description="", group=None,
-                 alone=None, placement=None, min_time=None, quick=None,
-                 repetitions=None, agree=(), derive=None, variants=None,
-                 requires=None, collectors=(), parse=None, primary=None,
-                 aggregate="best-run", env=None, exit_codes=(0,),
-                 include=None, params=None, metrics=(), operation=None):
+    def __init__(
+        self,
+        name,
+        *,
+        title=None,
+        description="",
+        group=None,
+        alone=None,
+        placement=None,
+        min_time=None,
+        quick=None,
+        repetitions=None,
+        agree=(),
+        derive=None,
+        variants=None,
+        requires=None,
+        collectors=(),
+        parse=None,
+        primary=None,
+        aggregate="best-run",
+        env=None,
+        exit_codes=(0,),
+        include=None,
+        params=None,
+        metrics=(),
+        operation=None,
+    ):
         if "/" in name:
             raise ValueError(f"suite {name}: no / in a suite name")
         if aggregate not in ("best-run", "best-each"):
-            raise ValueError(f"suite {name}: aggregate is best-run or "
-                             "best-each")
+            raise ValueError(f"suite {name}: aggregate is best-run or best-each")
         self.name, self.title = name, title or name
         self.description = description
         self.group = group or default_group
@@ -127,11 +147,9 @@ class Suite:
         self.primary = primary or self.default_primary
         self.aggregate = aggregate
         self.env = dict(env or {})
-        self.exit_codes = (None if exit_codes is None
-                           else frozenset(exit_codes))
+        self.exit_codes = None if exit_codes is None else frozenset(exit_codes)
         self.include = re.compile(include) if include else None
-        self.params = (re.compile(params) if isinstance(params, str)
-                       else params)
+        self.params = re.compile(params) if isinstance(params, str) else params
         self.metrics = list(metrics)
         self.operation = operation
         for collector in self.collectors:
@@ -150,8 +168,9 @@ class Suite:
         elif self.params is not None:
             match = self.params.search(name)
             if match:
-                found.update({k: v for k, v in match.groupdict().items()
-                              if v is not None})
+                found.update(
+                    {k: v for k, v in match.groupdict().items() if v is not None}
+                )
         found.update(given or {})
         return {k: str(v) for k, v in found.items()}
 
@@ -172,8 +191,7 @@ class Suite:
     def min_time_of(self, case, quick, default):
         spec = self.min_time
         if isinstance(spec, dict):
-            spec = next((v for k, v in spec.items()
-                         if re.search(k, case.name)), None)
+            spec = next((v for k, v in spec.items() if re.search(k, case.name)), None)
         if spec is None:
             return seconds(default)
         if isinstance(spec, tuple):
@@ -194,10 +212,13 @@ class Suite:
         parse, or the protocol its programs print), else the variant's
         parser of every suite, else one that checks the exit status."""
         own = self.parse or (self.default_parse if self.protocol else None)
-        chosen = (variant.parse.get(self.name) or own or
-                  variant.parse.get("*") or self.default_parse)
-        combined = parsers.combine([chosen] +
-                                   [c.parse for c in self.collectors])
+        chosen = (
+            variant.parse.get(self.name)
+            or own
+            or variant.parse.get("*")
+            or self.default_parse
+        )
+        combined = parsers.combine([chosen] + [c.parse for c in self.collectors])
         codes = self.exit_codes
         if codes == frozenset({0}):
             return combined
@@ -248,19 +269,31 @@ class Native(Suite):
 
     def list_cases(self, run, variant):
         binary = run.expand(self.binary, variant)
-        listed = subprocess.run([binary, "--list"], env=run.env(variant, self),
-                                capture_output=True, text=True)
+        listed = subprocess.run(
+            [binary, "--list"],
+            env=run.env(variant, self),
+            capture_output=True,
+            text=True,
+        )
         if listed.returncode != 0:
-            raise RuntimeError(f"{binary} --list: " +
-                               parsers.failure(listed.stderr,
-                                               listed.returncode))
+            raise RuntimeError(
+                f"{binary} --list: " + parsers.failure(listed.stderr, listed.returncode)
+            )
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
 
     def argv(self, case, variant, run, part=0):
         ns = int(self.min_time_of(case, run.quick, run.min_time) * 1e9)
-        return self.wrap([run.expand(self.binary, variant), "--run",
-                          case.name, "--min-time-ns", str(ns)] +
-                         [run.expand(a, variant) for a in self.args], part)
+        return self.wrap(
+            [
+                run.expand(self.binary, variant),
+                "--run",
+                case.name,
+                "--min-time-ns",
+                str(ns),
+            ]
+            + [run.expand(a, variant) for a in self.args],
+            part,
+        )
 
 
 class GoogleBenchmark(Suite):
@@ -276,22 +309,31 @@ class GoogleBenchmark(Suite):
 
     def list_cases(self, run, variant):
         binary = run.expand(self.binary, variant)
-        listed = subprocess.run([binary, "--benchmark_list_tests"],
-                                env=run.env(variant, self),
-                                capture_output=True, text=True)
+        listed = subprocess.run(
+            [binary, "--benchmark_list_tests"],
+            env=run.env(variant, self),
+            capture_output=True,
+            text=True,
+        )
         if listed.returncode != 0:
-            raise RuntimeError(f"{binary} --benchmark_list_tests: " +
-                               parsers.failure(listed.stderr,
-                                               listed.returncode))
+            raise RuntimeError(
+                f"{binary} --benchmark_list_tests: "
+                + parsers.failure(listed.stderr, listed.returncode)
+            )
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
 
     def argv(self, case, variant, run, part=0):
         time_s = self.min_time_of(case, run.quick, run.min_time)
-        return self.wrap([run.expand(self.binary, variant),
-                          f"--benchmark_filter=^{posix_escape(case.name)}$",
-                          "--benchmark_format=json",
-                          f"--benchmark_min_time={time_s:g}s"] +
-                         [run.expand(a, variant) for a in self.args], part)
+        return self.wrap(
+            [
+                run.expand(self.binary, variant),
+                f"--benchmark_filter=^{posix_escape(case.name)}$",
+                "--benchmark_format=json",
+                f"--benchmark_min_time={time_s:g}s",
+            ]
+            + [run.expand(a, variant) for a in self.args],
+            part,
+        )
 
 
 class Command(Suite):
@@ -314,8 +356,18 @@ class Command(Suite):
     kind = "command"
     default_primary = "wall_s"
 
-    def __init__(self, name, run, *, values=None, quick_values=None,
-                 case=None, threads=1, discard_output=False, **options):
+    def __init__(
+        self,
+        name,
+        run,
+        *,
+        values=None,
+        quick_values=None,
+        case=None,
+        threads=1,
+        discard_output=False,
+        **options,
+    ):
         super().__init__(name, **options)
         self.run = run
         self.grid = values if isinstance(values, list) else dict(values or {})
@@ -332,30 +384,34 @@ class Command(Suite):
         if isinstance(self.run, dict):
             cases = []
             for title, spec in self.run.items():
-                template, *needs = (spec if isinstance(spec, tuple)
-                                    else (spec,))
+                template, *needs = spec if isinstance(spec, tuple) else (spec,)
                 missing = [t for t in needs if not shutil.which(t)]
                 if missing:
-                    run.skip(self.name, title, variant,
-                             f"{missing[0]} is not installed")
+                    run.skip(
+                        self.name, title, variant, f"{missing[0]} is not installed"
+                    )
                     continue
-                cases.append(Case(title, self.threads_value({}),
-                                  template=template))
+                cases.append(Case(title, self.threads_value({}), template=template))
             return cases
-        params = (self.quick_grid if run.quick and self.quick_grid
-                  else self.grid)
+        params = self.quick_grid if run.quick and self.quick_grid else self.grid
         if isinstance(params, list):
             bindings = [{n: str(v) for n, v in b.items()} for b in params]
         else:
             names = list(params)
-            bindings = [{n: str(v) for n, v in zip(names, values)} for values
-                        in itertools.product(*(params[n] for n in names))]
+            bindings = [
+                {n: str(v) for n, v in zip(names, values, strict=True)}
+                for values in itertools.product(*(params[n] for n in names))
+            ]
         cases = []
         for bound in bindings:
-            name = (expand(self.case, bound) if self.case else
-                    "/".join(bound.values()) or self.name)
-            cases.append(Case(name, self.threads_value(bound),
-                              template=self.run, params=bound))
+            name = (
+                expand(self.case, bound)
+                if self.case
+                else "/".join(bound.values()) or self.name
+            )
+            cases.append(
+                Case(name, self.threads_value(bound), template=self.run, params=bound)
+            )
         return cases
 
     def threads_value(self, bound):
@@ -373,9 +429,12 @@ def Programs(name, programs, *, collectors=None, **options):
     perf stat, its output discarded; wall time ranks them."""
     options.setdefault("placement", "alone")
     options.setdefault("discard_output", True)
-    return Command(name, dict(programs),
-                   collectors=collectors if collectors is not None
-                   else [time(), perf_stat()], **options)
+    return Command(
+        name,
+        dict(programs),
+        collectors=collectors if collectors is not None else [time(), perf_stat()],
+        **options,
+    )
 
 
 class Python(Suite):
@@ -400,8 +459,7 @@ class Python(Suite):
         self.cases_of, self.measure, self.jobs = cases, measure, jobs
 
     def list_cases(self, run, variant):
-        names = (self.cases_of(variant) if callable(self.cases_of)
-                 else self.cases_of)
+        names = self.cases_of(variant) if callable(self.cases_of) else self.cases_of
         if isinstance(names, dict):
             return [Case(str(n), params=p) for n, p in names.items()]
         return [Case(str(n)) for n in names]
@@ -416,5 +474,15 @@ def flatten(value, path=()):
         yield "/".join(path), value
 
 
-__all__ = ["Suite", "Native", "GoogleBenchmark", "Command", "Programs",
-           "Python", "Case", "Missing", "seconds", "flatten"]
+__all__ = [
+    "Case",
+    "Command",
+    "GoogleBenchmark",
+    "Missing",
+    "Native",
+    "Programs",
+    "Python",
+    "Suite",
+    "flatten",
+    "seconds",
+]

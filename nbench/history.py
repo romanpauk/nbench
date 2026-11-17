@@ -4,9 +4,10 @@ them; README, CI).
     a history    a directory of run files, RUN.json.zst each: a run's
                  results.json alone, kept small (store.kept); run
                  directories may sit beside them
-    an archive   a history in one file, HISTORY.tar.zst: a CI artifact. Its runs are compressed as one stream, which
-                 shares what runs repeat (keys, cases, variants): about
-                 half the size of the run files.
+    an archive   a history in one file, HISTORY.tar.zst: a CI artifact.
+                 Its runs are compressed as one stream, which shares what
+                 runs repeat (keys, cases, variants): about half the size
+                 of the run files.
 
 Runs are known by their ids, so adding a run twice, or merging histories
 that share runs, keeps each once."""
@@ -30,18 +31,17 @@ class HistoryError(Exception):
 def name_of(document):
     """A run's file name, without its suffix: its time, then its id."""
     meta = document["meta"]
-    stamp = meta.get("stamp") or meta.get("date", "").replace(
-        " ", "-").replace(":", "")
+    stamp = meta.get("stamp") or meta.get("date", "").replace(" ", "-").replace(":", "")
     # a run of an nbench that gave runs no id: a hash of what it is
-    ident = meta.get("id") or hashlib.sha256(
-        store.key_of(None, document).encode()).hexdigest()
+    ident = (
+        meta.get("id") or hashlib.sha256(store.key_of(document).encode()).hexdigest()
+    )
     return f"{stamp}-{ident[:12]}".strip("-")
 
 
 def stored(document):
     """A run's results.json as every run is kept."""
-    return json.dumps(store.kept(document), separators=(",", ":"),
-                      default=str).encode()
+    return json.dumps(store.kept(document), separators=(",", ":"), default=str).encode()
 
 
 def runs_of(path):
@@ -67,11 +67,11 @@ def add(sources, to):
     if ".tar" in to.name and not store.is_archive(to):
         raise HistoryError(f"{to}: an archive is {store.ARCHIVE}")
     existing = store.Store(to).runs() if to.exists() else []
-    have = {store.key_of(d, doc) for d, doc in existing}
+    have = {store.key_of(doc) for _, doc in existing}
     added = []
     for source in sources:
-        for directory, document in runs_of(source):
-            key = store.key_of(directory, document)
+        for _, document in runs_of(source):
+            key = store.key_of(document)
             if key not in have:
                 have.add(key)
                 added.append(document)
@@ -81,8 +81,10 @@ def add(sources, to):
     else:
         to.mkdir(parents=True, exist_ok=True)
         for document in added:
-            write(to / (name_of(document) + store.RUN_FILE),
-                  zstd.compress(stored(document), 19))
+            write(
+                to / (name_of(document) + store.RUN_FILE),
+                zstd.compress(stored(document), 19),
+            )
     return added
 
 
@@ -109,8 +111,10 @@ def write(path, data):
 
 def when(document):
     meta = document["meta"]
-    for text, form in ((meta.get("stamp"), "%Y-%m-%d-%H%M%S"),
-                       (meta.get("date"), "%Y-%m-%d %H:%M")):
+    for text, form in (
+        (meta.get("stamp"), "%Y-%m-%d-%H%M%S"),
+        (meta.get("date"), "%Y-%m-%d %H:%M"),
+    ):
         try:
             return datetime.strptime(text or "", form)
         except ValueError:
@@ -129,24 +133,29 @@ def prune(path, days=None, keep=(), runs=None, now=None):
     dropped = []
     if days is not None:
         limit = now - timedelta(days=days)
-        dropped = [d for _, d in found if d["meta"].get("branch") not in keep
-                   and when(d) is not None and when(d) < limit]
+        dropped = [
+            d
+            for _, d in found
+            if d["meta"].get("branch") not in keep
+            and when(d) is not None
+            and when(d) < limit
+        ]
     left = [d for _, d in found if not any(d is x for x in dropped)]
     if runs is not None and len(left) > runs:
-        dropped += left[:len(left) - runs]
-        left = left[len(left) - runs:]
+        dropped += left[: len(left) - runs]
+        left = left[len(left) - runs :]
     if not dropped:
         return []
     if store.is_archive(path):
         write_archive(path, left)
         return dropped
-    gone = {store.key_of(None, d) for d in dropped}
+    gone = {store.key_of(d) for d in dropped}
     removed = []
     for file in store.Store(path).files():
         if file.name == "results.json":
             continue
         document = store.load(file)
-        if document is not None and store.key_of(None, document) in gone:
+        if document is not None and store.key_of(document) in gone:
             os.remove(file)
             removed.append(document)
     return removed

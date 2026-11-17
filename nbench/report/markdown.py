@@ -16,8 +16,9 @@ def fmt(value, digits=3):
         return value
     if value == 0:
         return "0"
-    if isinstance(value, int) or (isinstance(value, float) and
-                                  value.is_integer() and abs(value) < 1e15):
+    if isinstance(value, int) or (
+        isinstance(value, float) and value.is_integer() and abs(value) < 1e15
+    ):
         return f"{int(value):,}" if abs(value) >= 1000 else str(int(value))
     magnitude = abs(value)
     if magnitude >= 1000:
@@ -42,9 +43,10 @@ def rel(value, base):
 def table(header, rows, text=1):
     """A markdown table; the first `text` columns left-aligned, the rest
     numbers."""
-    lines = ["| " + " | ".join(header) + " |",
-             "|" + "|".join("---" if i < text else "---:"
-                            for i in range(len(header))) + "|"]
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "|" + "|".join("---" if i < text else "---:" for i in range(len(header))) + "|",
+    ]
     lines += ["| " + " | ".join(row) + " |" for row in rows]
     return "\n".join(lines) + "\n"
 
@@ -59,8 +61,9 @@ class Reading:
         self.metrics = document["metrics"]
         self.variants = self.meta["variant_order"]
         self.info = self.meta["variants"]
-        self.threshold = (self.meta.get("threshold", 0.03)
-                          if threshold is None else threshold)
+        self.threshold = (
+            self.meta.get("threshold", 0.03) if threshold is None else threshold
+        )
         self.history = History.of([(None, document)])
 
     def metric(self, key, suite=None):
@@ -86,19 +89,30 @@ class Reading:
 
     def peers(self, reference):
         e = self.history.entry_in(0, reference)
-        return [] if e is None else [self.history.label(p)
-                                     for p in self.history.peers(e)]
+        return (
+            [] if e is None else [self.history.label(p) for p in self.history.peers(e)]
+        )
 
     def keys(self, suite, cases=None):
         """The metric keys of a suite's cases, by section and definition."""
-        found = {k for case, by_variant in suite["cases"].items()
-                 if cases is None or case in cases
-                 for result in by_variant.values() for k in result
-                 if k not in ("error", "reps")}
-        return sorted(found, key=lambda k: (
-            SECTIONS_ORDER.index(self.metric(k, suite)["section"])
-            if self.metric(k, suite)["section"] in SECTIONS_ORDER else 99,
-            self.metric(k, suite).get("order", 0), k))
+        found = {
+            k
+            for case, by_variant in suite["cases"].items()
+            if cases is None or case in cases
+            for result in by_variant.values()
+            for k in result
+            if k not in ("error", "reps")
+        }
+        return sorted(
+            found,
+            key=lambda k: (
+                SECTIONS_ORDER.index(self.metric(k, suite)["section"])
+                if self.metric(k, suite)["section"] in SECTIONS_ORDER
+                else 99,
+                self.metric(k, suite).get("order", 0),
+                k,
+            ),
+        )
 
     def gaps(self):
         """analysis.gaps of the run, at this reading's threshold."""
@@ -119,8 +133,11 @@ def render(document, threshold=None):
     project = meta.get("project", "")
     lines = [f"# {project} bench — {meta['date']}\n"]
     single = len(names) == 1
-    commit = (f"Commit `{meta['commit']}`{' (dirty)' if meta['dirty'] else ''}"
-              ", " if meta["commit"] else "")
+    commit = (
+        f"Commit `{meta['commit']}`{' (dirty)' if meta['dirty'] else ''}, "
+        if meta["commit"]
+        else ""
+    )
     lines.append(
         f"{commit}{meta['cpu']}, kernel {meta['kernel']}, CPUs {meta['cpus']}. "
         f"{meta['repetitions']} repetitions, minimum time "
@@ -128,19 +145,35 @@ def render(document, threshold=None):
         f"{'one at a time' if meta.get('serial') else 'side by side'}, "
         "every case in a fresh process for each variant, address "
         "randomization off, variant order rotated. Every number comes from "
-        "the best repetition." +
-        ("" if single else
-         f" The reference is **{meta['reference']}**: its column is "
-         "absolute and every other value is relative to it for the same row "
-         "and measure (2 is twice its value, whichever way is better). "
-         "results.json holds the absolute values.") + "\n")
+        "the best repetition."
+        + (
+            ""
+            if single
+            else f" The reference is **{meta['reference']}**: its column is "
+            "absolute and every other value is relative to it for the same row "
+            "and measure (2 is twice its value, whichever way is better). "
+            "results.json holds the absolute values."
+        )
+        + "\n"
+    )
     lines.append("## Variants\n")
-    lines.append(table(
-        ["name", "artifact", "package", "sha256", "values"],
-        [[n, f"`{r.info[n]['artifact']}`" if r.info[n]["artifact"] else "–",
-          r.info[n]["package"] or "–", r.info[n]["sha256"][:12] or "–",
-          ", ".join(f"{k}=`{v}`" for k, v in r.info[n]["values"].items())
-          or "–"] for n in names], text=5))
+    lines.append(
+        table(
+            ["name", "artifact", "package", "sha256", "values"],
+            [
+                [
+                    n,
+                    f"`{r.info[n]['artifact']}`" if r.info[n]["artifact"] else "–",
+                    r.info[n]["package"] or "–",
+                    r.info[n]["sha256"][:12] or "–",
+                    ", ".join(f"{k}=`{v}`" for k, v in r.info[n]["values"].items())
+                    or "–",
+                ]
+                for n in names
+            ],
+            text=5,
+        )
+    )
 
     suites = document["suites"]
     summary = []
@@ -149,57 +182,93 @@ def render(document, threshold=None):
         better = r.metric(primary, suite)["better"] if primary else None
         if not better or single:
             continue
-        wins, counted = {n: 0 for n in names}, 0
+        wins, counted = dict.fromkeys(names, 0), 0
         for by_variant in suite["cases"].values():
-            values = [(by_variant[n][primary], n) for n in names
-                      if primary in by_variant.get(n, {})]
+            values = [
+                (by_variant[n][primary], n)
+                for n in names
+                if primary in by_variant.get(n, {})
+            ]
             if len(values) > 1:
                 best = min(values) if better == "lower" else max(values)
                 wins[best[1]] += 1
                 counted += 1
         if counted:
-            summary.append(f"- **{suite['title']}**: best by "
-                           f"{r.label(primary, suite)} in {counted} cases: " +
-                           ", ".join(f"{n} {wins[n]}" for n in names))
+            summary.append(
+                f"- **{suite['title']}**: best by "
+                f"{r.label(primary, suite)} in {counted} cases: "
+                + ", ".join(f"{n} {wins[n]}" for n in names)
+            )
     if summary:
         lines.append("## Summary\n")
         lines.append("\n".join(summary) + "\n")
 
     if not single:
         all_gaps = r.gaps()
-        lines.append(f"## Gaps: {len(all_gaps)} cases where the reference "
-                     "is behind\n")
+        lines.append(f"## Gaps: {len(all_gaps)} cases where the reference is behind\n")
         lines.append(
             "The reference's best repetition worse than the best other "
             f"variant's by more than {r.threshold:.0%} and more than its own "
             "median is from its best. The counters listed are those where "
-            "the reference spends noticeably more per operation.\n")
+            "the reference spends noticeably more per operation.\n"
+        )
         if all_gaps:
-            lines.append(table(
-                ["suite", "case", "reference", "value", "best other",
-                 "value", "ratio", "where the reference spends more"],
-                [[g.suite.name, f"`{g.suite.cases[g.case]}`",
-                  r.history.label(g.ref), fmt(g.ours),
-                  r.history.label(g.who), fmt(g.theirs),
-                  "∞" if g.ratio == float("inf") else f"{g.ratio:.2f}",
-                  "; ".join(f"{k} {fmt(a)} vs {fmt(b)}"
-                            for k, a, b in g.counters)
-                  or "no counter stands out"]
-                 for g in all_gaps], text=3))
+            lines.append(
+                table(
+                    [
+                        "suite",
+                        "case",
+                        "reference",
+                        "value",
+                        "best other",
+                        "value",
+                        "ratio",
+                        "where the reference spends more",
+                    ],
+                    [
+                        [
+                            g.suite.name,
+                            f"`{g.suite.cases[g.case]}`",
+                            r.history.label(g.ref),
+                            fmt(g.ours),
+                            r.history.label(g.who),
+                            fmt(g.theirs),
+                            "∞" if g.ratio == float("inf") else f"{g.ratio:.2f}",
+                            "; ".join(
+                                f"{k} {fmt(a)} vs {fmt(b)}" for k, a, b in g.counters
+                            )
+                            or "no counter stands out",
+                        ]
+                        for g in all_gaps
+                    ],
+                    text=3,
+                )
+            )
 
     for suite in suites:
         lines += suite_section(r, suite)
 
     if document.get("disagreements"):
         lines.append("## Disagreements\n")
-        lines.append("Values every run of a case must agree on, that "
-                     "differ:\n")
-        lines.append(table(
-            ["suite", "case", "key", "values"],
-            [[d["suite"], f"`{d['case']}`", d["key"],
-              "; ".join(f"{v}: {', '.join(fmt(x) for x in xs)}"
-                        for v, xs in d["values"].items())]
-             for d in document["disagreements"]], text=4))
+        lines.append("Values every run of a case must agree on, that differ:\n")
+        lines.append(
+            table(
+                ["suite", "case", "key", "values"],
+                [
+                    [
+                        d["suite"],
+                        f"`{d['case']}`",
+                        d["key"],
+                        "; ".join(
+                            f"{v}: {', '.join(fmt(x) for x in xs)}"
+                            for v, xs in d["values"].items()
+                        ),
+                    ]
+                    for d in document["disagreements"]
+                ],
+                text=4,
+            )
+        )
     if document.get("warnings"):
         lines.append("## Warnings\n")
         lines += [f"- {w}" for w in document["warnings"]] + [""]
@@ -214,23 +283,49 @@ def render(document, threshold=None):
     if noisy:
         lines.append("## Noisy cases\n")
         lines.append("Best and worst repetition more than 10% apart:\n")
-        lines.append(table(["suite", "case", "variant", "spread"],
-                           [[s, f"`{c}`", n, f"{x:.0%}"] for x, s, c, n in
-                            sorted(noisy, reverse=True)], text=3))
-    errors = [(s["name"], c, n, result["error"]) for s in suites
-              for c, by_variant in s["cases"].items()
-              for n, result in by_variant.items() if "error" in result]
+        lines.append(
+            table(
+                ["suite", "case", "variant", "spread"],
+                [
+                    [s, f"`{c}`", n, f"{x:.0%}"]
+                    for x, s, c, n in sorted(noisy, reverse=True)
+                ],
+                text=3,
+            )
+        )
+    errors = [
+        (s["name"], c, n, result["error"])
+        for s in suites
+        for c, by_variant in s["cases"].items()
+        for n, result in by_variant.items()
+        if "error" in result
+    ]
     if errors:
         lines.append("## Failures\n")
-        lines.append(table(["suite", "case", "variant", "error"],
-                           [[s, f"`{c}`", n, str(e).replace("|", "\\|")]
-                            for s, c, n, e in errors], text=4))
+        lines.append(
+            table(
+                ["suite", "case", "variant", "error"],
+                [[s, f"`{c}`", n, str(e).replace("|", "\\|")] for s, c, n, e in errors],
+                text=4,
+            )
+        )
     if document.get("skipped"):
         lines.append("## Skipped\n")
-        lines.append(table(["suite", "case", "variant", "reason"],
-                           [[k["suite"], f"`{k['case']}`", k["variant"] or "–",
-                             str(k["reason"]).replace("|", "\\|")]
-                            for k in document["skipped"]], text=4))
+        lines.append(
+            table(
+                ["suite", "case", "variant", "reason"],
+                [
+                    [
+                        k["suite"],
+                        f"`{k['case']}`",
+                        k["variant"] or "–",
+                        str(k["reason"]).replace("|", "\\|"),
+                    ]
+                    for k in document["skipped"]
+                ],
+                text=4,
+            )
+        )
     return "\n".join(lines)
 
 
@@ -263,13 +358,16 @@ def suite_section(r, suite):
     if len(groups) == len(suite["cases"]):
         groups = {"": list(suite["cases"])}  # a group per case is no grouping
     for group, members in groups.items():
-        keys = [k for k in r.keys(suite, members) if k != primary
-                and r.metric(k, suite)["section"] != "run"
-                and not STATISTICS.search(k)]
+        keys = [
+            k
+            for k in r.keys(suite, members)
+            if k != primary
+            and r.metric(k, suite)["section"] != "run"
+            and not STATISTICS.search(k)
+        ]
         by_section = {}
         for key in keys:
-            by_section.setdefault(r.metric(key, suite)["section"],
-                                  []).append(key)
+            by_section.setdefault(r.metric(key, suite)["section"], []).append(key)
         if len(groups) > 1:
             lines.append(f"### {group}\n")
         if primary:
@@ -277,28 +375,52 @@ def suite_section(r, suite):
             rows = []
             for case in members:
                 by_variant = suite["cases"][case]
-                values = [by_variant[n][primary] for n in names
-                          if primary in by_variant.get(n, {})]
-                best = (None if not values or not better else
-                        min(values) if better == "lower" else max(values))
-                rows.append([f"`{case}`"] + [
-                    (f"**{cell(r, by_variant, n, primary, single)}**"
-                     if best is not None and len(set(values)) > 1 and
-                     by_variant.get(n, {}).get(primary) == best else
-                     cell(r, by_variant, n, primary, single))
-                    for n in names])
+                values = [
+                    by_variant[n][primary]
+                    for n in names
+                    if primary in by_variant.get(n, {})
+                ]
+                best = (
+                    None
+                    if not values or not better
+                    else min(values)
+                    if better == "lower"
+                    else max(values)
+                )
+                rows.append(
+                    [f"`{case}`"]
+                    + [
+                        (
+                            f"**{cell(r, by_variant, n, primary, single)}**"
+                            if best is not None
+                            and len(set(values)) > 1
+                            and by_variant.get(n, {}).get(primary) == best
+                            else cell(r, by_variant, n, primary, single)
+                        )
+                        for n in names
+                    ]
+                )
             lines.append(f"{r.label(primary, suite)}:\n")
-            lines.append(table(["case"] + names, rows))
-        for section, section_keys in by_section.items():
+            lines.append(table(["case", *names], rows))
+        for section_keys in by_section.values():
             shown = section_keys[:5]
-            rows = [[f"`{case}`"] + [" / ".join(
-                cell(r, suite["cases"][case], n, k, single) for k in shown)
-                for n in names] for case in members]
+            rows = [
+                [f"`{case}`"]
+                + [
+                    " / ".join(
+                        cell(r, suite["cases"][case], n, k, single) for k in shown
+                    )
+                    for n in names
+                ]
+                for case in members
+            ]
             more = len(section_keys) - len(shown)
-            lines.append(" / ".join(r.label(k, suite) for k in shown) +
-                         (f" ({more} more in report.html)" if more else "") +
-                         ":\n")
-            lines.append(table(["case"] + names, rows))
+            lines.append(
+                " / ".join(r.label(k, suite) for k in shown)
+                + (f" ({more} more in report.html)" if more else "")
+                + ":\n"
+            )
+            lines.append(table(["case", *names], rows))
     if primary == "ns_per_op" and not single:
         lines += scaling(r, suite)
     return lines
@@ -313,9 +435,11 @@ def scaling(r, suite):
     families = {f: c for f, c in families.items() if len(c) > 2}
     if not families:
         return []
-    lines = ["### Scaling\n",
-             "Operations per second over all threads; the host has "
-             f"{r.meta['cpu_count']} CPUs.\n"]
+    lines = [
+        "### Scaling\n",
+        "Operations per second over all threads; the host has "
+        f"{r.meta['cpu_count']} CPUs.\n",
+    ]
     for family, by_threads in families.items():
         counts = sorted(by_threads)
         rows = []
@@ -327,8 +451,9 @@ def scaling(r, suite):
                 ours = by_variant.get(n, {}).get("ns_per_op")
                 base = by_variant.get(reference, {}).get("ns_per_op")
                 rate = 1e3 / ours if ours else None
-                row.append(fmt(rate) if n == reference or not base
-                           else rel(rate, 1e3 / base))
+                row.append(
+                    fmt(rate) if n == reference or not base else rel(rate, 1e3 / base)
+                )
             rows.append(row)
         lines.append(f"`{family}` (M operations/s):\n")
         lines.append(table(["variant"] + [str(t) for t in counts], rows))

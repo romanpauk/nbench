@@ -2,11 +2,18 @@
 moves between runs of the same program."""
 
 import fnmatch
+from typing import ClassVar
 
 # Report sections, in the order the reports show them.
-SECTIONS = {"time": "Time", "cpu": "CPU", "cache": "Cache and branch",
-            "memory": "Memory", "process": "Process", "other": "Other",
-            "run": "Run"}
+SECTIONS = {
+    "time": "Time",
+    "cpu": "CPU",
+    "cache": "Cache and branch",
+    "memory": "Memory",
+    "process": "Process",
+    "other": "Other",
+    "run": "Run",
+}
 
 
 class Metric:
@@ -33,9 +40,16 @@ class Metric:
     unit keeps neither abs_tol nor explain, which are in the unit.
     """
 
-    FIELDS = {"label": None, "unit": "", "better": "lower",
-              "section": "other", "noise": None, "abs_tol": 0.0,
-              "min_events": None, "explain": None}
+    FIELDS: ClassVar[dict[str, object]] = {
+        "label": None,
+        "unit": "",
+        "better": "lower",
+        "section": "other",
+        "noise": None,
+        "abs_tol": 0.0,
+        "min_events": None,
+        "explain": None,
+    }
 
     def __init__(self, key, label=None, unit=None, **given):
         unknown = set(given) - set(self.FIELDS)
@@ -48,8 +62,7 @@ class Metric:
         if given.get("better", "lower") not in ("lower", "higher", None):
             raise ValueError(f"metric {key}: better is lower, higher or None")
         if given.get("section", "other") not in SECTIONS:
-            raise ValueError(f"metric {key}: section is one of "
-                             f"{', '.join(SECTIONS)}")
+            raise ValueError(f"metric {key}: section is one of {', '.join(SECTIONS)}")
         self.key, self.given = key, given
         for name, default in self.FIELDS.items():
             setattr(self, name, given.get(name, default))
@@ -70,10 +83,17 @@ class Metric:
 
     def describe(self, key):
         label = self.label if self.label and "*" not in self.key else key
-        return {"label": label, "unit": self.unit, "better": self.better,
-                "section": self.section, "noise": self.noise,
-                "abs_tol": self.abs_tol, "min_events": self.min_events,
-                "per_op": self.unit.endswith("/op"), "explain": self.explain}
+        return {
+            "label": label,
+            "unit": self.unit,
+            "better": self.better,
+            "section": self.section,
+            "noise": self.noise,
+            "abs_tol": self.abs_tol,
+            "min_events": self.min_events,
+            "per_op": self.unit.endswith("/op"),
+            "explain": self.explain,
+        }
 
 
 # a difference of fewer stray events than this over a run is none
@@ -82,24 +102,56 @@ EVENTS = 10
 DEFAULTS = [
     Metric("ns_per_op", "Time", "ns/op", section="time"),
     Metric("wall_s", "Wall", "s", section="time"),
-    Metric("items_per_second", "Items per second", "/s", better="higher",
-           section="time"),
-    Metric("bytes_per_second", "Bytes per second", "B/s", better="higher",
-           section="time"),
+    Metric(
+        "items_per_second", "Items per second", "/s", better="higher", section="time"
+    ),
+    Metric(
+        "bytes_per_second", "Bytes per second", "B/s", better="higher", section="time"
+    ),
     Metric("cycles", "Cycles", "/op", section="cpu", explain=2),
     Metric("instructions", "Instructions", "/op", section="cpu", explain=2),
     Metric("ipc", "Instructions per cycle", better="higher", section="cpu"),
-    Metric("branch_misses", "Branch misses", "/op", section="cache",
-           explain=0.02, min_events=EVENTS),
-    Metric("l1d_misses", "L1d misses", "/op", section="cache", explain=0.05,
-           min_events=EVENTS),
-    Metric("l2_misses", "L2 misses", "/op", section="cache", explain=0.02,
-           min_events=EVENTS),
-    Metric("dtlb_misses", "dTLB misses", "/op", section="cache",
-           explain=0.01, min_events=EVENTS),
+    Metric(
+        "branch_misses",
+        "Branch misses",
+        "/op",
+        section="cache",
+        explain=0.02,
+        min_events=EVENTS,
+    ),
+    Metric(
+        "l1d_misses",
+        "L1d misses",
+        "/op",
+        section="cache",
+        explain=0.05,
+        min_events=EVENTS,
+    ),
+    Metric(
+        "l2_misses",
+        "L2 misses",
+        "/op",
+        section="cache",
+        explain=0.02,
+        min_events=EVENTS,
+    ),
+    Metric(
+        "dtlb_misses",
+        "dTLB misses",
+        "/op",
+        section="cache",
+        explain=0.01,
+        min_events=EVENTS,
+    ),
     Metric("dram_fills", "DRAM fills", section="cache", min_events=EVENTS),
-    Metric("minor_faults", "Page faults", "/op", section="memory",
-           explain=0.001, min_events=EVENTS),
+    Metric(
+        "minor_faults",
+        "Page faults",
+        "/op",
+        section="memory",
+        explain=0.001,
+        min_events=EVENTS,
+    ),
     Metric("rss_mb", "RSS at end", "MB", section="memory"),
     Metric("peak_rss_mb", "Peak RSS", "MB", section="memory"),
     Metric("peak_mb", "Peak RSS", "MB", section="memory"),
@@ -108,18 +160,15 @@ DEFAULTS = [
     Metric("p999_ns", "p99.9", "ns", section="time"),
     Metric("p9999_ns", "p99.99", "ns", section="time"),
     Metric("max_ns", "Maximum", "ns", section="time"),
-    Metric("timer_ns", "Timer's own cost", "ns", better=None,
-           section="time"),
+    Metric("timer_ns", "Timer's own cost", "ns", better=None, section="time"),
     Metric("cpu_ns", "CPU time", "ns/op", section="process"),
     Metric("off_cpu", "Off CPU", "share of wall time", section="process"),
     Metric("user_s", "User", "s", section="process"),
     Metric("sys_s", "System", "s", section="process"),
     Metric("cpu_s", "CPU", "s", section="process"),
     Metric("faults", "Page faults", section="process", min_events=EVENTS),
-    Metric("major_faults", "Major faults", section="process",
-           min_events=EVENTS),
-    Metric("switches", "Context switches", section="process",
-           min_events=EVENTS),
+    Metric("major_faults", "Major faults", section="process", min_events=EVENTS),
+    Metric("switches", "Context switches", section="process", min_events=EVENTS),
     Metric("real_time", "Real time", better="lower", section="time"),
     Metric("cpu_time", "CPU time", better="lower", section="time"),
     Metric("iterations", "Iterations", better=None, section="run"),
@@ -144,8 +193,9 @@ class Metrics:
         given = list(metrics)
         self.configured = []
         for i, metric in enumerate(given):
-            under = next((m for m in given[i + 1:] + DEFAULTS
-                          if m.key == metric.key), None)
+            under = next(
+                (m for m in given[i + 1 :] + DEFAULTS if m.key == metric.key), None
+            )
             self.configured.append(metric.over(under) if under else metric)
         self.defined = self.configured + DEFAULTS
 
@@ -167,5 +217,7 @@ class Metrics:
         return len(DEFAULTS) + len(self.configured)
 
     def describe(self, keys):
-        return {key: {**self.get(key).describe(key), "order": self.order(key)}
-                for key in sorted(keys)}
+        return {
+            key: {**self.get(key).describe(key), "order": self.order(key)}
+            for key in sorted(keys)
+        }

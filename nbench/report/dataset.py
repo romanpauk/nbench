@@ -44,12 +44,16 @@ class Blobs:
         layout, offset = [], 0
         for item in self.items:
             raw = item.tobytes()
-            layout.append({"offset": offset, "length": len(item),
-                           "type": {"d": "f64", "i": "i32"}[item.typecode]})
+            layout.append(
+                {
+                    "offset": offset,
+                    "length": len(item),
+                    "type": {"d": "f64", "i": "i32"}[item.typecode],
+                }
+            )
             offset += len(raw) + (-len(raw)) % 8
         header = finite(dict(header, blobs=layout))
-        text = json.dumps(header, separators=(",", ":"),
-                          allow_nan=False).encode()
+        text = json.dumps(header, separators=(",", ":"), allow_nan=False).encode()
         out = bytearray(struct.pack("<I", len(text)) + text)
         out += b"\0" * ((-len(out)) % 8)
         for item in self.items:
@@ -76,36 +80,49 @@ def number(value):
         return math.nan
     if value == 0 or not math.isfinite(value):
         return float(value) if math.isfinite(value) else math.nan
-    if float(value).is_integer() and abs(value) < 2 ** 53:
+    if float(value).is_integer() and abs(value) < 2**53:
         return float(value)  # counts and sizes stay exact
     return float(f"{value:.6g}")
 
 
-def build(history, project="", back="", href=lambda directory: ""):
+def build(history, project="", back="", href=lambda _: ""):
     """The dataset of a model.History, packed. href(directory) is where a
     run's directory is from the page."""
     from .markdown import fmt
+
     blobs = Blobs()
     h = history
     runs = [run.describe(href(run.directory)) for run in h.runs]
-    entries = [{"run": e.run, "name": e.name, "dims": e.dims,
-                "ref": e.reference} for e in h.entries]
+    entries = [
+        {"run": e.run, "name": e.name, "dims": e.dims, "ref": e.reference}
+        for e in h.entries
+    ]
     gaps = []
     for run in h.runs:
         for g in analysis.gaps(h, run.index):
-            gaps.append({"run": run.index, "suite": g.suite.name,
-                         "case": g.suite.cases[g.case], "ratio": g.ratio,
-                         "ref": g.ref, "who": g.who, "ours": g.ours,
-                         "theirs": g.theirs,
-                         "reasons": [f"{k} {fmt(a)} vs {fmt(b)}"
-                                     for k, a, b in g.counters]})
+            gaps.append(
+                {
+                    "run": run.index,
+                    "suite": g.suite.name,
+                    "case": g.suite.cases[g.case],
+                    "ratio": g.ratio,
+                    "ref": g.ref,
+                    "who": g.who,
+                    "ours": g.ours,
+                    "theirs": g.theirs,
+                    "reasons": [f"{k} {fmt(a)} vs {fmt(b)}" for k, a, b in g.counters],
+                }
+            )
     out_suites = []
     for s in h.suites:
         columns = sorted(s.entries)
         position = {e: i for i, e in enumerate(columns)}
         width, size = len(columns), len(s.cases) * len(columns)
-        errors = [[c, position[e], s.error(c, e)]
-                  for (c, e) in s.cells if s.error(c, e) is not None]
+        errors = [
+            [c, position[e], s.error(c, e)]
+            for (c, e) in s.cells
+            if s.error(c, e) is not None
+        ]
         values = {}
         for key in s.keys:
             column = [math.nan] * size
@@ -113,9 +130,11 @@ def build(history, project="", back="", href=lambda directory: ""):
                 if "error" not in result and key in result:
                     column[c * width + position[e]] = number(result[key])
             values[key] = blobs.add("d", column)
-        rep_keys = list(dict.fromkeys(
-            k for result in s.cells.values()
-            for k in result.get("reps", {})))
+        rep_keys = list(
+            dict.fromkeys(
+                k for result in s.cells.values() for k in result.get("reps", {})
+            )
+        )
         reps = {}
         for key in rep_keys:
             offsets, data = [0], []
@@ -123,19 +142,43 @@ def build(history, project="", back="", href=lambda directory: ""):
                 c, at = divmod(cell, width)
                 data += [number(v) for v in s.reps(c, key, columns[at]) or []]
                 offsets.append(len(data))
-            reps[key] = {"offsets": blobs.add("i", offsets),
-                         "values": blobs.add("d", data)}
-        out_suites.append({
-            "name": s.name, "title": s.title, "description": s.description,
-            "kind": s.kind, "primary": s.primary, "cases": s.cases,
-            "groups": s.groups, "threads": s.threads, "params": s.params,
-            "entries": columns, "metrics": s.definitions, "keys": s.keys,
-            "values": values, "reps": reps, "errors": errors})
-    header = {"schema": SCHEMA, "project": project, "back": back,
-              "runs": runs, "entries": entries, "dims": h.dims,
-              "run_dims": h.run_dims, "metrics": h.metrics,
-              "suites": out_suites, "gaps": gaps,
-              "disagreements": h.disagreements, "skipped": h.skipped}
+            reps[key] = {
+                "offsets": blobs.add("i", offsets),
+                "values": blobs.add("d", data),
+            }
+        out_suites.append(
+            {
+                "name": s.name,
+                "title": s.title,
+                "description": s.description,
+                "kind": s.kind,
+                "primary": s.primary,
+                "cases": s.cases,
+                "groups": s.groups,
+                "threads": s.threads,
+                "params": s.params,
+                "entries": columns,
+                "metrics": s.definitions,
+                "keys": s.keys,
+                "values": values,
+                "reps": reps,
+                "errors": errors,
+            }
+        )
+    header = {
+        "schema": SCHEMA,
+        "project": project,
+        "back": back,
+        "runs": runs,
+        "entries": entries,
+        "dims": h.dims,
+        "run_dims": h.run_dims,
+        "metrics": h.metrics,
+        "suites": out_suites,
+        "gaps": gaps,
+        "disagreements": h.disagreements,
+        "skipped": h.skipped,
+    }
     return blobs.pack(header)
 
 
@@ -144,21 +187,23 @@ def unpack(packed):
     looking into a page's data)."""
     raw = gzip.decompress(base64.b64decode(packed))
     (length,) = struct.unpack_from("<I", raw)
-    header = json.loads(raw[4:4 + length])
+    header = json.loads(raw[4 : 4 + length])
     base = 4 + length + (-(4 + length)) % 8
     arrays = []
     for blob in header.pop("blobs"):
         kind = {"f64": "d", "i32": "i"}[blob["type"]]
         item = array(kind)
         size = item.itemsize * blob["length"]
-        item.frombytes(raw[base + blob["offset"]:base + blob["offset"] + size])
+        item.frombytes(raw[base + blob["offset"] : base + blob["offset"] + size])
         arrays.append(item.tolist())
 
     def resolve(x):
         return arrays[x["blob"]] if isinstance(x, dict) and "blob" in x else x
+
     for suite in header["suites"]:
         suite["values"] = {k: resolve(v) for k, v in suite["values"].items()}
-        suite["reps"] = {k: {"offsets": resolve(v["offsets"]),
-                             "values": resolve(v["values"])}
-                         for k, v in suite["reps"].items()}
+        suite["reps"] = {
+            k: {"offsets": resolve(v["offsets"]), "values": resolve(v["values"])}
+            for k, v in suite["reps"].items()
+        }
     return header

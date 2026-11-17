@@ -4,13 +4,13 @@ prepare them."""
 
 import copy
 import hashlib
+import io
 import json
 import re
 import shlex
 import shutil
 import subprocess
 import tarfile
-import io
 from pathlib import Path
 
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -32,8 +32,9 @@ def expand(text, values, known=()):
     text = str(text)
     for _ in range(8):
         changed = PLACEHOLDER.sub(
-            lambda m: str(values[m.group(1)]) if m.group(1) in values
-            else m.group(0), text)
+            lambda m: str(values[m.group(1)]) if m.group(1) in values else m.group(0),
+            text,
+        )
         if changed == text:
             break
         text = changed
@@ -69,19 +70,34 @@ class Variant:
     **subst    substitutions into commands: Variant("old", build="b/old")
     """
 
-    def __init__(self, name, *, env=None, artifact=None, prepare=(),
-                 verify=None, parse=None, resources=(), requires=None,
-                 dims=None, **subst):
+    def __init__(
+        self,
+        name,
+        *,
+        env=None,
+        artifact=None,
+        prepare=(),
+        verify=None,
+        parse=None,
+        resources=(),
+        requires=None,
+        dims=None,
+        **subst,
+    ):
         self.name = self.base = name
         self.cell = {}
         self.dims = {k: str(v) for k, v in (dims or {}).items()}
         self.env = dict(env or {})
         self.artifact = artifact
-        self.prepare = (list(prepare) if isinstance(prepare, (list, tuple))
-                        else [prepare])
+        self.prepare = (
+            list(prepare) if isinstance(prepare, (list, tuple)) else [prepare]
+        )
         self.verify = verify
-        self.parse = (dict(parse or {}) if parse is None or
-                      isinstance(parse, dict) else {"*": parse})
+        self.parse = (
+            dict(parse or {})
+            if parse is None or isinstance(parse, dict)
+            else {"*": parse}
+        )
         self.resources = frozenset(resources)
         self.requires = requires
         self.subst = {k: str(v) for k, v in subst.items()}
@@ -121,12 +137,15 @@ class Context:
     def run(self, command, cwd=None):
         self.log.write(f"$ {shlex.join(map(str, command))}\n")
         self.log.flush()
-        result = subprocess.run(list(map(str, command)), cwd=cwd,
-                                stdout=self.log, stderr=subprocess.STDOUT)
+        result = subprocess.run(
+            list(map(str, command)), cwd=cwd, stdout=self.log, stderr=subprocess.STDOUT
+        )
         if result.returncode != 0:
-            raise PrepareError(f"{shlex.join(map(str, command))} failed "
-                               f"(exit {result.returncode}); see "
-                               f"{self.log.name}")
+            raise PrepareError(
+                f"{shlex.join(map(str, command))} failed "
+                f"(exit {result.returncode}); see "
+                f"{self.log.name}"
+            )
 
 
 class PrepareError(Exception):
@@ -143,8 +162,17 @@ class Worktree:
 
     def __call__(self, ctx, subst):
         found = subprocess.run(
-            ["git", "-C", str(ctx.root), "rev-parse", "--verify",
-             f"{self.ref}^{{commit}}"], capture_output=True, text=True)
+            [
+                "git",
+                "-C",
+                str(ctx.root),
+                "rev-parse",
+                "--verify",
+                f"{self.ref}^{{commit}}",
+            ],
+            capture_output=True,
+            text=True,
+        )
         if found.returncode != 0:
             raise PrepareError(f"no commit {self.ref}: {found.stderr.strip()}")
         sha = found.stdout.strip()
@@ -152,7 +180,8 @@ class Worktree:
         if not (path / ".nbench-tree").exists():
             archive = subprocess.run(
                 ["git", "-C", str(ctx.root), "archive", "--format=tar", sha],
-                capture_output=True)
+                capture_output=True,
+            )
             if archive.returncode != 0:
                 raise PrepareError(f"git archive {sha[:12]} failed")
             if path.exists():
@@ -177,8 +206,15 @@ class CMake:
     Without a preset the build directory is in the cache, one per source,
     commit and options, and is kept: a later run builds incrementally."""
 
-    def __init__(self, source=None, options=(), preset=None, build_dir=None,
-                 targets=(), build_type="Release"):
+    def __init__(
+        self,
+        source=None,
+        options=(),
+        preset=None,
+        build_dir=None,
+        targets=(),
+        build_type="Release",
+    ):
         if preset and not build_dir:
             raise ValueError("cmake(preset=...) needs build_dir")
         self.source, self.options, self.preset = source, list(options), preset
@@ -191,21 +227,42 @@ class CMake:
         return more
 
     def __call__(self, ctx, subst):
-        source = Path(expand(self.source, subst) if self.source
-                      else subst.get("tree", ctx.root))
+        source = Path(
+            expand(self.source, subst) if self.source else subst.get("tree", ctx.root)
+        )
         options = [expand(o, subst) for o in self.options]
         if self.preset:
             build = source / expand(self.build_dir, subst)
             ctx.run(["cmake", "--preset", self.preset, *options], cwd=source)
         else:
-            key = hashlib.sha256(json.dumps(
-                [str(source.resolve()), subst.get("commit", ""), options,
-                 self.build_type]).encode()).hexdigest()[:12]
+            key = hashlib.sha256(
+                json.dumps(
+                    [
+                        str(source.resolve()),
+                        subst.get("commit", ""),
+                        options,
+                        self.build_type,
+                    ]
+                ).encode()
+            ).hexdigest()[:12]
             build = ctx.cache / "builds" / key
-            generator = (["-G", "Ninja"] if shutil.which("ninja") and
-                         not (build / "CMakeCache.txt").exists() else [])
-            ctx.run(["cmake", "-S", source, "-B", build, *generator,
-                     f"-DCMAKE_BUILD_TYPE={self.build_type}", *options])
+            generator = (
+                ["-G", "Ninja"]
+                if shutil.which("ninja") and not (build / "CMakeCache.txt").exists()
+                else []
+            )
+            ctx.run(
+                [
+                    "cmake",
+                    "-S",
+                    source,
+                    "-B",
+                    build,
+                    *generator,
+                    f"-DCMAKE_BUILD_TYPE={self.build_type}",
+                    *options,
+                ]
+            )
         targets = ["--target", *self.targets] if self.targets else []
         ctx.run(["cmake", "--build", build, *targets])
         return {"build": str(build)}
@@ -215,8 +272,14 @@ def worktree(ref):
     return Worktree(ref)
 
 
-def cmake(source=None, options=(), preset=None, build_dir=None, targets=(),
-          build_type="Release"):
+def cmake(
+    source=None,
+    options=(),
+    preset=None,
+    build_dir=None,
+    targets=(),
+    build_type="Release",
+):
     return CMake(source, options, preset, build_dir, targets, build_type)
 
 
@@ -231,7 +294,7 @@ def from_spec(name, value, factory, build):
     """
     build = list(build or [])
     if value.startswith("git:"):
-        steps = [worktree(value[4:])] + build
+        steps = [worktree(value[4:]), *build]
         variant = factory(name, "{build}" if build else "{tree}")
         variant.dims.setdefault("ref", value[4:])
     elif value.startswith("cmake:"):

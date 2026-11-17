@@ -21,9 +21,17 @@ import re
 SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"]
 # statistics of another metric, not metrics of their own
 STATISTIC = re.compile(r"_(median|worst|spread|noise)$")
-UNKNOWN = {"label": "", "unit": "", "better": None, "section": "other",
-           "noise": None, "abs_tol": 0, "min_events": None, "per_op": False,
-           "explain": None}
+UNKNOWN = {
+    "label": "",
+    "unit": "",
+    "better": None,
+    "section": "other",
+    "noise": None,
+    "abs_tol": 0,
+    "min_events": None,
+    "per_op": False,
+    "explain": None,
+}
 RUN_DIMS = ["machine", "branch", "commit"]
 
 
@@ -32,6 +40,7 @@ def rename(document, names):
     their config's renamed; a rename of a rename followed): keys of results,
     their statistics and repetitions, definitions, a suite's primary. A
     result having both keeps the new one's value."""
+
     def final(key):
         seen = set()
         while key in names and key not in seen:
@@ -41,7 +50,7 @@ def rename(document, names):
 
     def of(key):
         m = STATISTIC.search(key)
-        return final(key[:m.start()]) + m.group(0) if m else final(key)
+        return final(key[: m.start()]) + m.group(0) if m else final(key)
 
     def keys(d):
         out = {}
@@ -59,14 +68,19 @@ def rename(document, names):
         return r
 
     out = {**document, "metrics": keys(document.get("metrics") or {})}
-    out["suites"] = [{**s, "primary": final(s["primary"]) if s.get("primary")
-                      else s.get("primary"),
-                      "metrics": keys(s.get("metrics") or {}),
-                      "cases": {c: {v: result(r) for v, r in by.items()}
-                                for c, by in s.get("cases", {}).items()}}
-                     for s in document.get("suites", [])]
+    out["suites"] = [
+        {
+            **s,
+            "primary": final(s["primary"]) if s.get("primary") else s.get("primary"),
+            "metrics": keys(s.get("metrics") or {}),
+            "cases": {
+                c: {v: result(r) for v, r in by.items()}
+                for c, by in s.get("cases", {}).items()
+            },
+        }
+        for s in document.get("suites", [])
+    ]
     return out
-
 
 
 class Run:
@@ -77,13 +91,13 @@ class Run:
         self.index = index
         self.directory = directory
         self.document = document
-        self.id = meta.get("id") or (directory.name if directory else
-                                     f"run{index}")
+        self.id = meta.get("id") or (directory.name if directory else f"run{index}")
         self.date = meta.get("date", "")
         self.commit = meta.get("commit", "")
         self.dirty = meta.get("dirty", False)
-        self.label = self.date + (f" {self.commit}{'+' if self.dirty else ''}"
-                                  if self.commit else "")
+        self.label = self.date + (
+            f" {self.commit}{'+' if self.dirty else ''}" if self.commit else ""
+        )
         self.branch = meta.get("branch", "")
         self.machine = meta.get("machine") or meta.get("cpu", "")
         self.quick = meta.get("quick", False)
@@ -98,21 +112,36 @@ class Run:
         """The run as the explorer's data has it (web/src/data/schema.ts)."""
         meta = self.meta
         return {
-            "id": self.id, "label": self.label, "date": self.date,
-            "commit": self.commit, "dirty": self.dirty, "branch": self.branch,
-            "machine": self.machine, "cpu": meta.get("cpu", ""),
-            "kernel": meta.get("kernel", ""), "cpus": meta.get("cpus", ""),
-            "quick": self.quick, "filter": meta.get("filter", ""),
-            "tags": self.tags, "reference": self.reference,
-            "threshold": self.threshold, "repetitions": self.repetitions,
+            "id": self.id,
+            "label": self.label,
+            "date": self.date,
+            "commit": self.commit,
+            "dirty": self.dirty,
+            "branch": self.branch,
+            "machine": self.machine,
+            "cpu": meta.get("cpu", ""),
+            "kernel": meta.get("kernel", ""),
+            "cpus": meta.get("cpus", ""),
+            "quick": self.quick,
+            "filter": meta.get("filter", ""),
+            "tags": self.tags,
+            "reference": self.reference,
+            "threshold": self.threshold,
+            "repetitions": self.repetitions,
             "min_time": meta.get("min_time"),
-            "serial": meta.get("serial", False), "href": href,
-            "variants": {n: {"artifact": v.get("artifact", ""),
-                             "sha256": v.get("sha256", "")[:12],
-                             "package": v.get("package", ""),
-                             "values": v.get("values", {})}
-                         for n, v in meta.get("variants", {}).items()},
-            "order": self.order}
+            "serial": meta.get("serial", False),
+            "href": href,
+            "variants": {
+                n: {
+                    "artifact": v.get("artifact", ""),
+                    "sha256": v.get("sha256", "")[:12],
+                    "package": v.get("package", ""),
+                    "values": v.get("values", {}),
+                }
+                for n, v in meta.get("variants", {}).items()
+            },
+            "order": self.order,
+        }
 
 
 class Entry:
@@ -120,12 +149,12 @@ class Entry:
 
     def __init__(self, index, run, name, dims, base, cell):
         self.index = index
-        self.run = run          # the run's index
+        self.run = run  # the run's index
         self.name = name
         self.dims = dims
-        self.base = base        # the variant's name without its matrix cell
-        self.cell = cell        # its matrix cell: {"compiler": "g++"}
-        self.reference = None   # the entry it is compared with
+        self.base = base  # the variant's name without its matrix cell
+        self.cell = cell  # its matrix cell: {"compiler": "g++"}
+        self.reference = None  # the entry it is compared with
 
 
 class Suite:
@@ -144,8 +173,8 @@ class Suite:
         self.groups = []
         self.threads = []
         self.definitions = {}
-        self.cells = {}          # (case index, entry) -> result
-        self.entries = []        # the entries of its results, in order
+        self.cells = {}  # (case index, entry) -> result
+        self.entries = []  # the entries of its results, in order
         self._case_index = {}
         self._has = set()
         self._keys = None
@@ -170,8 +199,11 @@ class Suite:
     def metric(self, key):
         """What a key is in this suite: the suite's definition, else the
         runs'."""
-        return (self.definitions.get(key) or self.history.metrics.get(key)
-                or dict(UNKNOWN, label=key))
+        return (
+            self.definitions.get(key)
+            or self.history.metrics.get(key)
+            or dict(UNKNOWN, label=key)
+        )
 
     @property
     def keys(self):
@@ -181,23 +213,35 @@ class Suite:
         return self._keys
 
     def _sorted_keys(self):
-        found = {k for result in self.cells.values() if "error" not in result
-                 for k, v in result.items() if k not in ("error", "reps")
-                 and number(v) is not None
-                 and not re.search(r"_(median|worst)$", k)}
+        found = {
+            k
+            for result in self.cells.values()
+            if "error" not in result
+            for k, v in result.items()
+            if k not in ("error", "reps")
+            and number(v) is not None
+            and not re.search(r"_(median|worst)$", k)
+        }
 
         def order(k):
             section = self.metric(k)["section"]
-            return (SECTIONS.index(section) if section in SECTIONS else 99,
-                    self.metric(k).get("order", 0) or 0, k)
+            return (
+                SECTIONS.index(section) if section in SECTIONS else 99,
+                self.metric(k).get("order", 0) or 0,
+                k,
+            )
+
         return sorted(found, key=order)
 
     @property
     def shown(self):
         """The metrics a reader looks at: not bookkeeping, not statistics
         of another."""
-        return [k for k in self.keys if self.metric(k)["section"] != "run"
-                and not STATISTIC.search(k)]
+        return [
+            k
+            for k in self.keys
+            if self.metric(k)["section"] != "run" and not STATISTIC.search(k)
+        ]
 
     def index(self, name):
         return self._case_index.get(name, -1)
@@ -233,9 +277,11 @@ class Suite:
         """Whether the case has anything (a value or an error) under one of
         the entries."""
         shown = self.shown
-        return any(self.error(c, e) is not None or
-                   any(self.value(c, k, e) is not None for k in shown)
-                   for e in entries)
+        return any(
+            self.error(c, e) is not None
+            or any(self.value(c, k, e) is not None for k in shown)
+            for e in entries
+        )
 
     @property
     def varying(self):
@@ -252,8 +298,11 @@ def single(result):
     older runs recorded a spread of 0 for it, which is not known."""
     if result.get("repetitions") != 1:
         return result
-    return {k: v for k, v in result.items()
-            if not re.search(r"_(median|worst|spread|noise)$", k)}
+    return {
+        k: v
+        for k, v in result.items()
+        if not re.search(r"_(median|worst|spread|noise)$", k)
+    }
 
 
 def number(value):
@@ -297,17 +346,40 @@ class History:
         (older data has none: the reference's name in the entry's cell)."""
         documents = []
         for i, run in enumerate(data["runs"]):
-            entries = [(k, e) for k, e in enumerate(data["entries"])
-                       if e["run"] == i]
-            meta = {**{k: run.get(k) for k in (
-                "id", "date", "commit", "dirty", "branch", "machine", "cpu",
-                "kernel", "cpus", "quick", "filter", "tags", "reference",
-                "threshold", "repetitions", "min_time", "serial")},
+            entries = [(k, e) for k, e in enumerate(data["entries"]) if e["run"] == i]
+            meta = {
+                **{
+                    k: run.get(k)
+                    for k in (
+                        "id",
+                        "date",
+                        "commit",
+                        "dirty",
+                        "branch",
+                        "machine",
+                        "cpu",
+                        "kernel",
+                        "cpus",
+                        "quick",
+                        "filter",
+                        "tags",
+                        "reference",
+                        "threshold",
+                        "repetitions",
+                        "min_time",
+                        "serial",
+                    )
+                },
                 "variant_order": [e["name"] for _, e in entries],
-                "variants": {e["name"]: {"base": e["dims"].get("variant",
-                                                               e["name"]),
-                                         "cell": {}, "dims": e["dims"]}
-                             for _, e in entries}}
+                "variants": {
+                    e["name"]: {
+                        "base": e["dims"].get("variant", e["name"]),
+                        "cell": {},
+                        "dims": e["dims"],
+                    }
+                    for _, e in entries
+                },
+            }
             suites = []
             for s in data["suites"]:
                 width = len(s["entries"])
@@ -318,49 +390,74 @@ class History:
                     name = data["entries"][k]["name"]
                     for c, case in enumerate(s["cases"]):
                         cell = c * width + col
-                        result = {key: v[cell] for key, v in
-                                  s["values"].items()
-                                  if not math.isnan(v[cell])}
-                        reps = {key: r["values"][r["offsets"][cell]:
-                                                 r["offsets"][cell + 1]]
-                                for key, r in s["reps"].items()
-                                if r["offsets"][cell + 1] > r["offsets"][cell]}
+                        result = {
+                            key: v[cell]
+                            for key, v in s["values"].items()
+                            if not math.isnan(v[cell])
+                        }
+                        reps = {
+                            key: r["values"][
+                                r["offsets"][cell] : r["offsets"][cell + 1]
+                            ]
+                            for key, r in s["reps"].items()
+                            if r["offsets"][cell + 1] > r["offsets"][cell]
+                        }
                         if reps:
                             result["reps"] = reps
                         if result:
                             cases.setdefault(case, {})[name] = result
                     for c, at, message in s["errors"]:
                         if at == col:
-                            cases.setdefault(s["cases"][c], {})[name] = \
-                                {"error": message}
+                            cases.setdefault(s["cases"][c], {})[name] = {
+                                "error": message
+                            }
                 if cases:
-                    suites.append({
-                        "name": s["name"], "title": s["title"],
-                        "description": s["description"], "kind": s["kind"],
-                        "primary": s["primary"], "metrics": s["metrics"],
-                        "cases": {c: cases[c] for c in s["cases"]
-                                  if c in cases},
-                        "params": dict(zip(s["cases"], s["params"])),
-                        "groups": dict(zip(s["cases"], s["groups"])),
-                        "threads": dict(zip(s["cases"], s["threads"]))})
-            documents.append((None, {
-                "meta": meta, "metrics": data["metrics"], "suites": suites,
-                "disagreements": [{k: v for k, v in d.items() if k != "run"}
-                                  for d in data["disagreements"]
-                                  if d["run"] == i],
-                "skipped": [{k: v for k, v in d.items() if k != "run"}
-                            for d in data["skipped"] if d["run"] == i]}))
+                    suites.append(
+                        {
+                            "name": s["name"],
+                            "title": s["title"],
+                            "description": s["description"],
+                            "kind": s["kind"],
+                            "primary": s["primary"],
+                            "metrics": s["metrics"],
+                            "cases": {c: cases[c] for c in s["cases"] if c in cases},
+                            "params": dict(zip(s["cases"], s["params"], strict=True)),
+                            "groups": dict(zip(s["cases"], s["groups"], strict=True)),
+                            "threads": dict(zip(s["cases"], s["threads"], strict=True)),
+                        }
+                    )
+            documents.append(
+                (
+                    None,
+                    {
+                        "meta": meta,
+                        "metrics": data["metrics"],
+                        "suites": suites,
+                        "disagreements": [
+                            {k: v for k, v in d.items() if k != "run"}
+                            for d in data["disagreements"]
+                            if d["run"] == i
+                        ],
+                        "skipped": [
+                            {k: v for k, v in d.items() if k != "run"}
+                            for d in data["skipped"]
+                            if d["run"] == i
+                        ],
+                    },
+                )
+            )
         h = cls.of(documents)
         for k, e in enumerate(data["entries"]):
             if "ref" in e:
                 h.entries[k].reference = e["ref"]
             else:
                 run = h.runs[e["run"]]
-                suffix = e["name"][len(e["dims"].get("variant", "")):]
+                suffix = e["name"][len(e["dims"].get("variant", "")) :]
                 h.entries[k].reference = (
-                    h.entry_in(e["run"], run.reference) if
-                    h.entry_in(e["run"], run.reference) is not None else
-                    h.entry_in(e["run"], run.reference + suffix))
+                    h.entry_in(e["run"], run.reference)
+                    if h.entry_in(e["run"], run.reference) is not None
+                    else h.entry_in(e["run"], run.reference + suffix)
+                )
         return h
 
     def add(self, directory, document):
@@ -372,23 +469,32 @@ class History:
         index = {}
         for name in run.order:
             info = meta.get("variants", {}).get(name, {})
-            dims = {"machine": run.machine, "branch": run.branch,
-                    "commit": run.commit + ("+" if run.dirty else ""),
-                    **{k: str(v) for k, v in run.tags.items()},
-                    "variant": info.get("base", name),
-                    **{k: str(v) for k, v in info.get("cell", {}).items()},
-                    **{k: str(v) for k, v in info.get("dims", {}).items()}}
-            entry = Entry(len(self.entries), run.index, name, dims,
-                          info.get("base", name), info.get("cell", {}))
+            dims = {
+                "machine": run.machine,
+                "branch": run.branch,
+                "commit": run.commit + ("+" if run.dirty else ""),
+                **{k: str(v) for k, v in run.tags.items()},
+                "variant": info.get("base", name),
+                **{k: str(v) for k, v in info.get("cell", {}).items()},
+                **{k: str(v) for k, v in info.get("dims", {}).items()},
+            }
+            entry = Entry(
+                len(self.entries),
+                run.index,
+                name,
+                dims,
+                info.get("base", name),
+                info.get("cell", {}),
+            )
             index[name] = entry.index
             self.entries.append(entry)
             self.by_run[run.index].append(entry.index)
         for e in self.by_run[run.index]:
             self.entries[e].reference = self._reference_of(run, e, index)
-        self.disagreements += [dict(d, run=run.index)
-                               for d in document.get("disagreements", [])]
-        self.skipped += [dict(k, run=run.index)
-                         for k in document.get("skipped", [])]
+        self.disagreements += [
+            dict(d, run=run.index) for d in document.get("disagreements", [])
+        ]
+        self.skipped += [dict(k, run=run.index) for k in document.get("skipped", [])]
         for raw in document.get("suites", []):
             suite = self._suite.get(raw["name"])
             if suite is None:
@@ -415,9 +521,15 @@ class History:
         if run.reference in index:
             return index[run.reference]
         mine = self.entries[e]
-        return next((index[n] for n in run.order
-                     if self.entries[index[n]].base == run.reference
-                     and self.entries[index[n]].cell == mine.cell), None)
+        return next(
+            (
+                index[n]
+                for n in run.order
+                if self.entries[index[n]].base == run.reference
+                and self.entries[index[n]].cell == mine.cell
+            ),
+            None,
+        )
 
     @property
     def dims(self):
@@ -425,8 +537,10 @@ class History:
         names = []
         for e in self.entries:
             names += [k for k in e.dims if k not in names]
-        return sorted(names, key=lambda k: (k in RUN_DIMS, RUN_DIMS.index(k)
-                                            if k in RUN_DIMS else 0))
+        return sorted(
+            names,
+            key=lambda k: (k in RUN_DIMS, RUN_DIMS.index(k) if k in RUN_DIMS else 0),
+        )
 
     @property
     def run_dims(self):
@@ -442,8 +556,7 @@ class History:
 
     def entry_in(self, run, name):
         """The entry of a variant's name in a run."""
-        return next((e for e in self.by_run[run]
-                     if self.entries[e].name == name), None)
+        return next((e for e in self.by_run[run] if self.entries[e].name == name), None)
 
     def entries_of(self, suite, run):
         """A suite's entries in a run."""
@@ -458,8 +571,11 @@ class History:
 
     def peers(self, entry):
         """The entries compared with a reference entry."""
-        return [e for e in self.by_run[self.entries[entry].run]
-                if e != entry and self.reference(e) == entry]
+        return [
+            e
+            for e in self.by_run[self.entries[entry].run]
+            if e != entry and self.reference(e) == entry
+        ]
 
     def dim(self, entry, d):
         if d == "run":
@@ -473,12 +589,15 @@ class History:
         r = self.runs[run]
         for p in range(run - 1, -1, -1):
             q = self.runs[p]
-            if (q.machine != r.machine or (r.branch and q.branch and
-                                           q.branch != r.branch)
-                    or (q.quick and not r.quick)):
+            if (
+                q.machine != r.machine
+                or (r.branch and q.branch and q.branch != r.branch)
+                or (q.quick and not r.quick)
+            ):
                 continue
-            if any(self.entries_of(s, p) and self.entries_of(s, run)
-                   for s in self.suites):
+            if any(
+                self.entries_of(s, p) and self.entries_of(s, run) for s in self.suites
+            ):
                 return p
         return None
 

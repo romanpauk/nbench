@@ -24,35 +24,47 @@ from .store import Store
 # the protocol versions this server speaks, the latest first
 VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 
-RUN = ("latest, latest-full, previous (the latest earlier run on the same "
-       "machine and branch), -1/-2... (from the latest), a run id or commit "
-       "prefix, or branch:NAME / machine:NAME")
+RUN = (
+    "latest, latest-full, previous (the latest earlier run on the same "
+    "machine and branch), -1/-2... (from the latest), a run id or commit "
+    "prefix, or branch:NAME / machine:NAME"
+)
 PARAMETERS = {
     "run": ({"type": "string"}, f"The run: {RUN}."),
     "against": ({"type": "string"}, f"The run compared with: {RUN}."),
     "suite": ({"type": "string"}, "A suite's name (runs lists them)."),
     "case": ({"type": "string"}, "A case's name in the suite."),
-    "metric": ({"type": "string"}, "A metric key (default: the suite's "
-                                   "primary metric)."),
-    "variant": ({"type": "string"}, "A variant's name (default: the "
-                                    "reference)."),
-    "verdict": ({"type": "string", "enum": ["worse", "better", "changed"]},
-                "Only changes of this verdict."),
-    "min_ratio": ({"type": "number"}, "Only gaps at least this many times "
-                                      "worse."),
-    "metrics": ({"type": "array", "items": {"type": "string"}},
-                "Only these metrics: keys or patterns (phase/*)."),
-    "dim": ({"type": "string"}, "The dimension to compare by: variant, a "
-                                "matrix axis (compiler), machine, branch, "
-                                "commit, a tag, or run."),
+    "metric": (
+        {"type": "string"},
+        "A metric key (default: the suite's primary metric).",
+    ),
+    "variant": ({"type": "string"}, "A variant's name (default: the reference)."),
+    "verdict": (
+        {"type": "string", "enum": ["worse", "better", "changed"]},
+        "Only changes of this verdict.",
+    ),
+    "min_ratio": ({"type": "number"}, "Only gaps at least this many times worse."),
+    "metrics": (
+        {"type": "array", "items": {"type": "string"}},
+        "Only these metrics: keys or patterns (phase/*).",
+    ),
+    "dim": (
+        {"type": "string"},
+        "The dimension to compare by: variant, a "
+        "matrix axis (compiler), machine, branch, "
+        "commit, a tag, or run.",
+    ),
     "base": ({"type": "string"}, "The dimension's value compared with."),
-    "held": ({"type": "array", "items": {"type": "string"}},
-             "Dimensions held equal (default: what the variant is, not "
-             "what the run is)."),
-    "mode": ({"type": "string", "enum": ["base", "norm"]},
-             "base: against the baseline's value; norm: each first against "
-             "its own run's reference (for times of different machines or "
-             "sessions)."),
+    "held": (
+        {"type": "array", "items": {"type": "string"}},
+        "Dimensions held equal (default: what the variant is, not what the run is).",
+    ),
+    "mode": (
+        {"type": "string", "enum": ["base", "norm"]},
+        "base: against the baseline's value; norm: each first against "
+        "its own run's reference (for times of different machines or "
+        "sessions).",
+    ),
     "machine": ({"type": "string"}, "Only runs of this machine."),
     "branch": ({"type": "string"}, "Only runs of this branch."),
     "last": ({"type": "integer", "minimum": 1}, "Only the last N runs."),
@@ -60,24 +72,32 @@ PARAMETERS = {
     "limit": ({"type": "integer", "minimum": 1}, "At most this many items."),
     "offset": ({"type": "integer", "minimum": 0}, "Items from this one on."),
     # measuring (--allow-run)
-    "variants": ({"type": "array", "items": {"type": "string"}},
-                 "Variants, NAME=VALUE each, as nbench run -v takes them."),
-    "cases": ({"type": "array", "items": {"type": "string"}, "minItems": 1},
-              "Case names (or SUITE/NAME)."),
+    "variants": (
+        {"type": "array", "items": {"type": "string"}},
+        "Variants, NAME=VALUE each, as nbench run -v takes them.",
+    ),
+    "cases": (
+        {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "Case names (or SUITE/NAME).",
+    ),
     "suites": ({"type": "string"}, "A regular expression of suites to run."),
-    "filter": ({"type": "string"}, "A regular expression of cases to run "
-                                   "(name or suite/name)."),
-    "repetitions": ({"type": "integer", "minimum": 1}, "Repetitions of each "
-                                                       "case."),
-    "reference": ({"type": "string"}, "The variant the others are compared "
-                                      "with."),
-    "tags": ({"type": "array", "items": {"type": "string"}},
-             "Dimensions of the run, KEY=VALUE each (governor=performance)."),
+    "filter": (
+        {"type": "string"},
+        "A regular expression of cases to run (name or suite/name).",
+    ),
+    "repetitions": ({"type": "integer", "minimum": 1}, "Repetitions of each case."),
+    "reference": ({"type": "string"}, "The variant the others are compared with."),
+    "tags": (
+        {"type": "array", "items": {"type": "string"}},
+        "Dimensions of the run, KEY=VALUE each (governor=performance).",
+    ),
     "id": ({"type": "string"}, "A job's id."),
 }
 # a parameter that means something else to a tool than to the queries
-OVERRIDES = {("start_run", "quick"): "Only the suites' quick cases, with "
-                                     "the config's quick repetitions."}
+OVERRIDES = {
+    ("start_run", "quick"): "Only the suites' quick cases, with "
+    "the config's quick repetitions."
+}
 TOOLS = ["runs", "changes", "gaps", "case", "trend", "compare", "explain"]
 JOB_TOOLS = ["start_run", "start_ab", "job", "jobs", "cancel_job"]
 INSTRUCTIONS = (
@@ -90,11 +110,13 @@ INSTRUCTIONS = (
     "metric along a dimension, explain why a metric moved and the nbench "
     "ab command that confirms it. A change is real only past its noise "
     "and its repetitions' spread; say so when it is not. Each answer's "
-    "view is the explorer page showing it, to link for a person.")
+    "view is the explorer page showing it, to link for a person."
+)
 MEASURING = (
     " start_run and start_ab measure: they build and run the project's "
     "code in the background, one at a time, and can take a long time; "
-    "poll job, then ask about the run it made.")
+    "poll job, then ask about the run it made."
+)
 
 
 def describe(name):
@@ -110,14 +132,25 @@ def describe(name):
         if p.default is inspect.Parameter.empty:
             required.append(p.name)
     doc = inspect.cleandoc(method.__doc__ or name)
-    return {"name": name, "description": " ".join(doc.split()),
-            "inputSchema": {"type": "object", "properties": properties,
-                            "required": required,
-                            "additionalProperties": False},
-            "annotations": ({"readOnlyHint": True, "openWorldHint": False}
-                            if name in TOOLS or name in ("job", "jobs") else
-                            {"readOnlyHint": False, "destructiveHint": False,
-                             "openWorldHint": False})}
+    return {
+        "name": name,
+        "description": " ".join(doc.split()),
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": False,
+        },
+        "annotations": (
+            {"readOnlyHint": True, "openWorldHint": False}
+            if name in TOOLS or name in ("job", "jobs")
+            else {
+                "readOnlyHint": False,
+                "destructiveHint": False,
+                "openWorldHint": False,
+            }
+        ),
+    }
 
 
 def version():
@@ -133,7 +166,7 @@ class Server:
 
     def __init__(self, directory, jobs=None):
         self.directory = Path(directory)
-        self.jobs = jobs        # measuring, when allowed
+        self.jobs = jobs  # measuring, when allowed
         self.tools = TOOLS + (JOB_TOOLS if jobs else [])
         self.protocol = VERSIONS[0]
         self._query = None
@@ -142,8 +175,9 @@ class Server:
     def query(self):
         seen = Store(self.directory).signature()
         if self._query is None or seen != self._seen:
-            self._query = Query(Store(self.directory).history(),
-                                self.directory / "explorer.html")
+            self._query = Query(
+                Store(self.directory).history(), self.directory / "explorer.html"
+            )
             self._seen = seen
         return self._query
 
@@ -159,31 +193,38 @@ class Server:
             if method == "initialize":
                 asked = params.get("protocolVersion")
                 self.protocol = asked if asked in VERSIONS else VERSIONS[0]
-                return result(ident, {
-                    "protocolVersion": self.protocol,
-                    "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "nbench", "version": version()},
-                    "instructions": INSTRUCTIONS + (MEASURING if self.jobs
-                                                    else "")})
+                return result(
+                    ident,
+                    {
+                        "protocolVersion": self.protocol,
+                        "capabilities": {"tools": {"listChanged": False}},
+                        "serverInfo": {"name": "nbench", "version": version()},
+                        "instructions": INSTRUCTIONS + (MEASURING if self.jobs else ""),
+                    },
+                )
             if method == "ping":
                 return result(ident, {})
             if method == "tools/list":
-                return result(ident, {"tools": [describe(t)
-                                                for t in self.tools]})
+                return result(ident, {"tools": [describe(t) for t in self.tools]})
             if method == "tools/call":
-                return result(ident, self.call(params.get("name"),
-                                               params.get("arguments") or {}))
+                return result(
+                    ident, self.call(params.get("name"), params.get("arguments") or {})
+                )
             return error(ident, -32601, f"no method {method!r}")
         except BadArguments as e:
             return error(ident, -32602, str(e))
 
     def call(self, name, arguments):
         if name not in self.tools:
-            raise BadArguments(f"no tool {name!r}; there are "
-                               + ", ".join(self.tools) + (
-                                   "" if self.jobs or name not in JOB_TOOLS
-                                   else " (measuring needs nbench mcp "
-                                        "--allow-run)"))
+            raise BadArguments(
+                f"no tool {name!r}; there are "
+                + ", ".join(self.tools)
+                + (
+                    ""
+                    if self.jobs or name not in JOB_TOOLS
+                    else " (measuring needs nbench mcp --allow-run)"
+                )
+            )
         schema = describe(name)["inputSchema"]
         unknown = set(arguments) - set(schema["properties"])
         if unknown:
@@ -197,10 +238,8 @@ class Server:
             else:
                 answer = getattr(self.query(), name)(**arguments)
         except (QueryError, JobError) as e:
-            return {"content": [{"type": "text", "text": str(e)}],
-                    "isError": True}
-        text = json.dumps(answer, ensure_ascii=False,
-                          separators=(",", ":"))
+            return {"content": [{"type": "text", "text": str(e)}], "isError": True}
+        text = json.dumps(answer, ensure_ascii=False, separators=(",", ":"))
         out = {"content": [{"type": "text", "text": text}], "isError": False}
         if self.protocol >= "2025-06-18":
             out["structuredContent"] = answer
@@ -216,8 +255,7 @@ def result(ident, value):
 
 
 def error(ident, code, text):
-    return {"jsonrpc": "2.0", "id": ident,
-            "error": {"code": code, "message": text}}
+    return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": text}}
 
 
 def serve(directory, stdin=None, stdout=None, jobs=None):
@@ -240,7 +278,8 @@ def serve(directory, stdin=None, stdout=None, jobs=None):
             if isinstance(message, list) and replies:
                 replies = [replies]
         for reply in replies:
-            out.write(json.dumps(reply, ensure_ascii=False,
-                                 separators=(",", ":")) + "\n")
+            out.write(
+                json.dumps(reply, ensure_ascii=False, separators=(",", ":")) + "\n"
+            )
             out.flush()
     return 0

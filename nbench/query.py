@@ -52,7 +52,7 @@ def rounded(x, digits=6):
         return x
     if x != x or x in (float("inf"), float("-inf")):
         return None
-    if float(x).is_integer() and abs(x) < 2 ** 53:
+    if float(x).is_integer() and abs(x) < 2**53:
         return int(x)
     return float(f"{x:.{digits}g}")
 
@@ -88,11 +88,12 @@ class Query:
         if ref == "latest-full":
             return h.latest(quick=False)
         if ref == "previous":
-            found = h.previous(h.latest() if relative_to is None
-                               else relative_to)
+            found = h.previous(h.latest() if relative_to is None else relative_to)
             if found is None:
-                raise QueryError("no earlier run on the same machine (and "
-                                 "branch) to compare with; name one")
+                raise QueryError(
+                    "no earlier run on the same machine (and "
+                    "branch) to compare with; name one"
+                )
             return found
         if ref.lstrip("-").isdigit() and ref.startswith("-"):
             return self.run(int(ref))
@@ -100,49 +101,70 @@ class Query:
             want = dict(part.split(":", 1) for part in ref.split(","))
             unknown = set(want) - {"branch", "machine"}
             if unknown:
-                raise QueryError(f"a run is named by branch: or machine:, "
-                                 f"not {', '.join(sorted(unknown))}")
+                raise QueryError(
+                    f"a run is named by branch: or machine:, "
+                    f"not {', '.join(sorted(unknown))}"
+                )
             for run in reversed(h.runs):
                 if all(getattr(run, k) == v for k, v in want.items()):
                     return run.index
             raise QueryError(f"no run with {ref}")
-        by_id = [r for r in h.runs if r.id == ref] or \
-            [r for r in h.runs if r.id.startswith(ref)]
+        by_id = [r for r in h.runs if r.id == ref] or [
+            r for r in h.runs if r.id.startswith(ref)
+        ]
         if len(by_id) == 1:
             return by_id[0].index
         if len(by_id) > 1:
-            raise QueryError(f"{ref!r} names {len(by_id)} runs: "
-                             + ", ".join(r.id for r in by_id[:5]))
+            raise QueryError(
+                f"{ref!r} names {len(by_id)} runs: "
+                + ", ".join(r.id for r in by_id[:5])
+            )
         # a commit by any prefix, or by its whole hash (CI names it so)
-        by_commit = [r for r in h.runs if r.commit and (
-            r.commit.startswith(ref) or
-            (len(ref) == 40 and ref.startswith(r.commit)))]
+        by_commit = [
+            r
+            for r in h.runs
+            if r.commit
+            and (
+                r.commit.startswith(ref)
+                or (len(ref) == 40 and ref.startswith(r.commit))
+            )
+        ]
         if by_commit:
             return by_commit[-1].index
-        raise QueryError(f"no run {ref!r}; the latest are "
-                         + ", ".join(r.id for r in reversed(h.runs[-5:])))
+        raise QueryError(
+            f"no run {ref!r}; the latest are "
+            + ", ".join(r.id for r in reversed(h.runs[-5:]))
+        )
 
     def suite(self, name):
         s = self.h.suite(name)
         if s is None:
-            raise QueryError(f"no suite {name!r}; there are "
-                             + ", ".join(x.name for x in self.h.suites))
+            raise QueryError(
+                f"no suite {name!r}; there are "
+                + ", ".join(x.name for x in self.h.suites)
+            )
         return s
 
     def case_index(self, s, name):
         c = s.index(name)
         if c < 0:
             near = [x for x in s.cases if name.lower() in x.lower()][:10]
-            raise QueryError(f"no case {name!r} in {s.name}" +
-                             (f"; like it: {', '.join(near)}" if near else
-                              f"; it has {len(s.cases)} cases"))
+            raise QueryError(
+                f"no case {name!r} in {s.name}"
+                + (
+                    f"; like it: {', '.join(near)}"
+                    if near
+                    else f"; it has {len(s.cases)} cases"
+                )
+            )
         return c
 
     def metric(self, s, key):
         key = key or s.primary or (s.shown[0] if s.shown else None)
         if key not in s.shown:
-            raise QueryError(f"no metric {key!r} in {s.name}; there are "
-                             + ", ".join(s.shown))
+            raise QueryError(
+                f"no metric {key!r} in {s.name}; there are " + ", ".join(s.shown)
+            )
         return key
 
     def entry(self, s, run, name=None):
@@ -156,9 +178,10 @@ class Query:
             return (refs or entries)[0]
         found = next((e for e in entries if h.label(e) == name), None)
         if found is None:
-            raise QueryError(f"no variant {name!r} of {s.name} in "
-                             f"{h.runs[run].id}; there are "
-                             + ", ".join(h.label(e) for e in entries))
+            raise QueryError(
+                f"no variant {name!r} of {s.name} in "
+                f"{h.runs[run].id}; there are " + ", ".join(h.label(e) for e in entries)
+            )
         return found
 
     def latest_with(self, s, c=-1):
@@ -169,36 +192,47 @@ class Query:
         def has(r):
             es = h.entries_of(s, r)
             return s.ran(c, es) if c >= 0 else bool(es)
+
         order = list(range(len(h.runs) - 1, -1, -1))
-        found = next((r for r in order if not h.runs[r].quick and has(r)),
-                     None)
+        found = next((r for r in order if not h.runs[r].quick and has(r)), None)
         if found is None:
             found = next((r for r in order if has(r)), None)
         if found is None:
-            raise QueryError(f"no run has {s.name}" +
-                             (f"/{s.cases[c]}" if c >= 0 else ""))
+            raise QueryError(
+                f"no run has {s.name}" + (f"/{s.cases[c]}" if c >= 0 else "")
+            )
         return found
 
     def view(self, **route):
         """The explorer page showing this, its address as web/src/state
         holds it (defaults left out)."""
         defaults = {"vs": "auto", "cmode": "base"}
-        params = {k: v for k, v in route.items()
-                  if v not in (None, "") and defaults.get(k) != v}
+        params = {
+            k: v
+            for k, v in route.items()
+            if v not in (None, "") and defaults.get(k) != v
+        }
         address = "#" + urlencode(params) if params else ""
         return f"{self.page or 'explorer.html'}{address}"
 
     def describe(self, run):
         r = self.h.runs[run]
-        return {"id": r.id, "date": r.date, "commit": r.commit,
-                "dirty": r.dirty, "branch": r.branch, "machine": r.machine,
-                "quick": r.quick}
+        return {
+            "id": r.id,
+            "date": r.date,
+            "commit": r.commit,
+            "dirty": r.dirty,
+            "branch": r.branch,
+            "machine": r.machine,
+            "quick": r.quick,
+        }
 
     def table(self, *runs):
         """The runs an answer names (by id elsewhere in it), each once."""
-        return {self.h.runs[r].id: {k: v for k, v in self.describe(r).items()
-                                    if k != "id"}
-                for r in dict.fromkeys(runs)}
+        return {
+            self.h.runs[r].id: {k: v for k, v in self.describe(r).items() if k != "id"}
+            for r in dict.fromkeys(runs)
+        }
 
     # questions -----------------------------------------------------------
 
@@ -206,21 +240,41 @@ class Query:
         """What has been measured, latest first: each run's id, date,
         commit, branch, machine, tags, variants and suites."""
         h = self.h
-        found = [r for r in h.runs if (not machine or r.machine == machine)
-                 and (not branch or r.branch == branch)
-                 and (quick or not r.quick)]
+        found = [
+            r
+            for r in h.runs
+            if (not machine or r.machine == machine)
+            and (not branch or r.branch == branch)
+            and (quick or not r.quick)
+        ]
         found = found[::-1][:last] if last else found[::-1]
-        return {"total": len(found), "runs": [
-            {**self.describe(r.index), "tags": r.tags,
-             "reference": r.reference,
-             "variants": [h.label(e) for e in h.by_run[r.index]],
-             "suites": [s.name for s in h.suites
-                        if h.entries_of(s, r.index)],
-             "view": self.view(run=r.id)} for r in found]}
+        return {
+            "total": len(found),
+            "runs": [
+                {
+                    **self.describe(r.index),
+                    "tags": r.tags,
+                    "reference": r.reference,
+                    "variants": [h.label(e) for e in h.by_run[r.index]],
+                    "suites": [s.name for s in h.suites if h.entries_of(s, r.index)],
+                    "view": self.view(run=r.id),
+                }
+                for r in found
+            ],
+        }
 
-    def changes(self, run="latest", against="previous", suite=None,
-                verdict=None, metrics=None, limit=LIMIT, offset=0,
-                threshold=None, mapping=None):
+    def changes(
+        self,
+        run="latest",
+        against="previous",
+        suite=None,
+        verdict=None,
+        metrics=None,
+        limit=LIMIT,
+        offset=0,
+        threshold=None,
+        mapping=None,
+    ):
         """What moved past its noise from run `against` to `run`: each
         metric of each case and variant (worse, better, or changed when it
         has no better way), and cases that newly failed. Worse first, the
@@ -230,62 +284,95 @@ class Query:
         after = self.run(run)
         before = self.run(against, relative_to=after)
         if not analysis.pairs(h, before, after, mapping):
-            raise QueryError("the runs share no variant name; pair them "
-                             "(mapping OLD=NEW)")
+            raise QueryError(
+                "the runs share no variant name; pair them (mapping OLD=NEW)"
+            )
         if suite:
             self.suite(suite)
-        found = analysis.changes(h, after, before, [suite] if suite else None,
-                                 mapping, threshold)
+        found = analysis.changes(
+            h, after, before, [suite] if suite else None, mapping, threshold
+        )
         if metrics:
-            found = [x for x in found
-                     if x.key in self.metric_keys(metrics, after, before)]
-        summary = {v: sum(1 for x in found if x.verdict == v)
-                   for v in ("worse", "better", "changed")}
+            found = [
+                x for x in found if x.key in self.metric_keys(metrics, after, before)
+            ]
+        summary = {
+            v: sum(1 for x in found if x.verdict == v)
+            for v in ("worse", "better", "changed")
+        }
         if verdict:
             found = [x for x in found if x.verdict == verdict]
         a, b = h.runs[after], h.runs[before]
         items = []
-        for x in found[offset:offset + limit]:
+        for x in found[offset : offset + limit]:
             d = x.suite.metric(x.key) if x.key != "error" else {}
-            item = {"suite": x.suite.name, "case": x.suite.cases[x.case],
-                    "variant": h.label(x.entry), "metric": x.key,
-                    "label": d.get("label", "error"),
-                    "unit": d.get("unit", ""), "better": d.get("better"),
-                    "was": rounded(x.was), "now": rounded(x.now),
-                    "change": rounded(x.change),
-                    "noise": rounded(x.noise), "verdict": x.verdict,
-                    "view": self.view(tab="cases", run=a.id, vs=b.id,
-                                      suite=x.suite.name,
-                                      case=x.suite.cases[x.case],
-                                      metric=x.key if d else None,
-                                      line=h.label(x.entry))}
+            item = {
+                "suite": x.suite.name,
+                "case": x.suite.cases[x.case],
+                "variant": h.label(x.entry),
+                "metric": x.key,
+                "label": d.get("label", "error"),
+                "unit": d.get("unit", ""),
+                "better": d.get("better"),
+                "was": rounded(x.was),
+                "now": rounded(x.now),
+                "change": rounded(x.change),
+                "noise": rounded(x.noise),
+                "verdict": x.verdict,
+                "view": self.view(
+                    tab="cases",
+                    run=a.id,
+                    vs=b.id,
+                    suite=x.suite.name,
+                    case=x.suite.cases[x.case],
+                    metric=x.key if d else None,
+                    line=h.label(x.entry),
+                ),
+            }
             if h.label(x.before) != h.label(x.entry):
                 item["was_variant"] = h.label(x.before)
             items.append(item)
-        return {"run": a.id, "against": b.id,
-                "runs": self.table(after, before), "summary": summary, "total": len(found), "offset": offset,
-                "items": items,
-                "view": self.view(run=a.id, vs=b.id)}
+        return {
+            "run": a.id,
+            "against": b.id,
+            "runs": self.table(after, before),
+            "summary": summary,
+            "total": len(found),
+            "offset": offset,
+            "items": items,
+            "view": self.view(run=a.id, vs=b.id),
+        }
 
     def metric_keys(self, patterns, *runs):
         """The metric keys of runs' suites that patterns name; a pattern
         naming none is an error (a filter that never matches is a typo)."""
         if isinstance(patterns, str):
             patterns = [p for p in patterns.split(",") if p.strip()]
-        keys = {k for s in self.h.suites
-                if any(self.h.entries_of(s, r) for r in runs)
-                for k in s.shown}
+        keys = {
+            k
+            for s in self.h.suites
+            if any(self.h.entries_of(s, r) for r in runs)
+            for k in s.shown
+        }
         found = set()
         for pattern in patterns:
             named = {k for k in keys if fnmatch.fnmatchcase(k, pattern.strip())}
             if not named:
-                raise QueryError(f"no metric {pattern!r}; there are "
-                                 + ", ".join(sorted(keys)[:30]))
+                raise QueryError(
+                    f"no metric {pattern!r}; there are " + ", ".join(sorted(keys)[:30])
+                )
             found |= named
         return found
 
-    def gaps(self, run="latest", suite=None, min_ratio=None, limit=LIMIT,
-             offset=0, threshold=None):
+    def gaps(
+        self,
+        run="latest",
+        suite=None,
+        min_ratio=None,
+        limit=LIMIT,
+        offset=0,
+        threshold=None,
+    ):
         """Where a reference's best is behind the best variant compared
         with it, past the threshold and its noise, with the counters where
         it spends more. The largest first; ratio None is behind a 0."""
@@ -297,22 +384,40 @@ class Query:
         if min_ratio:
             found = [g for g in found if g.ratio >= min_ratio]
         items = []
-        for g in found[offset:offset + limit]:
+        for g in found[offset : offset + limit]:
             s, d = g.suite, g.suite.metric(g.suite.primary)
-            items.append({
-                "suite": s.name, "case": s.cases[g.case],
-                "metric": s.primary, "unit": d.get("unit", ""),
-                "better": d.get("better"),
-                "reference": h.label(g.ref), "value": rounded(g.ours),
-                "best_other": h.label(g.who), "other_value": rounded(g.theirs),
-                "ratio": rounded(g.ratio, 4),
-                "counters": [{"metric": k, "reference": rounded(a),
-                              "other": rounded(b)} for k, a, b in g.counters],
-                "view": self.view(tab="cases", run=h.runs[r].id, suite=s.name,
-                                  case=s.cases[g.case])})
-        return {"run": h.runs[r].id, "runs": self.table(r),
-                "total": len(found), "offset": offset, "items": items,
-                "view": self.view(run=h.runs[r].id, gapSuite=suite)}
+            items.append(
+                {
+                    "suite": s.name,
+                    "case": s.cases[g.case],
+                    "metric": s.primary,
+                    "unit": d.get("unit", ""),
+                    "better": d.get("better"),
+                    "reference": h.label(g.ref),
+                    "value": rounded(g.ours),
+                    "best_other": h.label(g.who),
+                    "other_value": rounded(g.theirs),
+                    "ratio": rounded(g.ratio, 4),
+                    "counters": [
+                        {"metric": k, "reference": rounded(a), "other": rounded(b)}
+                        for k, a, b in g.counters
+                    ],
+                    "view": self.view(
+                        tab="cases",
+                        run=h.runs[r].id,
+                        suite=s.name,
+                        case=s.cases[g.case],
+                    ),
+                }
+            )
+        return {
+            "run": h.runs[r].id,
+            "runs": self.table(r),
+            "total": len(found),
+            "offset": offset,
+            "items": items,
+            "view": self.view(run=h.runs[r].id, gapSuite=suite),
+        }
 
     def case(self, suite, case, run=None):
         """A case in a run (by default the latest that has it): every metric
@@ -326,8 +431,9 @@ class Query:
         if not s.ran(c, entries):
             raise QueryError(f"{suite}/{case} did not run in {h.runs[r].id}")
         vs = h.previous(r)
-        gapped = {(g.suite.name, g.suite.cases[g.case])
-                  for g in analysis.gaps(h, r, [s.name])}
+        gapped = {
+            (g.suite.name, g.suite.cases[g.case]) for g in analysis.gaps(h, r, [s.name])
+        }
         metrics = []
         for key in s.shown:
             values = {}
@@ -342,33 +448,63 @@ class Query:
                 # (null only when there is none: against 0)
                 values[h.label(e)] = {
                     "value": rounded(v),
-                    **({"reference": True} if ref is None or ref == e else
-                       {"ratio": rounded(analysis.ratio(
-                           v, s.value(c, key, ref)), 4)}),
+                    **(
+                        {"reference": True}
+                        if ref is None or ref == e
+                        else {
+                            "ratio": rounded(analysis.ratio(v, s.value(c, key, ref)), 4)
+                        }
+                    ),
                     "spread": rounded(s.value(c, key + "_spread", e), 4),
-                    **({"reps": [rounded(x) for x in reps]} if reps else {})}
+                    **({"reps": [rounded(x) for x in reps]} if reps else {}),
+                }
             if values:
-                metrics.append({"metric": key, "label": d["label"],
-                                "unit": d.get("unit", ""),
-                                "better": d.get("better"),
-                                "section": d.get("section"),
-                                "noise": rounded(analysis.noise(h, s, key, r),
-                                                 4),
-                                "values": values})
-        variants = [{"name": h.label(e),
-                     "reference": (h.label(h.reference(e))
-                                   if h.reference(e) is not None else None),
-                     **({"error": s.error(c, e)} if s.error(c, e) else {})}
-                    for e in entries]
-        return {"suite": s.name, "case": s.cases[c], "params": s.params[c],
-                "run": h.runs[r].id, "runs": self.table(r),
-                "flags": sorted(analysis.flags(h, s, c, r, vs, gapped)),
-                "variants": variants, "metrics": metrics,
-                "view": self.view(tab="cases", run=h.runs[r].id, suite=s.name,
-                                  case=s.cases[c])}
+                metrics.append(
+                    {
+                        "metric": key,
+                        "label": d["label"],
+                        "unit": d.get("unit", ""),
+                        "better": d.get("better"),
+                        "section": d.get("section"),
+                        "noise": rounded(analysis.noise(h, s, key, r), 4),
+                        "values": values,
+                    }
+                )
+        variants = [
+            {
+                "name": h.label(e),
+                "reference": (
+                    h.label(h.reference(e)) if h.reference(e) is not None else None
+                ),
+                **({"error": s.error(c, e)} if s.error(c, e) else {}),
+            }
+            for e in entries
+        ]
+        return {
+            "suite": s.name,
+            "case": s.cases[c],
+            "params": s.params[c],
+            "run": h.runs[r].id,
+            "runs": self.table(r),
+            "flags": sorted(analysis.flags(h, s, c, r, vs, gapped)),
+            "variants": variants,
+            "metrics": metrics,
+            "view": self.view(
+                tab="cases", run=h.runs[r].id, suite=s.name, case=s.cases[c]
+            ),
+        }
 
-    def trend(self, suite, case, metric=None, variant=None, last=None,
-              machine=None, branch=None, quick=False):
+    def trend(
+        self,
+        suite,
+        case,
+        metric=None,
+        variant=None,
+        last=None,
+        machine=None,
+        branch=None,
+        quick=False,
+    ):
         """A metric of a case under a variant (the reference by default)
         over the runs that have it, oldest first: each run's value, the
         range of its repetitions, and the noise band of the runs before
@@ -380,12 +516,15 @@ class Query:
         latest = self.latest_with(s, c)
         if variant is None:
             variant = h.label(self.entry(s, latest))
-        runs = [r.index for r in h.runs
-                if (quick or not r.quick or r.index == latest)
-                and (not machine or r.machine == machine)
-                and (not branch or r.branch == branch)
-                and s.ran(c, h.entries_of(s, r.index))
-                and h.entry_in(r.index, variant) is not None]
+        runs = [
+            r.index
+            for r in h.runs
+            if (quick or not r.quick or r.index == latest)
+            and (not machine or r.machine == machine)
+            and (not branch or r.branch == branch)
+            and s.ran(c, h.entries_of(s, r.index))
+            and h.entry_in(r.index, variant) is not None
+        ]
         if last:
             runs = runs[-last:]
         if not runs:
@@ -396,28 +535,65 @@ class Query:
         points = []
         for j, r in enumerate(runs):
             st = steps.get(j)
-            points.append({
-                "run": h.runs[r].id, "value": rounded(t.points[j]),
-                **({"low": rounded(t.ranges[j][0]),
-                    "high": rounded(t.ranges[j][1]),
-                    "median": rounded(t.ranges[j][2])} if t.ranges[j] else {}),
-                "band": ([rounded(t.band.lo[j]), rounded(t.band.hi[j])]
-                         if t.band.lo[j] is not None else None),
-                "step": st["dir"] if st else None,
-                **({"worse": st["worse"]} if st else {})})
-        return {"suite": s.name, "case": s.cases[c], "metric": key,
-                "label": d["label"], "unit": d.get("unit", ""),
-                "better": d.get("better"), "variant": variant,
-                "noise": rounded(analysis.noise(h, s, key, runs[-1]), 4),
-                "steps": len(t.band.steps), "points": points,
-                "runs": self.table(*runs),
-                "view": self.view(tab="cases", run=h.runs[runs[-1]].id,
-                                  suite=s.name, case=s.cases[c], metric=key,
-                                  line=variant)}
+            points.append(
+                {
+                    "run": h.runs[r].id,
+                    "value": rounded(t.points[j]),
+                    **(
+                        {
+                            "low": rounded(t.ranges[j][0]),
+                            "high": rounded(t.ranges[j][1]),
+                            "median": rounded(t.ranges[j][2]),
+                        }
+                        if t.ranges[j]
+                        else {}
+                    ),
+                    "band": (
+                        [rounded(t.band.lo[j]), rounded(t.band.hi[j])]
+                        if t.band.lo[j] is not None
+                        else None
+                    ),
+                    "step": st["dir"] if st else None,
+                    **({"worse": st["worse"]} if st else {}),
+                }
+            )
+        return {
+            "suite": s.name,
+            "case": s.cases[c],
+            "metric": key,
+            "label": d["label"],
+            "unit": d.get("unit", ""),
+            "better": d.get("better"),
+            "variant": variant,
+            "noise": rounded(analysis.noise(h, s, key, runs[-1]), 4),
+            "steps": len(t.band.steps),
+            "points": points,
+            "runs": self.table(*runs),
+            "view": self.view(
+                tab="cases",
+                run=h.runs[runs[-1]].id,
+                suite=s.name,
+                case=s.cases[c],
+                metric=key,
+                line=variant,
+            ),
+        }
 
-    def compare(self, suite, metric=None, dim=None, base=None, held=None,
-                mode="base", machine=None, branch=None, last=None,
-                limit=LIMIT, offset=0, quick=False):
+    def compare(
+        self,
+        suite,
+        metric=None,
+        dim=None,
+        base=None,
+        held=None,
+        mode="base",
+        machine=None,
+        branch=None,
+        last=None,
+        limit=LIMIT,
+        offset=0,
+        quick=False,
+    ):
         """A metric of a suite along one dimension (variant, compiler,
         machine, branch, commit, a tag, or run), against a baseline value,
         the held dimensions equal; for each combination of them the latest
@@ -428,9 +604,12 @@ class Query:
         h = self.h
         s = self.suite(suite)
         key = self.metric(s, metric)
-        scope = [r.index for r in h.runs
-                 if (not machine or r.machine == machine)
-                 and (not branch or r.branch == branch)]
+        scope = [
+            r.index
+            for r in h.runs
+            if (not machine or r.machine == machine)
+            and (not branch or r.branch == branch)
+        ]
         full = [r for r in scope if not h.runs[r].quick]
         if not quick and any(h.entries_of(s, r) for r in full):
             scope = full  # quick runs only when asked, or all there is
@@ -442,47 +621,83 @@ class Query:
             raise QueryError("nothing varies among the runs in scope")
         dim = dim or dims[0]
         if dim not in dims:
-            raise QueryError(f"{dim!r} does not vary; these do: "
-                             + ", ".join(dims))
+            raise QueryError(f"{dim!r} does not vary; these do: " + ", ".join(dims))
         others = [d for d in dims if d not in (dim, "run")]
         if held is None:
             held = analysis.default_held(h, entries, dim, others)
         unknown = [d for d in held if d not in others]
         if unknown:
-            raise QueryError(f"cannot hold {', '.join(unknown)} equal; "
-                             "these vary: " + ", ".join(others))
+            raise QueryError(
+                f"cannot hold {', '.join(unknown)} equal; "
+                "these vary: " + ", ".join(others)
+            )
         p = analysis.pivot(h, s, key, entries, dim, base, held, mode)
         d = s.metric(key)
-        geomean = [1 if v == p.base else rounded(analysis.gmean(
-            [row["cells"][i]["ratio"] for row in p.rows
-             if row["cells"][i]]), 4) for i, v in enumerate(p.values)]
+        geomean = [
+            1
+            if v == p.base
+            else rounded(
+                analysis.gmean(
+                    [row["cells"][i]["ratio"] for row in p.rows if row["cells"][i]]
+                ),
+                4,
+            )
+            for i, v in enumerate(p.values)
+        ]
         rows, named = [], []
-        for row in p.rows[offset:offset + limit]:
+        for row in p.rows[offset : offset + limit]:
             cells = {}
-            for v, cell in zip(p.values, row["cells"]):
+            for v, cell in zip(p.values, row["cells"], strict=True):
                 if cell:
                     e = h.entries[cell["entry"]]
                     named.append(e.run)
                     # the baseline says so; any other has its ratio to it
-                    cells[v] = {"value": rounded(cell["value"]),
-                                **({"base": True} if v == p.base else
-                                   {"ratio": rounded(cell["ratio"], 4)}),
-                                "run": h.runs[e.run].id, "variant": e.name}
-            rows.append({"case": s.cases[row["case"]], "group": row["group"],
-                         "cells": cells})
-        return {"suite": s.name, "metric": key, "label": d["label"],
-                "unit": d.get("unit", ""), "better": d.get("better"),
-                "dim": dim, "dims": dims, "values": p.values, "base": p.base,
-                "held": p.held, "mode": mode, "from_runs": p.runs,
-                "from_machines": p.machines, "geomean": dict(zip(p.values, geomean)),
-                "total": len(p.rows), "offset": offset, "rows": rows,
-                "runs": self.table(*named),
-                "view": self.view(tab="compare", suite=s.name, metric=key,
-                                  dim=dim, base=p.base, cmode=mode,
-                                  held=",".join(p.held) or "-")}
+                    cells[v] = {
+                        "value": rounded(cell["value"]),
+                        **(
+                            {"base": True}
+                            if v == p.base
+                            else {"ratio": rounded(cell["ratio"], 4)}
+                        ),
+                        "run": h.runs[e.run].id,
+                        "variant": e.name,
+                    }
+            rows.append(
+                {"case": s.cases[row["case"]], "group": row["group"], "cells": cells}
+            )
+        return {
+            "suite": s.name,
+            "metric": key,
+            "label": d["label"],
+            "unit": d.get("unit", ""),
+            "better": d.get("better"),
+            "dim": dim,
+            "dims": dims,
+            "values": p.values,
+            "base": p.base,
+            "held": p.held,
+            "mode": mode,
+            "from_runs": p.runs,
+            "from_machines": p.machines,
+            "geomean": dict(zip(p.values, geomean, strict=True)),
+            "total": len(p.rows),
+            "offset": offset,
+            "rows": rows,
+            "runs": self.table(*named),
+            "view": self.view(
+                tab="compare",
+                suite=s.name,
+                metric=key,
+                dim=dim,
+                base=p.base,
+                cmode=mode,
+                held=",".join(p.held) or "-",
+            ),
+        }
 
-    def explain(self, suite, case, run=None, against="previous",
-                variant=None, metric=None):
+    def explain(
+        self, suite, case, run=None, against="previous", variant=None, metric=None
+    ):
         """Why a metric of a case (the suite's primary by default) moved
         from run `against` to `run` under a variant (the reference by
         default): past its noise or not, more than its repetitions spread
@@ -499,30 +714,50 @@ class Query:
         name = h.label(a)
         b = h.entry_in(before, name)
         if b is None or not s.has(b):
-            raise QueryError(f"{name!r} did not run {suite} in "
-                             f"{h.runs[before].id}")
+            raise QueryError(f"{name!r} did not run {suite} in {h.runs[before].id}")
         x = analysis.explain(h, s, c, b, a, key)
         ra, rb = h.runs[after], h.runs[before]
         same = ra.commit == rb.commit
-        command = (f"nbench ab -s {s.name} -c '{s.cases[c]}' "
-                   f"-r {x.repetitions}" if same else
-                   f"nbench ab -s {s.name} -v before=git:{rb.commit} "
-                   f"-v after=git:{ra.commit} -c '{s.cases[c]}' "
-                   f"-r {x.repetitions}")
+        command = (
+            f"nbench ab -s {s.name} -c '{s.cases[c]}' -r {x.repetitions}"
+            if same
+            else f"nbench ab -s {s.name} -v before=git:{rb.commit} "
+            f"-v after=git:{ra.commit} -c '{s.cases[c]}' "
+            f"-r {x.repetitions}"
+        )
         d = s.metric(key)
-        return {"suite": s.name, "case": s.cases[c], "variant": name,
-                "metric": key, "label": d["label"], "unit": d.get("unit", ""),
-                "run": ra.id, "against": rb.id,
-                "runs": self.table(after, before),
-                "was": rounded(x.was), "now": rounded(x.now),
-                "change": rounded(x.change), "noise": rounded(x.noise),
-                "spread": rounded(x.spread, 4), "past_noise": x.past,
-                # true, false, or null: its repetitions' spread is not known
-                "real": x.real, "cause": x.cause, "lines": x.lines,
-                "confirm": command,
-                "view": self.view(tab="cases", run=ra.id, vs=rb.id,
-                                  suite=s.name, case=s.cases[c], metric=key,
-                                  line=name, point=ra.id)}
+        return {
+            "suite": s.name,
+            "case": s.cases[c],
+            "variant": name,
+            "metric": key,
+            "label": d["label"],
+            "unit": d.get("unit", ""),
+            "run": ra.id,
+            "against": rb.id,
+            "runs": self.table(after, before),
+            "was": rounded(x.was),
+            "now": rounded(x.now),
+            "change": rounded(x.change),
+            "noise": rounded(x.noise),
+            "spread": rounded(x.spread, 4),
+            "past_noise": x.past,
+            # true, false, or null: its repetitions' spread is not known
+            "real": x.real,
+            "cause": x.cause,
+            "lines": x.lines,
+            "confirm": command,
+            "view": self.view(
+                tab="cases",
+                run=ra.id,
+                vs=rb.id,
+                suite=s.name,
+                case=s.cases[c],
+                metric=key,
+                line=name,
+                point=ra.id,
+            ),
+        }
 
 
 def of_documents(documents, page=None):

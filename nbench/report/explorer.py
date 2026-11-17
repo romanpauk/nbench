@@ -8,21 +8,22 @@ from importlib import resources
 from pathlib import Path
 
 from .. import store
+from ..model import History
+from ..store import Store
+from . import dataset
 
 # the runs a page shows by default: a page opened from a file carries every
 # run it shows, about 30 KB each
 WINDOW = 200
-from ..model import History
-from ..store import Store
-from . import dataset
 
 
 def page(packed, project):
     """The built page (web/, npm run build) with the packed data in it."""
     template = resources.files(__package__).joinpath("explorer.html").read_text()
     title = f"{project} bench".strip().replace("<", "&lt;")
-    return (template.replace("__NBENCH_TITLE__", title)
-            .replace("__NBENCH_DATA__", packed))
+    return template.replace("__NBENCH_TITLE__", title).replace(
+        "__NBENCH_DATA__", packed
+    )
 
 
 def write_run(out, document):
@@ -31,8 +32,9 @@ def write_run(out, document):
     out = Path(out)
     project = document["meta"].get("project", "")
     back = "../explorer.html" if document["meta"].get("explorer") else ""
-    packed = dataset.build(History.of([(out, document)]), project, back,
-                           href=lambda directory: "./")
+    packed = dataset.build(
+        History.of([(out, document)]), project, back, href=lambda _: "./"
+    )
     path = out / "report.html"
     path.write_text(page(packed, project))
     return path
@@ -49,8 +51,7 @@ def export(path, limit=None):
     if not found:
         return None
     project = found[-1][1]["meta"].get("project", "")
-    return dataset.build(History.of(found), project,
-                         href=lambda directory: "")
+    return dataset.build(History.of(found), project, href=lambda _: "")
 
 
 def write_directory(directory, project="", limit=WINDOW, out=None):
@@ -61,16 +62,21 @@ def write_directory(directory, project="", limit=WINDOW, out=None):
     if not found:
         return None
     project = project or found[-1][1]["meta"].get("project", "")
-    out = Path(out) if out else (
-        Path(directory).parent if store.is_archive(directory)
-        else Path(directory)) / "explorer.html"
+    out = (
+        Path(out)
+        if out
+        else (
+            Path(directory).parent if store.is_archive(directory) else Path(directory)
+        )
+        / "explorer.html"
+    )
 
     def href(run_directory):
         # a run directory's reports, from the page; a run file has none
         if run_directory is None:
             return ""
-        return os.path.relpath(run_directory, out.parent).replace(
-            os.sep, "/") + "/"
+        return os.path.relpath(run_directory, out.parent).replace(os.sep, "/") + "/"
+
     packed = dataset.build(History.of(found), project, href=href)
     out.write_text(page(packed, project))
     return out

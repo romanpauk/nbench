@@ -7,8 +7,12 @@ from pathlib import Path
 
 from .metrics import Metrics
 
-NAMES = ["nbench_conf.py", "benchmarks/nbench_conf.py",
-         "benchmark/nbench_conf.py", "bench/nbench_conf.py"]
+NAMES = [
+    "nbench_conf.py",
+    "benchmarks/nbench_conf.py",
+    "benchmark/nbench_conf.py",
+    "bench/nbench_conf.py",
+]
 
 
 class Config:
@@ -47,20 +51,39 @@ class Config:
                       without the config read so too)
     """
 
-    def __init__(self, *, name=None, suites=(), metrics=(), variant=None,
-                 default_variants=None, reference=None, matrix=None,
-                 build=None, subst=None, fixtures=None, derive=(),
-                 reports="build/nbench/reports", cache="build/nbench/cache",
-                 repetitions=2, min_time="0.1s", quick_repetitions=3,
-                 threshold=0.03, ab_metrics=("cycles", "instructions"),
-                 machine=None, root=None, renamed=None, fail_metrics=None):
+    def __init__(
+        self,
+        *,
+        name=None,
+        suites=(),
+        metrics=(),
+        variant=None,
+        default_variants=None,
+        reference=None,
+        matrix=None,
+        build=None,
+        subst=None,
+        fixtures=None,
+        derive=(),
+        reports="build/nbench/reports",
+        cache="build/nbench/cache",
+        repetitions=2,
+        min_time="0.1s",
+        quick_repetitions=3,
+        threshold=0.03,
+        ab_metrics=("cycles", "instructions"),
+        machine=None,
+        root=None,
+        renamed=None,
+        fail_metrics=None,
+    ):
         self.name, self.suites = name, list(suites)
-        self.metrics = Metrics(list(metrics) +
-                               [m for d in derive for m in d.metrics])
+        self.metrics = Metrics(list(metrics) + [m for d in derive for m in d.metrics])
         self.variant, self.default_variants = variant, default_variants
         self.reference, self.matrix = reference, dict(matrix or {})
-        self.build = (build if isinstance(build, (list, tuple))
-                      else [build] if build else [])
+        self.build = (
+            build if isinstance(build, (list, tuple)) else [build] if build else []
+        )
         self.subst, self.fixtures = dict(subst or {}), dict(fixtures or {})
         self.derive = list(derive)
         self.reports, self.cache = reports, cache
@@ -93,15 +116,20 @@ def find(start=None):
 def load(path=None):
     path = Path(path) if path else find()
     if path is None:
-        sys.exit("nbench: no config: write nbench_conf.py (or "
-                 "benchmarks/nbench_conf.py) defining `config`, or pass "
-                 "--config")
+        sys.exit(
+            "nbench: no config: write nbench_conf.py (or "
+            "benchmarks/nbench_conf.py) defining `config`, or pass "
+            "--config"
+        )
     path = path.resolve()
     sys.path.insert(0, str(path.parent))
     # the repository's root too, so the config can import the project's
     # Python modules
-    top = subprocess.run(["git", "-C", str(path.parent), "rev-parse",
-                          "--show-toplevel"], capture_output=True, text=True)
+    top = subprocess.run(
+        ["git", "-C", str(path.parent), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+    )
     if top.returncode == 0 and top.stdout.strip() not in sys.path:
         sys.path.insert(1, top.stdout.strip())
     # no __pycache__ beside the config or the project modules it imports
@@ -114,8 +142,7 @@ def load(path=None):
     if not isinstance(config, Config):
         sys.exit(f"nbench: {path} defines no `config = Config(...)`")
     if config.root is None:
-        config.root = (Path(top.stdout.strip()) if top.returncode == 0
-                       else path.parent)
+        config.root = Path(top.stdout.strip()) if top.returncode == 0 else path.parent
     elif not config.root.is_absolute():
         config.root = (path.parent / config.root).resolve()
     if str(config.root) not in sys.path:

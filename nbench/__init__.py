@@ -17,15 +17,33 @@ from .parsers import gbench, native, regex
 from .suites import Command, GoogleBenchmark, Native, Programs, Python
 from .variants import Variant, cmake, worktree
 
-__all__ = ["Config", "Metric", "Variant", "Native",
-           "GoogleBenchmark", "Command", "Programs", "Python", "Derive",
-           "difference", "steady_state", "usage", "perf_stat", "regex",
-           "native", "gbench", "cmake", "worktree", "same_file"]
+__all__ = [
+    "Command",
+    "Config",
+    "Derive",
+    "GoogleBenchmark",
+    "Metric",
+    "Native",
+    "Programs",
+    "Python",
+    "Variant",
+    "cmake",
+    "difference",
+    "gbench",
+    "native",
+    "perf_stat",
+    "regex",
+    "same_file",
+    "steady_state",
+    "usage",
+    "worktree",
+]
 
 
 def same_file(a, b):
     """Whether two paths name the same file (for Variant.verify)."""
     import os
+
     try:
         return os.path.samefile(a, b)
     except (OSError, TypeError):

@@ -21,11 +21,11 @@ from nbench.report import dataset  # noqa: E402
 
 FIXTURES = ROOT / "web" / "public" / "fixtures"
 OUT = ROOT / "web" / "test" / "vectors.json"
-EXPLAINED = 40      # explanations of the first changes of each fixture
-TRENDS = 4          # cases of each suite followed over the runs
-PIVOTS = 3          # suites compared along their first dimension
-ROWS = 60           # the first rows of each comparison
-FLAGGED = 150       # the first cases of each suite whose flags are kept
+EXPLAINED = 40  # explanations of the first changes of each fixture
+TRENDS = 4  # cases of each suite followed over the runs
+PIVOTS = 3  # suites compared along their first dimension
+ROWS = 60  # the first rows of each comparison
+FLAGGED = 150  # the first cases of each suite whose flags are kept
 
 
 def num(x):
@@ -39,10 +39,15 @@ def num(x):
 
 
 def of(h, data):
-    out = {"previous": [h.previous(r.index) for r in h.runs],
-           "reference": [e.reference for e in h.entries],
-           "changes": [], "explain": [], "trends": [], "pivots": [],
-           "flags": []}
+    out = {
+        "previous": [h.previous(r.index) for r in h.runs],
+        "reference": [e.reference for e in h.entries],
+        "changes": [],
+        "explain": [],
+        "trends": [],
+        "pivots": [],
+        "flags": [],
+    }
     for r in h.runs:
         p = h.previous(r.index)
         if p is None:
@@ -50,20 +55,38 @@ def of(h, data):
         for x in analysis.changes(h, r.index, p):
             if x.key == "error":
                 continue  # the page lists failures, not as changes
-            out["changes"].append({
-                "run": r.index, "against": p, "suite": x.suite.name,
-                "case": x.suite.cases[x.case], "entry": x.entry,
-                "before": x.before, "key": x.key, "verdict": x.verdict,
-                "change": num(x.change)})
+            out["changes"].append(
+                {
+                    "run": r.index,
+                    "against": p,
+                    "suite": x.suite.name,
+                    "case": x.suite.cases[x.case],
+                    "entry": x.entry,
+                    "before": x.before,
+                    "key": x.key,
+                    "verdict": x.verdict,
+                    "change": num(x.change),
+                }
+            )
     for v in out["changes"][:EXPLAINED]:
         s = h.suite(v["suite"])
-        x = analysis.explain(h, s, s.index(v["case"]), v["before"],
-                             v["entry"], v["key"])
-        out["explain"].append({
-            "suite": v["suite"], "case": v["case"], "before": v["before"],
-            "after": v["entry"], "key": v["key"], "past": x.past,
-            "real": x.real, "cause": x.cause, "repetitions": x.repetitions,
-            "lines": x.lines})
+        x = analysis.explain(
+            h, s, s.index(v["case"]), v["before"], v["entry"], v["key"]
+        )
+        out["explain"].append(
+            {
+                "suite": v["suite"],
+                "case": v["case"],
+                "before": v["before"],
+                "after": v["entry"],
+                "key": v["key"],
+                "past": x.past,
+                "real": x.real,
+                "cause": x.cause,
+                "repetitions": x.repetitions,
+                "lines": x.lines,
+            }
+        )
     for s in h.suites:
         if not s.primary:
             continue
@@ -71,29 +94,36 @@ def of(h, data):
         for c in range(len(s.cases)):
             if followed == TRENDS:
                 break
-            runs = [r.index for r in h.runs
-                    if s.ran(c, h.entries_of(s, r.index))]
+            runs = [r.index for r in h.runs if s.ran(c, h.entries_of(s, r.index))]
             if len(runs) < 3:
                 continue
             last = h.entries_of(s, runs[-1])
-            name = h.label(h.reference(last[0]) if h.reference(last[0])
-                           is not None else last[0])
+            name = h.label(
+                h.reference(last[0]) if h.reference(last[0]) is not None else last[0]
+            )
             runs = [r for r in runs if h.entry_in(r, name) is not None]
             if len(runs) < 3:
                 continue
             t = analysis.trend(h, s, c, s.primary, name, runs)
             followed += 1
-            out["trends"].append({
-                "suite": s.name, "case": s.cases[c], "key": s.primary,
-                "name": name, "runs": runs,
-                "noise": num(analysis.noise(h, s, s.primary, runs[-1])),
-                "points": [num(x) for x in t.points],
-                "lo": [num(x) for x in t.band.lo],
-                "hi": [num(x) for x in t.band.hi], "steps": t.band.steps})
+            out["trends"].append(
+                {
+                    "suite": s.name,
+                    "case": s.cases[c],
+                    "key": s.primary,
+                    "name": name,
+                    "runs": runs,
+                    "noise": num(analysis.noise(h, s, s.primary, runs[-1])),
+                    "points": [num(x) for x in t.points],
+                    "lo": [num(x) for x in t.band.lo],
+                    "hi": [num(x) for x in t.band.hi],
+                    "steps": t.band.steps,
+                }
+            )
     for s in [s for s in h.suites if s.primary][:PIVOTS]:
-        entries = [e for r in h.runs if not r.quick
-                   for e in h.entries_of(s, r.index)] or \
-            [e for r in h.runs for e in h.entries_of(s, r.index)]
+        entries = [
+            e for r in h.runs if not r.quick for e in h.entries_of(s, r.index)
+        ] or [e for r in h.runs for e in h.entries_of(s, r.index)]
         dims = analysis.varying(h, entries)
         if not dims:
             continue
@@ -102,28 +132,51 @@ def of(h, data):
         held = analysis.default_held(h, entries, dim, others)
         for mode in ("base", "norm"):
             p = analysis.pivot(h, s, s.primary, entries, dim, "", held, mode)
-            out["pivots"].append({
-                "suite": s.name, "key": s.primary, "entries": entries,
-                "dims": dims, "dim": dim, "others": others, "held": held,
-                "mode": mode, "values": p.values, "base": p.base,
-                "rows": [{"case": s.cases[row["case"]], "group": row["group"],
-                          "cells": [None if x is None else
-                                    {"entry": x["entry"],
-                                     "value": num(x["value"]),
-                                     "ratio": num(x["ratio"])}
-                                    for x in row["cells"]]}
-                         for row in p.rows[:ROWS]]})
+            out["pivots"].append(
+                {
+                    "suite": s.name,
+                    "key": s.primary,
+                    "entries": entries,
+                    "dims": dims,
+                    "dim": dim,
+                    "others": others,
+                    "held": held,
+                    "mode": mode,
+                    "values": p.values,
+                    "base": p.base,
+                    "rows": [
+                        {
+                            "case": s.cases[row["case"]],
+                            "group": row["group"],
+                            "cells": [
+                                None
+                                if x is None
+                                else {
+                                    "entry": x["entry"],
+                                    "value": num(x["value"]),
+                                    "ratio": num(x["ratio"]),
+                                }
+                                for x in row["cells"]
+                            ],
+                        }
+                        for row in p.rows[:ROWS]
+                    ],
+                }
+            )
     latest = h.runs[-1].index
     vs = h.previous(latest)
-    gapped = {(g["suite"], g["case"]) for g in data["gaps"]
-              if g["run"] == latest}
+    gapped = {(g["suite"], g["case"]) for g in data["gaps"] if g["run"] == latest}
     for s in h.suites:
         entries = h.entries_of(s, latest)
         ran = [c for c in range(len(s.cases)) if s.ran(c, entries)]
         for c in ran[:FLAGGED]:
-            out["flags"].append({
-                "suite": s.name, "case": s.cases[c],
-                "flags": sorted(analysis.flags(h, s, c, latest, vs, gapped))})
+            out["flags"].append(
+                {
+                    "suite": s.name,
+                    "case": s.cases[c],
+                    "flags": sorted(analysis.flags(h, s, c, latest, vs, gapped)),
+                }
+            )
     out["flags_run"], out["flags_vs"] = latest, vs
     return out
 
@@ -133,8 +186,16 @@ def build():
     for path in sorted(FIXTURES.glob("*.b64")):
         data = dataset.unpack(path.read_text())
         found[path.stem] = of(History.of_dataset(data), data)
-    return json.dumps(found, indent=None, separators=(",", ":"),
-                      ensure_ascii=False, allow_nan=False) + "\n"
+    return (
+        json.dumps(
+            found,
+            indent=None,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        + "\n"
+    )
 
 
 if __name__ == "__main__":

@@ -4,16 +4,18 @@ import statistics
 
 
 def numeric(run):
-    return {k: v for k, v in run.items()
-            if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    return {
+        k: v
+        for k, v in run.items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+    }
 
 
 def worse_by(value, best, better):
     """How much worse value is than best, as a fraction (0.1 = 10%)."""
     if better == "higher":
         return best / value - 1 if value else float("inf")
-    return value / best - 1 if best else (0.0 if value == best
-                                          else float("inf"))
+    return value / best - 1 if best else (0.0 if value == best else float("inf"))
 
 
 def aggregate(runs, primary, better, mode, metrics, keep=None):
@@ -30,8 +32,7 @@ def aggregate(runs, primary, better, mode, metrics, keep=None):
     if not good:
         return {"error": runs[0]["error"] if runs else "not run"}
     if primary and all(primary in r for r in good):
-        good = sorted(good, key=lambda r: r[primary],
-                      reverse=better == "higher")
+        good = sorted(good, key=lambda r: r[primary], reverse=better == "higher")
     else:
         primary = None
         if mode == "best-run" and len(good) > 1:
@@ -44,9 +45,13 @@ def aggregate(runs, primary, better, mode, metrics, keep=None):
         for key in sorted(keys):
             values = [r[key] for r in good if key in numeric(r)]
             direction = metrics.get(key).better
-            result[key] = (min(values) if direction == "lower" else
-                           max(values) if direction == "higher" else
-                           statistics.median(values))
+            result[key] = (
+                min(values)
+                if direction == "lower"
+                else max(values)
+                if direction == "higher"
+                else statistics.median(values)
+            )
     if primary and len(good) > 1:
         # how repetitions differ: nothing to say of one
         values = [r[primary] for r in good]
@@ -57,8 +62,7 @@ def aggregate(runs, primary, better, mode, metrics, keep=None):
         result[primary + "_noise"] = worse_by(median, best, better)
     result["repetitions"] = len(good)
     if keep and len(good) > 1:
-        reps = {k: [r[k] for r in good if k in numeric(r)]
-                for k in result if keep(k)}
+        reps = {k: [r[k] for r in good if k in numeric(r)] for k in result if keep(k)}
         result["reps"] = {k: v for k, v in reps.items() if len(v) > 1}
     return result
 
@@ -70,8 +74,7 @@ def disagreements(keys, runs_by_variant):
     for key in keys:
         seen = {}
         for variant, runs in runs_by_variant.items():
-            values = sorted({r[key] for r in runs
-                             if "error" not in r and key in r})
+            values = sorted({r[key] for r in runs if "error" not in r and key in r})
             if values:
                 seen[variant] = values
         if len({v for values in seen.values() for v in values}) > 1:

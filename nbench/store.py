@@ -78,9 +78,12 @@ def parse(data, where):
         return None
     version = document.get("schema") if isinstance(document, dict) else None
     if isinstance(version, int) and version > SCHEMA:
-        warn(where, f"results of version {version}, written by a newer "
-                    f"nbench (this one reads up to {SCHEMA}); left out: "
-                    "update nbench")
+        warn(
+            where,
+            f"results of version {version}, written by a newer "
+            f"nbench (this one reads up to {SCHEMA}); left out: "
+            "update nbench",
+        )
     return upgrade(document)
 
 
@@ -90,8 +93,9 @@ def archived(path):
     with tarfile.open(path, "r:*") as archive:
         for member in archive:
             if member.isfile() and member.name.endswith(".json"):
-                document = parse(archive.extractfile(member).read(),
-                                 f"{path}:{member.name}")
+                document = parse(
+                    archive.extractfile(member).read(), f"{path}:{member.name}"
+                )
                 if document is not None:
                     found.append((member.name, document))
     return found
@@ -138,6 +142,7 @@ def kept(document):
     """A document as it is stored: results' values rounded, and the
     primary metric's statistics left out where its kept repetitions give
     them back (fill)."""
+
     def result(r, primary, better):
         if not isinstance(r, dict) or "error" in r:
             return r
@@ -145,27 +150,41 @@ def kept(document):
         given = of_repetitions(r, primary, better)
         # values to their digits; fractions (spread, noise) of rounded
         # values to a thousandth of a percent
-        if given and all(math.isclose(r.get(primary + k, math.nan), v,
-                                      rel_tol=1e-5, abs_tol=1e-5 if k in (
-                                          "_spread", "_noise") else 0)
-                         for k, v in given.items()):
-            r = {k: v for k, v in r.items()
-                 if k not in {primary + k for k in given}}
+        if given and all(
+            math.isclose(
+                r.get(primary + k, math.nan),
+                v,
+                rel_tol=1e-5,
+                abs_tol=1e-5 if k in ("_spread", "_noise") else 0,
+            )
+            for k, v in given.items()
+        ):
+            r = {k: v for k, v in r.items() if k not in {primary + k for k in given}}
         return r
+
     out = dict(document)
     out["suites"] = []
     for s in document.get("suites", []):
         primary = s.get("primary")
         better = better_of(document, s, primary)
-        out["suites"].append({**s, "cases": {
-            c: {v: result(r, primary, better) for v, r in by.items()}
-            for c, by in s.get("cases", {}).items()}})
+        out["suites"].append(
+            {
+                **s,
+                "cases": {
+                    c: {v: result(r, primary, better) for v, r in by.items()}
+                    for c, by in s.get("cases", {}).items()
+                },
+            }
+        )
     return out
 
 
 def better_of(document, suite, key):
-    d = (suite.get("metrics") or {}).get(key) or \
-        (document.get("metrics") or {}).get(key) or {}
+    d = (
+        (suite.get("metrics") or {}).get(key)
+        or (document.get("metrics") or {}).get(key)
+        or {}
+    )
     return d.get("better", "lower")
 
 
@@ -174,13 +193,15 @@ def of_repetitions(result, primary, better):
     gives them) from its every repetition, kept best first; None when they
     are not all kept."""
     values = (result.get("reps") or {}).get(primary) if primary else None
-    if not values or len(values) < 2 or \
-            len(values) != result.get("repetitions"):
+    if not values or len(values) < 2 or len(values) != result.get("repetitions"):
         return None
     best, median = values[0], statistics.median(values)
-    return {"_median": median, "_worst": values[-1],
-            "_spread": worse_by(values[-1], best, better),
-            "_noise": worse_by(median, best, better)}
+    return {
+        "_median": median,
+        "_worst": values[-1],
+        "_spread": worse_by(values[-1], best, better),
+        "_noise": worse_by(median, best, better),
+    }
 
 
 def fill(document):
@@ -203,10 +224,12 @@ def fill(document):
         better = better_of(document, suite, primary)
         for by in suite.get("cases", {}).values():
             for r in by.values():
-                if isinstance(r, dict) and "error" not in r and \
-                        primary + "_median" not in r:
-                    for k, v in (of_repetitions(r, primary, better)
-                                 or {}).items():
+                if (
+                    isinstance(r, dict)
+                    and "error" not in r
+                    and primary + "_median" not in r
+                ):
+                    for k, v in (of_repetitions(r, primary, better) or {}).items():
                         r[primary + k] = v
     return document
 
@@ -216,23 +239,28 @@ def definitions(stored):
     default's min_events, and whether a unit is per operation ("/op", or
     "per OPERATION" once a suite named its operation)."""
     from .metrics import DEFAULTS
+
     out = {}
     for key, d in stored.items():
         if "min_events" not in d:
             default = next((m for m in DEFAULTS if m.key == key), None)
             unit = d.get("unit") or ""
-            d = {**d, "min_events": default.min_events if default else None,
-                 "per_op": unit.endswith("/op") or (
-                     unit.startswith("per ") and unit != "per run")}
+            d = {
+                **d,
+                "min_events": default.min_events if default else None,
+                "per_op": unit.endswith("/op")
+                or (unit.startswith("per ") and unit != "per run"),
+            }
         out[key] = d
     return out
 
 
-def key_of(directory, document):
+def key_of(document):
     """What makes a run itself, wherever it was copied to: its id, else
     (an nbench that gave runs none) what it says of itself."""
     return document["meta"].get("id") or json.dumps(
-        document["meta"], sort_keys=True, default=str)
+        document["meta"], sort_keys=True, default=str
+    )
 
 
 class Store:
@@ -248,8 +276,11 @@ class Store:
         if self.archive:
             return [self.directory] if self.directory.is_file() else []
         # run directories first: a run in both is read from its directory
-        found = sorted(r for r in self.directory.glob("*/results.json")
-                       if not r.parent.is_symlink())
+        found = sorted(
+            r
+            for r in self.directory.glob("*/results.json")
+            if not r.parent.is_symlink()
+        )
         return found + sorted(self.directory.glob("*" + RUN_FILE))
 
     def signature(self):
@@ -264,9 +295,12 @@ class Store:
         # (directory, document, name): a run directory's or file's name
         # orders runs of the same second
         if self.archive:
-            candidates = [(None, d, name) for name, d in (
-                archived(self.directory) if self.directory.is_file()
-                else [])]
+            candidates = [
+                (None, d, name)
+                for name, d in (
+                    archived(self.directory) if self.directory.is_file() else []
+                )
+            ]
         else:
             candidates = []
             for path in self.files():
@@ -274,25 +308,29 @@ class Store:
                 if document is None:
                     continue
                 if path.name == "results.json":
-                    candidates.append((path.parent, document,
-                                       path.parent.name))
+                    candidates.append((path.parent, document, path.parent.name))
                 else:
                     candidates.append((None, document, path.name))
         found, seen = [], set()
         for directory, document, name in candidates:
-            key = key_of(directory, document)
+            key = key_of(document)
             if key in seen:
                 continue
             seen.add(key)
             found.append((directory, document, name))
-        found.sort(key=lambda r: (r[1]["meta"].get("stamp")
-                                  or r[1]["meta"].get("date", ""), r[2]))
+        found.sort(
+            key=lambda r: (
+                r[1]["meta"].get("stamp") or r[1]["meta"].get("date", ""),
+                r[2],
+            )
+        )
         found = [(directory, document) for directory, document, _ in found]
         return found[-limit:] if limit else found
 
     def history(self, limit=None):
         """The runs as one model (model.History)."""
         from .model import History
+
         return History.of(self.runs(limit))
 
     def import_runs(self, paths):
@@ -301,7 +339,7 @@ class Store:
         run already here (by its id) is left out. Returns the directories
         made."""
         self.directory.mkdir(parents=True, exist_ok=True)
-        have = {key_of(p, d) for p, d in self.runs()}
+        have = {key_of(d) for _, d in self.runs()}
         made = []
         for path in map(Path, paths):
             if path.is_file():
@@ -320,8 +358,8 @@ class Store:
                 target = self.directory / source.name
                 if target.exists():
                     target = self.directory / (
-                        f"{source.name}-"
-                        f"{document['meta'].get('machine', 'imported')}")
+                        f"{source.name}-{document['meta'].get('machine', 'imported')}"
+                    )
                 n = 2
                 while target.exists():
                     target = self.directory / f"{source.name}-{n}"

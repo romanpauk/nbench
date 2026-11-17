@@ -6,10 +6,15 @@ import operator
 
 from .metrics import Metric
 
-OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub,
-             ast.Mult: operator.mul, ast.Div: operator.truediv,
-             ast.Pow: operator.pow, ast.USub: operator.neg,
-             ast.UAdd: operator.pos}
+OPERATORS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+    ast.USub: operator.neg,
+    ast.UAdd: operator.pos,
+}
 
 
 class Expression:
@@ -29,23 +34,25 @@ class Expression:
             self.check(node.right)
         elif isinstance(node, ast.UnaryOp) and type(node.op) in OPERATORS:
             self.check(node.operand)
-        elif isinstance(node, ast.Constant) and isinstance(node.value,
-                                                           (int, float)):
+        elif isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
             pass
         elif isinstance(node, ast.Name):
             self.names.add(node.id)
-        elif (isinstance(node, ast.Subscript) and
-              isinstance(node.value, ast.Name) and node.value.id == "m" and
-              isinstance(node.slice, ast.Constant)):
+        elif (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "m"
+            and isinstance(node.slice, ast.Constant)
+        ):
             self.names.add(str(node.slice.value))
         else:
-            raise ValueError(f"{self.text!r}: only numbers, metric names and "
-                             "+ - * / ** are allowed")
+            raise ValueError(
+                f"{self.text!r}: only numbers, metric names and + - * / ** are allowed"
+            )
 
     def __call__(self, metrics):
         """The value, or None when a key is missing or it divides by 0."""
-        if any(not isinstance(metrics.get(n), (int, float))
-               for n in self.names):
+        if any(not isinstance(metrics.get(n), (int, float)) for n in self.names):
             return None
         try:
             return self.evaluate(self.tree, metrics)
@@ -54,11 +61,11 @@ class Expression:
 
     def evaluate(self, node, metrics):
         if isinstance(node, ast.BinOp):
-            return OPERATORS[type(node.op)](self.evaluate(node.left, metrics),
-                                            self.evaluate(node.right, metrics))
+            return OPERATORS[type(node.op)](
+                self.evaluate(node.left, metrics), self.evaluate(node.right, metrics)
+            )
         if isinstance(node, ast.UnaryOp):
-            return OPERATORS[type(node.op)](self.evaluate(node.operand,
-                                                          metrics))
+            return OPERATORS[type(node.op)](self.evaluate(node.operand, metrics))
         if isinstance(node, ast.Constant):
             return node.value
         if isinstance(node, ast.Name):
@@ -87,9 +94,19 @@ class Derive:
     it makes. reads is {suite: keys} it needs: the run warns of a key no
     case of a variant has."""
 
-    def __init__(self, name, fn, *, title=None, description="",
-                 primary=None, metrics=(), into=None, params=None,
-                 reads=None):
+    def __init__(
+        self,
+        name,
+        fn,
+        *,
+        title=None,
+        description="",
+        primary=None,
+        metrics=(),
+        into=None,
+        params=None,
+        reads=None,
+    ):
         self.name, self.fn = name, fn
         self.title, self.description = title or name, description
         self.primary = primary
@@ -98,8 +115,17 @@ class Derive:
         self.reads = {k: list(v) for k, v in (reads or {}).items()}
 
 
-def steady_state(suite, base, per, of=("cycles",), name="steady",
-                 title=None, into=True, derive=None, metrics=()):
+def steady_state(
+    suite,
+    base,
+    per,
+    of=("cycles",),
+    name="steady",
+    title=None,
+    into=True,
+    derive=None,
+    metrics=(),
+):
     """Each case of suite less its base case, per unit of `per`: what a run
     costs past a trivial program's fixed cost (startup, memory setup).
     of: the metrics to divide, whole-process counts, or {metric: key of the
@@ -108,9 +134,11 @@ def steady_state(suite, base, per, of=("cycles",), name="steady",
     of two is theirs in the steady state ("frontend_slots / (8 *
     cycles)"). metrics: definitions of the keys it makes. The values join
     the suite's cases as more metrics, unless into is False."""
-    keys = (dict(of) if isinstance(of, dict) else
-            {k: f"{k}_per_{per}" for k in ([of] if isinstance(of, str)
-                                           else of)})
+    keys = (
+        dict(of)
+        if isinstance(of, dict)
+        else {k: f"{k}_per_{per}" for k in ([of] if isinstance(of, str) else of)}
+    )
     expressions = {k: Expression(v) for k, v in (derive or {}).items()}
     names = sorted({n for e in expressions.values() for n in e.names})
 
@@ -124,33 +152,48 @@ def steady_state(suite, base, per, of=("cycles",), name="steady",
             units = metrics[per] - floor[per]
             if units <= 0:
                 continue
-            steady = {k: (metrics[k] - floor[k]) / units
-                      for k in {*keys, *names}
-                      if k in metrics and k in floor}
-            row = {out: steady[key] for key, out in keys.items()
-                   if key in steady}
-            row.update({k: v for k, v in
-                        apply(expressions, dict(steady)).items()
-                        if k in expressions})
+            steady = {
+                k: (metrics[k] - floor[k]) / units
+                for k in {*keys, *names}
+                if k in metrics and k in floor
+            }
+            row = {out: steady[key] for key, out in keys.items() if key in steady}
+            row.update(
+                {
+                    k: v
+                    for k, v in apply(expressions, dict(steady)).items()
+                    if k in expressions
+                }
+            )
             if row:
                 table[case] = row
         return table
 
     first = next(iter([*keys.values(), *expressions]), None)
-    return Derive(name, fn, title=title or f"Steady state over {base}",
-                  primary=first, into=suite if into else None,
-                  reads={suite: [per, *keys, *names]},
-                  metrics=list(metrics)
-                  + [Metric(out, f"{key} / {per}, steady",
-                            section="time" if out == first else "cpu")
-                     for key, out in keys.items()]
-                  + [Metric(k, f"{e.text}, steady", better=None,
-                            section="cpu")
-                     for k, e in expressions.items()])
+    return Derive(
+        name,
+        fn,
+        title=title or f"Steady state over {base}",
+        primary=first,
+        into=suite if into else None,
+        reads={suite: [per, *keys, *names]},
+        metrics=list(metrics)
+        + [
+            Metric(
+                out, f"{key} / {per}, steady", section="time" if out == first else "cpu"
+            )
+            for key, out in keys.items()
+        ]
+        + [
+            Metric(k, f"{e.text}, steady", better=None, section="cpu")
+            for k, e in expressions.items()
+        ],
+    )
 
 
-def difference(suite, pairs, metrics, name="costs", title=None,
-               primary=None, params=None):
+def difference(
+    suite, pairs, metrics, name="costs", title=None, primary=None, params=None
+):
     """Differences of cases of a suite: pairs is {label: (later, earlier)}
     or {label: (later, earlier, count)}, each the metrics of later less
     those of earlier, divided by count."""
@@ -162,12 +205,20 @@ def difference(suite, pairs, metrics, name="costs", title=None,
         for label, pair in pairs.items():
             later, earlier, *count = pair
             a, b = cases.get(earlier, {}), cases.get(later, {})
-            row = {k: (b[k] - a[k]) / (count[0] if count else 1)
-                   for k in metrics if k in a and k in b}
+            row = {
+                k: (b[k] - a[k]) / (count[0] if count else 1)
+                for k in metrics
+                if k in a and k in b
+            }
             if row:
                 table[label] = row
         return table
 
-    return Derive(name, fn, title=title or name, params=params,
-                  reads={suite: metrics},
-                  primary=primary or (metrics[0] if metrics else None))
+    return Derive(
+        name,
+        fn,
+        title=title or name,
+        params=params,
+        reads={suite: metrics},
+        primary=primary or (metrics[0] if metrics else None),
+    )

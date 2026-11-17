@@ -9,8 +9,12 @@ import json
 import re
 
 # Google Benchmark keys that describe the run, not the case.
-GBENCH_BOOKKEEPING = {"family_index", "per_family_instance_index",
-                      "repetitions", "repetition_index"}
+GBENCH_BOOKKEEPING = {
+    "family_index",
+    "per_family_instance_index",
+    "repetitions",
+    "repetition_index",
+}
 TIME_UNITS = {"ns": 1, "us": 1e3, "ms": 1e6, "s": 1e9}
 
 
@@ -65,17 +69,18 @@ def native(stdout, stderr, returncode):
         elif "case" in record and result is None:
             result = record
     if result is None:
-        return {"error": failure(stderr, returncode, "no result"),
-                "context": context}
+        return {"error": failure(stderr, returncode, "no result"), "context": context}
     if "error" in result:
         return {"error": str(result["error"]), "context": context}
     if returncode != 0:
         return {"error": failure(stderr, returncode), "context": context}
     operations = result.get("operations") or result.get("iterations") or 1
-    metrics = {"ns_per_op": result.get("ns", 0) / operations,
-               "iterations": result.get("iterations", 0),
-               "operations": operations,
-               "threads": result.get("threads", 1)}
+    metrics = {
+        "ns_per_op": result.get("ns", 0) / operations,
+        "iterations": result.get("iterations", 0),
+        "operations": operations,
+        "threads": result.get("threads", 1),
+    }
     for key, total in result.get("per_op", {}).items():
         metrics[key] = total / operations
     metrics.update(values_of(result))
@@ -99,26 +104,32 @@ def gbench(stdout, stderr, returncode):
         report = json.loads(stdout)
     except json.JSONDecodeError:
         return {"error": failure(stderr, returncode, "unreadable output")}
-    context = {k: str(v) for k, v in report.get("context", {}).items()
-               if isinstance(v, str)}
+    context = {
+        k: str(v) for k, v in report.get("context", {}).items() if isinstance(v, str)
+    }
     if returncode != 0:
         return {"error": failure(stderr, returncode), "context": context}
-    entries = [b for b in report.get("benchmarks", [])
-               if b.get("run_type") != "aggregate"]
+    entries = [
+        b for b in report.get("benchmarks", []) if b.get("run_type") != "aggregate"
+    ]
     if not entries:
         return {"error": "no result", "context": context}
     entry = entries[0]
     if entry.get("error_occurred"):
-        return {"error": entry.get("error_message", "error"),
-                "context": context}
-    metrics = {k: v for k, v in entry.items()
-               if isinstance(v, (int, float)) and not isinstance(v, bool)
-               and k not in GBENCH_BOOKKEEPING}
+        return {"error": entry.get("error_message", "error"), "context": context}
+    metrics = {
+        k: v
+        for k, v in entry.items()
+        if isinstance(v, (int, float))
+        and not isinstance(v, bool)
+        and k not in GBENCH_BOOKKEEPING
+    }
     if metrics.get("items_per_second"):
         metrics["ns_per_op"] = 1e9 / metrics["items_per_second"]
     elif "real_time" in metrics:
-        metrics["ns_per_op"] = (metrics["real_time"] *
-                                TIME_UNITS.get(entry.get("time_unit"), 1))
+        metrics["ns_per_op"] = metrics["real_time"] * TIME_UNITS.get(
+            entry.get("time_unit"), 1
+        )
     metrics["context"] = context
     return metrics
 
@@ -132,15 +143,18 @@ def regex(pattern, keys=None, stream="stdout", scale=None):
     scale = scale or {}
 
     def parse(stdout, stderr, returncode):
-        text = {"stdout": stdout, "stderr": stderr,
-                "both": stdout + "\n" + stderr}[stream]
+        text = {"stdout": stdout, "stderr": stderr, "both": stdout + "\n" + stderr}[
+            stream
+        ]
         found = compiled.search(text)
         if returncode != 0 or not found:
             return {"error": failure(stderr, returncode, "no match")}
-        pairs = (zip(keys, found.groups()) if keys else
-                 found.groupdict().items())
-        return {k: float(v) * scale.get(k, 1) for k, v in pairs
-                if v is not None}
+        pairs = (
+            zip(keys, found.groups(), strict=False)
+            if keys
+            else found.groupdict().items()
+        )
+        return {k: float(v) * scale.get(k, 1) for k, v in pairs if v is not None}
 
     return parse
 

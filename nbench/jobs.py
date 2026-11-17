@@ -24,7 +24,7 @@ import uuid
 from pathlib import Path
 
 JOBS = ".jobs"
-TAIL = 30           # lines of a job's log in its answer
+TAIL = 30  # lines of a job's log in its answer
 
 
 class JobError(Exception):
@@ -60,15 +60,19 @@ class Jobs:
     def path(self, ident):
         found = self.directory / str(ident) / "job.json"
         if not found.is_file():
-            raise JobError(f"no job {ident!r}" + (
-                "; there are " + ", ".join(j["id"] for j in self.all()[:5])
-                if self.all() else ""))
+            raise JobError(
+                f"no job {ident!r}"
+                + (
+                    "; there are " + ", ".join(j["id"] for j in self.all()[:5])
+                    if self.all()
+                    else ""
+                )
+            )
         return found
 
     def read(self, ident):
         job = json.loads(self.path(ident).read_text())
-        if job["state"] == "running" and job.get("pid") and \
-            not alive(job["pid"]):
+        if job["state"] == "running" and job.get("pid") and not alive(job["pid"]):
             job = self.update(ident, state="lost", finished=now())
         return job
 
@@ -90,9 +94,14 @@ class Jobs:
         return sorted(found, key=lambda j: j["started"], reverse=True)
 
     def running(self):
-        return next((self.read(j["id"]) for j in self.all()
-                     if j["state"] == "running"
-                     and self.read(j["id"])["state"] == "running"), None)
+        return next(
+            (
+                self.read(j["id"])
+                for j in self.all()
+                if j["state"] == "running" and self.read(j["id"])["state"] == "running"
+            ),
+            None,
+        )
 
     # starting --------------------------------------------------------------
 
@@ -100,32 +109,55 @@ class Jobs:
         """A job of nbench KIND ARGUMENTS, started."""
         busy = self.running()
         if busy:
-            raise JobError(f"job {busy['id']} ({busy['kind']}, started "
-                           f"{busy['started']}) is still running: one "
-                           "measurement at a time; wait for it or cancel it")
+            raise JobError(
+                f"job {busy['id']} ({busy['kind']}, started "
+                f"{busy['started']}) is still running: one "
+                "measurement at a time; wait for it or cancel it"
+            )
         ident = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         where = self.directory / ident
         where.mkdir(parents=True)
-        command = [sys.executable, "-m", "nbench", kind,
-                   "-C", str(self.config.path), *arguments]
-        job = {"id": ident, "kind": kind, "command": command[3:],
-               "state": "running", "started": now(), "finished": None,
-               "exit": None, "pid": None, "out": None, "run": None}
+        command = [
+            sys.executable,
+            "-m",
+            "nbench",
+            kind,
+            "-C",
+            str(self.config.path),
+            *arguments,
+        ]
+        job = {
+            "id": ident,
+            "kind": kind,
+            "command": command[3:],
+            "state": "running",
+            "started": now(),
+            "finished": None,
+            "exit": None,
+            "pid": None,
+            "out": None,
+            "run": None,
+        }
         (where / "job.json").write_text(json.dumps(job, indent=1))
         # the same nbench as this one, whichever way it was found
         env = dict(os.environ)
         here = str(Path(__file__).resolve().parent.parent)
         env["PYTHONPATH"] = os.pathsep.join(
-            [here] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep)
-                      if p])
+            [here] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+        )
         # through a process that starts the job's and ends: the job is no
         # child of this one (no zombie when it ends, however long this
         # one lives), and records its own pid
         with open(where / "log.txt", "w") as log:
             subprocess.run(
                 [sys.executable, "-m", "nbench.jobs", "--detach", str(where)],
-                cwd=self.root, env=env, stdin=subprocess.DEVNULL,
-                stdout=log, stderr=subprocess.STDOUT, check=True)
+                cwd=self.root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+            )
         for _ in range(100):
             job = json.loads((where / "job.json").read_text())
             if job["pid"]:
@@ -151,17 +183,31 @@ class Jobs:
         has, each case under each variant."""
         job = self.read(ident)
         log = self.directory / ident / "log.txt"
-        lines = log.read_text(errors="replace").splitlines() \
-            if log.exists() else []
-        out = {k: job[k] for k in ("id", "kind", "command", "state",
-                                   "started", "finished", "exit", "run")}
+        lines = log.read_text(errors="replace").splitlines() if log.exists() else []
+        out = {
+            k: job[k]
+            for k in (
+                "id",
+                "kind",
+                "command",
+                "state",
+                "started",
+                "finished",
+                "exit",
+                "run",
+            )
+        }
         out["log"] = lines[-TAIL:]
         out["log_path"] = str(log)
         results = self.directory / ident / "results.json"
-        if job["kind"] == "ab" and job["state"] in ("done", "failed") \
-                and results.exists():
+        if (
+            job["kind"] == "ab"
+            and job["state"] in ("done", "failed")
+            and results.exists()
+        ):
             from .query import QueryError, of_documents
             from .store import load
+
             q = of_documents([(results.parent, load(results))])
             cases = []
             for s in q.h.suites:
@@ -173,11 +219,18 @@ class Jobs:
             out["cases"] = cases
         return out
 
-
     # the tools of nbench mcp --allow-run ---------------------------------
 
-    def start_run(self, variants=None, suites=None, filter=None, quick=False,
-                  repetitions=None, reference=None, tags=None):
+    def start_run(
+        self,
+        variants=None,
+        suites=None,
+        filter=None,
+        quick=False,
+        repetitions=None,
+        reference=None,
+        tags=None,
+    ):
         """Starts nbench run in the background: every suite (or those
         matching `suites`) under the variants, each NAME=VALUE as the
         config's variant factory takes it (git:REF builds a commit; none:
@@ -214,8 +267,7 @@ class Jobs:
             raise JobError("ab compares two or more variants")
         if not cases:
             raise JobError("ab needs the cases to run")
-        arguments = ["-c", ";".join(cases),
-                     *self.variant_arguments(variants)]
+        arguments = ["-c", ";".join(cases), *self.variant_arguments(variants)]
         if suites:
             arguments += ["-s", suites]
         if repetitions:
@@ -230,9 +282,15 @@ class Jobs:
 
     def jobs(self):
         """Every job started, the latest first."""
-        return {"jobs": [{k: self.read(j["id"])[k] for k in (
-            "id", "kind", "state", "started", "finished", "run")}
-            for j in self.all()]}
+        return {
+            "jobs": [
+                {
+                    k: self.read(j["id"])[k]
+                    for k in ("id", "kind", "state", "started", "finished", "run")
+                }
+                for j in self.all()
+            ]
+        }
 
     def cancel_job(self, id):
         """Stops a running job and what it started."""
@@ -263,7 +321,7 @@ def finish(where):
         if job["kind"] == "run" and line.endswith("report.md"):
             out = Path(line).parent
         elif job["kind"] == "ab" and line.startswith("raw output: "):
-            out = Path(line[len("raw output: "):].strip())
+            out = Path(line[len("raw output: ") :].strip())
     run = None
     if out is not None and (out / "results.json").exists():
         document = json.loads((out / "results.json").read_text())
@@ -274,10 +332,13 @@ def finish(where):
     if job["state"] == "running":  # not cancelled meanwhile
         # done when it wrote its results, whatever failed among its cases
         # (the exit status says whether something did)
-        job.update(state="done" if run else "failed",
-                   exit=done.returncode, finished=now(),
-                   out=str(out) if out else None,
-                   run=run if job["kind"] == "run" else None)
+        job.update(
+            state="done" if run else "failed",
+            exit=done.returncode,
+            finished=now(),
+            out=str(out) if out else None,
+            run=run if job["kind"] == "run" else None,
+        )
         write(path, job)
 
 
@@ -291,7 +352,10 @@ if __name__ == "__main__":
     if sys.argv[1] == "--detach":
         # the job's process in a session of its own (cancel stops all of
         # it), this one gone at once
-        subprocess.Popen([sys.executable, "-m", "nbench.jobs", sys.argv[2]],
-                         stdin=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen(
+            [sys.executable, "-m", "nbench.jobs", sys.argv[2]],
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     else:
         finish(Path(sys.argv[1]))

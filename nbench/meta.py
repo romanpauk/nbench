@@ -14,8 +14,9 @@ from .topology import cpu_model
 
 
 def git(root, *arguments):
-    result = subprocess.run(["git", "-C", str(root), *arguments],
-                            capture_output=True, text=True)
+    result = subprocess.run(
+        ["git", "-C", str(root), *arguments], capture_output=True, text=True
+    )
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -37,8 +38,12 @@ def describe(path):
 def machine_name(configured=None):
     """What the run calls its machine: --machine, the config's, NBENCH_MACHINE,
     else the host's short name."""
-    return (configured or os.environ.get("NBENCH_MACHINE") or
-            platform.node().split(".")[0] or "unknown")
+    return (
+        configured
+        or os.environ.get("NBENCH_MACHINE")
+        or platform.node().split(".")[0]
+        or "unknown"
+    )
 
 
 def ci_branch():
@@ -48,9 +53,14 @@ def ci_branch():
     if env.get("GITHUB_ACTIONS"):
         return env.get("GITHUB_HEAD_REF") or (
             env.get("GITHUB_REF_NAME", "")
-            if env.get("GITHUB_REF", "").startswith("refs/heads/") else "")
-    return (env.get("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME")      # GitLab
-            or env.get("CI_COMMIT_BRANCH") or "")
+            if env.get("GITHUB_REF", "").startswith("refs/heads/")
+            else ""
+        )
+    return (
+        env.get("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME")  # GitLab
+        or env.get("CI_COMMIT_BRANCH")
+        or ""
+    )
 
 
 def host_meta(root, host, machine=None, tags=None):
@@ -58,14 +68,17 @@ def host_meta(root, host, machine=None, tags=None):
     branch = git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if branch in ("HEAD", ""):
         branch = ci_branch()
-    return {"id": uuid.uuid4().hex, "date": f"{now:%Y-%m-%d %H:%M}",
-            "stamp": f"{now:%Y-%m-%d-%H%M%S}",
-            "machine": machine_name(machine),
-            "branch": "" if branch == "HEAD" else branch,
-            "tags": dict(tags or {}),
-            "commit": git(root, "rev-parse", "--short", "HEAD"),
-            "dirty": bool(git(root, "status", "--porcelain",
-                              "--untracked-files=no")),
-            "cpu": cpu_model(), "cpu_count": len(host.allowed),
-            "kernel": platform.release(),
-            "cpus": ",".join(map(str, sorted(host.allowed)))}
+    return {
+        "id": uuid.uuid4().hex,
+        "date": f"{now:%Y-%m-%d %H:%M}",
+        "stamp": f"{now:%Y-%m-%d-%H%M%S}",
+        "machine": machine_name(machine),
+        "branch": "" if branch == "HEAD" else branch,
+        "tags": dict(tags or {}),
+        "commit": git(root, "rev-parse", "--short", "HEAD"),
+        "dirty": bool(git(root, "status", "--porcelain", "--untracked-files=no")),
+        "cpu": cpu_model(),
+        "cpu_count": len(host.allowed),
+        "kernel": platform.release(),
+        "cpus": ",".join(map(str, sorted(host.allowed))),
+    }

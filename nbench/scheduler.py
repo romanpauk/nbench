@@ -16,9 +16,22 @@ class Job:
     part       which of a run's `parts` passes it is (perf events in groups)
     """
 
-    def __init__(self, suite, case, variant, repetition, argv, env, parse,
-                 raw, threads=1, placement="core", resources=(), part=0,
-                 parts=1):
+    def __init__(
+        self,
+        suite,
+        case,
+        variant,
+        repetition,
+        argv,
+        env,
+        parse,
+        raw,
+        threads=1,
+        placement="core",
+        resources=(),
+        part=0,
+        parts=1,
+    ):
         self.suite, self.case, self.variant = suite, case, variant
         self.repetition, self.part, self.parts = repetition, part, parts
         self.argv, self.env, self.parse, self.raw = argv, env, parse, raw
@@ -53,20 +66,27 @@ def schedule(phases, host, serial, progress):
                 job = pending[0]
                 if job.resources & held:
                     break
-                whole = (serial or job.placement == "alone" or
-                         job.threads > host.widest)
+                whole = serial or job.placement == "alone" or job.threads > host.widest
                 if whole:
                     if running:
                         break
                     taken = set(free_cores)
-                    cpus = (order if job.threads > len(cores) else
-                            order[1:2] or order[:1] if job.threads == 1 else
-                            order[:job.threads])
+                    cpus = (
+                        order
+                        if job.threads > len(cores)
+                        else order[1:2] or order[:1]
+                        if job.threads == 1
+                        else order[: job.threads]
+                    )
                 elif job.placement == "core" and job.threads == 1:
                     busy = [len(set(g) - free_cores) for g in groups]
-                    single = [k for gi, g in enumerate(groups)
-                              if busy[gi] < (len(g) + 1) // 2
-                              for k in g[::2] if k in free_cores]
+                    single = [
+                        k
+                        for gi, g in enumerate(groups)
+                        if busy[gi] < (len(g) + 1) // 2
+                        for k in g[::2]
+                        if k in free_cores
+                    ]
                     if not single:
                         break
                     taken = {single[0]}
@@ -77,17 +97,22 @@ def schedule(phases, host, serial, progress):
                         break
                     g = whole_free[0]
                     taken = set(g)
-                    cpus = [cores[k][0] for k in g[:max(job.threads, 1)]]
+                    cpus = [cores[k][0] for k in g[: max(job.threads, 1)]]
                 pending.pop(0)
                 free_cores -= taken
                 held |= job.resources
                 job.raw.parent.mkdir(parents=True, exist_ok=True)
                 errors = job.raw.with_name(job.raw.name + ".stderr")
-                out, err = open(job.raw, "w"), open(errors, "w")
+                # the process's own files, closed when it ends (below)
+                out = open(job.raw, "w")  # noqa: SIM115
+                err = open(errors, "w")  # noqa: SIM115
                 try:
                     process = subprocess.Popen(
                         prefix(",".join(map(str, cpus))) + job.argv,
-                        env=job.env, stdout=out, stderr=err)
+                        env=job.env,
+                        stdout=out,
+                        stderr=err,
+                    )
                 except OSError as error:
                     out.close()
                     err.close()

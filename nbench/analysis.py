@@ -25,8 +25,8 @@ from dataclasses import dataclass, field
 
 from .aggregate import worse_by
 
-
 # Numbers of a few values -------------------------------------------------
+
 
 def median(xs):
     xs = [x for x in xs if x is not None]
@@ -70,6 +70,7 @@ def moved(was, now):
 
 # Noise --------------------------------------------------------------------
 
+
 def noise(h, suite, key, run, threshold=None):
     """How much a metric moves by itself between runs: its noise, else the
     threshold (the run's unless given)."""
@@ -98,18 +99,19 @@ def floor(s, c, key, *entries):
 
 # Changes between runs -----------------------------------------------------
 
+
 @dataclass
 class Change:
     suite: object
     case: int
-    entry: int          # in the later run
-    before: int         # the entry it is compared with, in the earlier run
-    key: str            # a metric, or "error"
+    entry: int  # in the later run
+    before: int  # the entry it is compared with, in the earlier run
+    key: str  # a metric, or "error"
     was: object
     now: object
-    change: float       # now against was (None from 0, or for an error)
+    change: float  # now against was (None from 0, or for an error)
     noise: float
-    verdict: str        # "worse", "better", or "changed" (no better way)
+    verdict: str  # "worse", "better", or "changed" (no better way)
 
 
 def pairs(h, before, after, mapping=None):
@@ -127,8 +129,9 @@ def pairs(h, before, after, mapping=None):
     return []
 
 
-def changes(h, after, before, suites=None, mapping=None, threshold=None,
-            case=None, keys=None):
+def changes(
+    h, after, before, suites=None, mapping=None, threshold=None, case=None, keys=None
+):
     """Every metric (of `keys`, else every one shown) of every case (or
     the one case named) and variant that moved past its noise from run
     `before` to run `after`, and every case that newly failed; worse first,
@@ -139,15 +142,26 @@ def changes(h, after, before, suites=None, mapping=None, threshold=None,
         if suites is not None and s.name not in suites:
             continue
         shown = s.shown if keys is None else [k for k in s.shown if k in keys]
-        for c in (range(len(s.cases)) if case is None else
-                  [s.index(case)] if s.index(case) >= 0 else []):
+        for c in (
+            range(len(s.cases))
+            if case is None
+            else [s.index(case)]
+            if s.index(case) >= 0
+            else []
+        ):
             for b, a in matched:
                 if not (s.has(a) and s.has(b)):
                     continue
-                if s.error(c, a) is not None and s.error(c, b) is None \
-                        and s.result(c, b) is not None:
-                    found.append(Change(s, c, a, b, "error", None,
-                                        s.error(c, a), None, 0, "worse"))
+                if (
+                    s.error(c, a) is not None
+                    and s.error(c, b) is None
+                    and s.result(c, b) is not None
+                ):
+                    found.append(
+                        Change(
+                            s, c, a, b, "error", None, s.error(c, a), None, 0, "worse"
+                        )
+                    )
                     continue
                 for key in shown:
                     was, now = s.value(c, key, b), s.value(c, key, a)
@@ -158,19 +172,35 @@ def changes(h, after, before, suites=None, mapping=None, threshold=None,
                         continue
                     n = noise(h, s, key, after, threshold)
                     if key == s.primary:
-                        n = max(n, s.value(c, key + "_noise", a) or 0,
-                                s.value(c, key + "_noise", b) or 0)
+                        n = max(
+                            n,
+                            s.value(c, key + "_noise", a) or 0,
+                            s.value(c, key + "_noise", b) or 0,
+                        )
                     if moved(was, now) <= n:
                         continue
-                    verdict = ("changed" if not d.get("better") else
-                               "worse" if worse_by(now, was, d["better"]) > 0
-                               else "better")
-                    found.append(Change(s, c, a, b, key, was, now,
-                                        change(was, now), n, verdict))
+                    verdict = (
+                        "changed"
+                        if not d.get("better")
+                        else "worse"
+                        if worse_by(now, was, d["better"]) > 0
+                        else "better"
+                    )
+                    found.append(
+                        Change(s, c, a, b, key, was, now, change(was, now), n, verdict)
+                    )
     order = {"worse": 0, "better": 1, "changed": 2}
-    return sorted(found, key=lambda x: (
-        order[x.verdict], *rank(x), x.suite.name, x.suite.cases[x.case],
-        x.key, x.entry))
+    return sorted(
+        found,
+        key=lambda x: (
+            order[x.verdict],
+            *rank(x),
+            x.suite.name,
+            x.suite.cases[x.case],
+            x.key,
+            x.entry,
+        ),
+    )
 
 
 def rank(x):
@@ -186,15 +216,16 @@ def rank(x):
 
 # Gaps within a run --------------------------------------------------------
 
+
 @dataclass
 class Gap:
     suite: object
     case: int
-    ref: int            # the reference entry
-    who: int            # the best other entry
+    ref: int  # the reference entry
+    who: int  # the best other entry
     ours: float
     theirs: float
-    ratio: float        # how many times worse the reference is (inf: of 0)
+    ratio: float  # how many times worse the reference is (inf: of 0)
     counters: list = field(default_factory=list)  # [(key, ours, theirs)]
 
 
@@ -220,20 +251,24 @@ def gaps(h, run, suites=None, threshold=None):
                 ours = s.value(c, p, ref)
                 if ours is None:
                     continue
-                rivals = [(s.value(c, p, e), e) for e in h.peers(ref)
-                          if s.value(c, p, e) is not None]
+                rivals = [
+                    (s.value(c, p, e), e)
+                    for e in h.peers(ref)
+                    if s.value(c, p, e) is not None
+                ]
                 if not rivals:
                     continue
-                value, who = (min(rivals) if better == "lower"
-                              else max(rivals))
+                value, who = min(rivals) if better == "lower" else max(rivals)
                 if abs(ours - value) <= floor(s, c, p, ref, who):
                     continue
                 worse = worse_by(ours, value, better)
-                if worse <= max(limit, own,
-                                s.value(c, p + "_noise", ref) or 0):
+                if worse <= max(limit, own, s.value(c, p + "_noise", ref) or 0):
                     continue
-                found.append(Gap(s, c, ref, who, ours, value, 1 + worse,
-                                 counters(s, c, ref, who)))
+                found.append(
+                    Gap(
+                        s, c, ref, who, ours, value, 1 + worse, counters(s, c, ref, who)
+                    )
+                )
     return sorted(found, key=lambda g: g.ratio, reverse=True)
 
 
@@ -256,6 +291,7 @@ def counters(s, c, ours, theirs):
 
 # Why a metric moved -------------------------------------------------------
 
+
 @dataclass
 class Explanation:
     key: str
@@ -263,18 +299,17 @@ class Explanation:
     now: float
     change: float
     noise: float
-    spread: float       # the larger repetition spread of the two; None
-                        # when only each run's best repetition was kept
-    past: bool          # moved past its noise
-    real: bool          # past its noise and more than its repetitions
-                        # spread; None when the spread is not known
-    cause: str          # code, layout, host, unknown; none when not past
+    spread: float  # the larger repetition spread of the two; None
+    # when only each run's best repetition was kept
+    past: bool  # moved past its noise
+    real: bool  # past its noise and more than its repetitions
+    # spread; None when the spread is not known
+    cause: str  # code, layout, host, unknown; none when not past
     lines: list
-    repetitions: int    # an interleaved A/B's repetitions to tell it apart
+    repetitions: int  # an interleaved A/B's repetitions to tell it apart
 
 
-MISSES = ["l1d_misses", "l2_misses", "dtlb_misses", "branch_misses",
-          "minor_faults"]
+MISSES = ["l1d_misses", "l2_misses", "dtlb_misses", "branch_misses", "minor_faults"]
 
 
 def explain(h, s, c, before, after, key):
@@ -282,67 +317,105 @@ def explain(h, s, c, before, after, key):
     from what moved with it: instructions are the code's work, cycles with
     the same instructions layout, caches or memory, and time with the same
     cycles the host."""
+
     def ch(k):
         return change(s.value(c, k, before), s.value(c, k, after))
+
     was, now = s.value(c, key, before), s.value(c, key, after)
     m = ch(key)
     n = noise(h, s, key, h.entries[after].run)
-    known = [x for x in (s.value(c, key + "_spread", before),
-                         s.value(c, key + "_spread", after)) if x is not None]
+    known = [
+        x
+        for x in (
+            s.value(c, key + "_spread", before),
+            s.value(c, key + "_spread", after),
+        )
+        if x is not None
+    ]
     sp = max(known) if known else None
-    repetitions = min(30, max(5, math.ceil(
-        8 * ((sp or 0.02) / max(abs(m or 0), 0.005)) ** 2)))
+    repetitions = min(
+        30, max(5, math.ceil(8 * ((sp or 0.02) / max(abs(m or 0), 0.005)) ** 2))
+    )
     label = s.metric(key)["label"]
     if m is None:
-        return Explanation(key, was, now, None, n, sp, False, False, "none",
-                           ["No earlier value to compare with."], repetitions)
+        return Explanation(
+            key,
+            was,
+            now,
+            None,
+            n,
+            sp,
+            False,
+            False,
+            "none",
+            ["No earlier value to compare with."],
+            repetitions,
+        )
     past = abs(m) > n
-    real = (False if not past else None if sp is None else abs(m) > sp)
+    real = False if not past else None if sp is None else abs(m) > sp
     if sp is None:
-        spread_text = ("; only each run's best repetition was kept, so it is "
-                       "not shown to be more than their spread"
-                       if past else "")
+        spread_text = (
+            "; only each run's best repetition was kept, so it is "
+            "not shown to be more than their spread"
+            if past
+            else ""
+        )
     elif sp:
-        spread_text = (f"; its repetitions spread {pct(sp, False)}" +
-                       (", as much as it moved: not shown to be real"
-                        if abs(m) <= sp else ""))
+        spread_text = f"; its repetitions spread {pct(sp, False)}" + (
+            ", as much as it moved: not shown to be real" if abs(m) <= sp else ""
+        )
     else:
         spread_text = ""
-    lines = [f"{label} {pct(m)}: {'past' if past else 'within'} its noise "
-             f"(±{pct(n, False)}){spread_text}."]
+    lines = [
+        f"{label} {pct(m)}: {'past' if past else 'within'} its noise "
+        f"(±{pct(n, False)}){spread_text}."
+    ]
     if not past:
-        return Explanation(key, was, now, m, n, sp, False, False, "none",
-                           lines, repetitions)
+        return Explanation(
+            key, was, now, m, n, sp, False, False, "none", lines, repetitions
+        )
     cause = "unknown"
     ins = None if key == "instructions" else ch("instructions")
     cyc = None if key == "cycles" else ch("cycles")
     if ins is not None and abs(ins) > 0.01:
         cause = "code"
-        lines.append(f"Instructions {pct(ins)}: the code does "
-                     f"{'more' if ins > 0 else 'less'} work.")
+        lines.append(
+            f"Instructions {pct(ins)}: the code does "
+            f"{'more' if ins > 0 else 'less'} work."
+        )
     elif cyc is not None and abs(cyc) > 0.02:
         cause = "layout"
-        misses = [(k, ch(k)) for k in MISSES
-                  if ch(k) is not None and abs(ch(k)) > 0.1]
-        lines.append(f"Same instructions, cycles {pct(cyc)}: layout, caches "
-                     "or memory" + (" (" + ", ".join(
-                         f"{s.metric(k)['label']} {pct(v)}"
-                         for k, v in misses) + ")" if misses else "") + ".")
+        misses = [(k, ch(k)) for k in MISSES if ch(k) is not None and abs(ch(k)) > 0.1]
+        lines.append(
+            f"Same instructions, cycles {pct(cyc)}: layout, caches "
+            "or memory"
+            + (
+                " ("
+                + ", ".join(f"{s.metric(k)['label']} {pct(v)}" for k, v in misses)
+                + ")"
+                if misses
+                else ""
+            )
+            + "."
+        )
     elif ins is not None or cyc is not None:
         cause = "host"
-        lines.append("Same instructions and cycles: the host (frequency, "
-                     "descheduling), not the code.")
+        lines.append(
+            "Same instructions and cycles: the host (frequency, "
+            "descheduling), not the code."
+        )
     else:
         lines.append("No counters to tell the code from the host.")
     off_before = s.value(c, "off_cpu", before)
     off_after = s.value(c, "off_cpu", after)
     if off_after is not None and off_after - (off_before or 0) > 0.1:
         cause = "host"
-        lines.append(f"Off CPU {pct(off_after, False)} of the time (was "
-                     f"{pct(off_before or 0, False)}): the host took the "
-                     "CPU.")
-    return Explanation(key, was, now, m, n, sp, True, real, cause, lines,
-                       repetitions)
+        lines.append(
+            f"Off CPU {pct(off_after, False)} of the time (was "
+            f"{pct(off_before or 0, False)}): the host took the "
+            "CPU."
+        )
+    return Explanation(key, was, now, m, n, sp, True, real, cause, lines, repetitions)
 
 
 def pct(x, sign=True):
@@ -354,11 +427,12 @@ def pct(x, sign=True):
 
 # A series over runs -------------------------------------------------------
 
+
 @dataclass
 class Band:
     lo: list
     hi: list
-    steps: list         # [{"at": i, "dir": "up"/"down", "worse": bool/None}]
+    steps: list  # [{"at": i, "dir": "up"/"down", "worse": bool/None}]
 
 
 def band(points, spreads, n, least, better, window=5):
@@ -367,30 +441,37 @@ def band(points, spreads, n, least, better, window=5):
     their own spread; a point out of it is a step."""
     lo, hi, steps = [], [], []
     for j, v in enumerate(points):
-        before = [x for x in points[max(0, j - window):j] if x is not None]
+        before = [x for x in points[max(0, j - window) : j] if x is not None]
         if not before:
             lo.append(None)
             hi.append(None)
             continue
         base = median(before)
-        tol = max(n, median(spreads[max(0, j - window):j]) or 0)
+        tol = max(n, median(spreads[max(0, j - window) : j]) or 0)
         lo.append(base * (1 - tol))
         hi.append(base * (1 + tol))
-        if (v is not None and (v < base * (1 - tol) or v > base * (1 + tol))
-                and abs(v - base) > least):
-            steps.append({"at": j, "dir": "up" if v > base else "down",
-                          "worse": (worse_by(v, base, better) > 0
-                                    if better else None)})
+        if (
+            v is not None
+            and (v < base * (1 - tol) or v > base * (1 + tol))
+            and abs(v - base) > least
+        ):
+            steps.append(
+                {
+                    "at": j,
+                    "dir": "up" if v > base else "down",
+                    "worse": (worse_by(v, base, better) > 0 if better else None),
+                }
+            )
     return Band(lo, hi, steps)
 
 
 @dataclass
 class Trend:
-    runs: list          # run indices, oldest first
-    entries: list       # the variant's entry in each (None where it is not)
+    runs: list  # run indices, oldest first
+    entries: list  # the variant's entry in each (None where it is not)
     points: list
     spreads: list
-    ranges: list        # (lowest, highest, median) of the repetitions
+    ranges: list  # (lowest, highest, median) of the repetitions
     band: Band
 
 
@@ -406,19 +487,28 @@ def trend(h, s, c, key, name, runs):
         reps = s.reps(c, key, e)
         ranges.append((min(reps), max(reps), median(reps)) if reps else None)
     n = noise(h, s, key, runs[-1]) if runs else 0
-    return Trend(runs, entries, points, spreads, ranges,
-                 band(points, spreads, n,
-                      floor(s, c, key, *[e for e in entries
-                                         if e is not None]),
-                      s.metric(key).get("better")))
+    return Trend(
+        runs,
+        entries,
+        points,
+        spreads,
+        ranges,
+        band(
+            points,
+            spreads,
+            n,
+            floor(s, c, key, *[e for e in entries if e is not None]),
+            s.metric(key).get("better"),
+        ),
+    )
 
 
 # Comparing along a dimension ----------------------------------------------
 
+
 def varying(h, entries):
     """The dimensions that vary among entries ("run" among them)."""
-    return [d for d in h.dims + ["run"]
-            if len({h.dim(e, d) for e in entries}) > 1]
+    return [d for d in [*h.dims, "run"] if len({h.dim(e, d) for e in entries}) > 1]
 
 
 def default_held(h, entries, dim, others):
@@ -433,8 +523,7 @@ def default_held(h, entries, dim, others):
         by_value = {}
         for e in entries:
             by_value.setdefault(h.dim(e, dim), set()).add(h.dim(e, d))
-        determined = all(len([x for x in v if x]) <= 1
-                         for v in by_value.values())
+        determined = all(len([x for x in v if x]) <= 1 for v in by_value.values())
         varies = len(set().union(*by_value.values())) > 1
         if not (determined and varies):
             held.append(d)
@@ -447,7 +536,7 @@ class Pivot:
     values: list
     base: str
     held: list
-    rows: list          # [{"case", "group", "cells": [{entry, value, ratio}]}]
+    rows: list  # [{"case", "group", "cells": [{entry, value, ratio}]}]
     runs: int
     machines: int
 
@@ -471,37 +560,52 @@ def pivot(h, s, key, entries, dim, base, held, mode="base"):
 
     def rel(c, e):
         r = h.reference(e)
-        return None if r is None else ratio(s.value(c, key, e),
-                                             s.value(c, key, r))
+        return None if r is None else ratio(s.value(c, key, e), s.value(c, key, r))
 
     def cell(c, e, be):
         if mode == "base":
             return ratio(s.value(c, key, e), s.value(c, key, be))
         return ratio(rel(c, e), rel(c, be))
+
     rows = []
     for c in range(len(s.cases)):
         for g, bv in used:
             be = bv[b]
             if all(s.value(c, key, bv[v]) is None for v in values if v in bv):
                 continue
-            rows.append({"case": c,
-                         "group": " · ".join(x for x in g if x)
-                         if len(used) > 1 else "",
-                         "cells": [{"entry": bv[v],
-                                    "value": s.value(c, key, bv[v]),
-                                    "ratio": cell(c, bv[v], be)}
-                                   if v in bv else None for v in values]})
+            rows.append(
+                {
+                    "case": c,
+                    "group": " · ".join(x for x in g if x) if len(used) > 1 else "",
+                    "cells": [
+                        {
+                            "entry": bv[v],
+                            "value": s.value(c, key, bv[v]),
+                            "ratio": cell(c, bv[v], be),
+                        }
+                        if v in bv
+                        else None
+                        for v in values
+                    ],
+                }
+            )
     chosen = [e for _, bv in used for e in bv.values()]
-    return Pivot(dim, values, b, list(held), rows,
-                 len({h.entries[e].run for e in chosen}),
-                 len({h.runs[h.entries[e].run].machine for e in chosen}))
+    return Pivot(
+        dim,
+        values,
+        b,
+        list(held),
+        rows,
+        len({h.entries[e].run for e in chosen}),
+        len({h.runs[h.entries[e].run].machine for e in chosen}),
+    )
 
 
 def along(s, param, cases=None):
     """A suite's cases along one of their parameters: {the other
     parameters: {value: case}} and the values in order."""
     rows, values = {}, []
-    for c in (range(len(s.cases)) if cases is None else cases):
+    for c in range(len(s.cases)) if cases is None else cases:
         ps = s.params[c] or {}
         if param not in ps:
             continue
@@ -518,6 +622,7 @@ def along(s, param, cases=None):
 
 # What stands out about a case ---------------------------------------------
 
+
 def flags(h, s, c, run, vs, gapped=frozenset()):
     """What stands out about a case in a run, against run `vs`: gap (its
     reference is behind; `gapped` holds the (suite, case) of the run's
@@ -529,8 +634,9 @@ def flags(h, s, c, run, vs, gapped=frozenset()):
     if (s.name, s.cases[c]) in gapped:
         found.add("gap")
     if vs is not None and p:
-        verdicts = {x.verdict for x in changes(h, run, vs, [s.name],
-                                               case=s.cases[c], keys=[p])}
+        verdicts = {
+            x.verdict for x in changes(h, run, vs, [s.name], case=s.cases[c], keys=[p])
+        }
         if "worse" in verdicts:
             found.add("worse")
         elif "better" in verdicts:

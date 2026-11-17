@@ -24,8 +24,10 @@ def cpu_cores(allowed):
     for cpu in sorted(allowed):
         topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
         try:
-            key = ((topology / "physical_package_id").read_text().strip(),
-                   (topology / "core_id").read_text().strip())
+            key = (
+                (topology / "physical_package_id").read_text().strip(),
+                (topology / "core_id").read_text().strip(),
+            )
         except OSError:
             key = ("", str(cpu))
         by_core.setdefault(key, []).append(cpu)
@@ -38,13 +40,14 @@ def cache_groups(cores):
     in one chiplet of current AMD processors."""
     groups = {}
     for index, cpus in enumerate(cores):
-        path = Path(f"/sys/devices/system/cpu/cpu{cpus[0]}/cache/index3/"
-                    "shared_cpu_list")
+        path = Path(
+            f"/sys/devices/system/cpu/cpu{cpus[0]}/cache/index3/shared_cpu_list"
+        )
         key = path.read_text().strip() if path.exists() else ""
         groups.setdefault(key, []).append(index)
     groups = list(groups.values())
     if len(groups) == 1 and len(groups[0]) > 8:
-        groups = [groups[0][i:i + 8] for i in range(0, len(groups[0]), 8)]
+        groups = [groups[0][i : i + 8] for i in range(0, len(groups[0]), 8)]
     return groups
 
 
@@ -65,6 +68,7 @@ def cpu_model():
     except OSError:
         pass
     import platform
+
     return platform.processor() or platform.machine()
 
 
