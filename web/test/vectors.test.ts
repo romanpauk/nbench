@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { unpack } from "../src/data/load";
 import { Model } from "../src/data/model";
 import { defaultHeld, pivot, varying, type CompareMode } from "../src/analysis/compare";
-import { changes, tolerance } from "../src/analysis/changes";
+import { byRank, changes, tolerance, type Change } from "../src/analysis/changes";
 import { explain } from "../src/analysis/explain";
 import { FlagIndex } from "../src/analysis/flags";
 import { band } from "../src/analysis/noise";
@@ -58,6 +58,25 @@ for (const [name, v] of Object.entries(VECTORS) as [string, any][]) {
       const sorted = (xs: any[]) => [...xs].sort((a, b) => key(a).localeCompare(key(b)));
       expect(found.map(key).sort()).toEqual(v.changes.map(key).sort());
       close(sorted(found), sorted(v.changes), "changes");
+    });
+
+    it("ranks the changes as nbench does", () => {
+      const verdicts = { worse: 0, better: 1, changed: 2 };
+      const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+      for (let r = 0; r < m.runs.length; r++) {
+        const p = m.previous(r);
+        if (p === null) continue;
+        const found: Change[] = [];
+        for (const s of m.suites) {
+          if (!m.entriesOf(s, r).length) continue;
+          for (let c = 0; c < s.cases.length; c++) found.push(...changes(m, s, c, r, p));
+        }
+        found.sort((a, b) => verdicts[a.verdict] - verdicts[b.verdict] || byRank(a, b) || cmp(a.suite.name, b.suite.name)
+          || cmp(a.suite.cases[a.c], b.suite.cases[b.c]) || cmp(a.key, b.key) || a.entry - b.entry);
+        const key = (x: { suite: string; case: string; entry: number; key: string }) => `${x.suite}/${x.case}/${x.entry}/${x.key}`;
+        expect(found.map(x => key({ suite: x.suite.name, case: x.suite.cases[x.c], entry: x.entry, key: x.key })), `run ${r}`)
+          .toEqual(v.changes.filter((x: any) => x.run === r).map(key));
+      }
     });
 
     it("why it moved", () => {

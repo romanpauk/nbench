@@ -1,4 +1,4 @@
-import { changes, moved, tolerance, type Change } from "../analysis/changes";
+import { byRank, changes, tolerance, type Change } from "../analysis/changes";
 import { pct } from "../analysis/explain";
 import { gmean, ratio } from "../analysis/stats";
 import type { Suite } from "../data/model";
@@ -96,8 +96,7 @@ function Changes({ v }: { v: View }) {
     for (let c = 0; c < s.cases.length; c++) all.push(...changes(m, s, c, run, vs));
   }
   const worse = all.filter(x => x.verdict === "worse").length, better = all.filter(x => x.verdict === "better").length;
-  const size = (x: Change) => moved(x.was, x.now);
-  const shown = (r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind)).sort((a, b) => size(b) - size(a));
+  const shown = (r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind)).sort(byRank);
   return (
     <Panel title={<>Changes since {m.runs[vs].label} <span class="count">{worse} worse, {better} better{all.length > worse + better ? `, ${all.length - worse - better} other` : ""}</span></>}
       note="Each metric of each case and variant that moved past its noise. Times of different sessions move with the host; a case shows whether its counters moved with them.">

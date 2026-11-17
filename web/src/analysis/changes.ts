@@ -28,6 +28,15 @@ export function moved(was: number, now: number): number {
   return Math.abs(now - was) / Math.max(Math.abs(was), 1e-12);
 }
 
+/** The order of changes: the largest first, and changes from 0, which have
+ *  no size relative to what was, after those that have one, the largest
+ *  difference first (nbench/analysis.py rank). */
+export function byRank(a: Change, b: Change): number {
+  const za = a.was === 0, zb = b.was === 0;
+  if (za !== zb) return za ? 1 : -1;
+  return za ? Math.abs(b.now) - Math.abs(a.now) : moved(b.was, b.now) - moved(a.was, a.now);
+}
+
 /** The metrics of a case that moved past their noise from run `from` to
  *  run `to`, variant by variant (matched by name): nbench/analysis.py
  *  changes, without failures (the page lists those apart). */

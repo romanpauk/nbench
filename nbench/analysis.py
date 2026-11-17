@@ -113,7 +113,7 @@ def changes(h, after, before, suites=None, mapping=None, threshold=None,
     """Every metric (of `keys`, else every one shown) of every case (or
     the one case named) and variant that moved past its noise from run
     `before` to run `after`, and every case that newly failed; worse first,
-    then better, then the rest, the largest first."""
+    then better, then the rest, the largest first (rank)."""
     found = []
     matched = pairs(h, before, after, mapping)
     for s in h.suites:
@@ -150,9 +150,19 @@ def changes(h, after, before, suites=None, mapping=None, threshold=None,
                                         change(was, now), n, verdict))
     order = {"worse": 0, "better": 1, "changed": 2}
     return sorted(found, key=lambda x: (
-        order[x.verdict],
-        -moved(x.was, x.now) if x.key != "error" else 0,
-        x.suite.name, x.suite.cases[x.case], x.key))
+        order[x.verdict], *rank(x), x.suite.name, x.suite.cases[x.case],
+        x.key, x.entry))
+
+
+def rank(x):
+    """Where a change goes among those of its verdict: the largest first,
+    and changes from 0, which have no size relative to what was, after
+    those that have one, the largest difference first."""
+    if x.key == "error":
+        return (0, 0)
+    if x.was == 0:
+        return (1, -abs(x.now))
+    return (0, -moved(x.was, x.now))
 
 
 # Gaps within a run --------------------------------------------------------
