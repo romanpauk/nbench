@@ -418,6 +418,49 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no case 'nope' in work", answer["error"])
 
+        # and as tools of an agent: nbench mcp, its own process on stdio
+        def message(i, method, params=None):
+            return json.dumps({"jsonrpc": "2.0", "id": i, "method": method,
+                               **({"params": params} if params else {})})
+        session = "\n".join([
+            message(1, "initialize", {"protocolVersion": "2025-06-18",
+                                      "capabilities": {},
+                                      "clientInfo": {"name": "t",
+                                                     "version": "1"}}),
+            json.dumps({"jsonrpc": "2.0",
+                        "method": "notifications/initialized"}),
+            message(2, "tools/list"),
+            message(3, "tools/call", {"name": "case", "arguments": {
+                "suite": "work", "case": "n3"}}),
+            message(4, "tools/call", {"name": "case", "arguments": {
+                "suite": "work", "case": "nope"}}),
+            message(5, "tools/call", {"name": "case", "arguments": {
+                "suite": "work"}}),
+            message(6, "no/such")]) + "\n"
+        done = subprocess.run(
+            [sys.executable, "-m", "nbench", "mcp", "--dir", str(reports)],
+            input=session, capture_output=True, text=True, cwd=ROOT,
+            timeout=60)
+        replies = {r["id"]: r for r in map(json.loads,
+                                           done.stdout.splitlines())}
+        self.assertEqual(sorted(replies), [1, 2, 3, 4, 5, 6], done.stderr)
+        self.assertEqual(replies[1]["result"]["protocolVersion"],
+                         "2025-06-18")
+        tools = {x["name"]: x for x in replies[2]["result"]["tools"]}
+        self.assertEqual(sorted(tools), sorted(
+            ["runs", "changes", "gaps", "case", "trend", "compare",
+             "explain"]))
+        self.assertEqual(tools["case"]["inputSchema"]["required"],
+                         ["suite", "case"])
+        called = replies[3]["result"]
+        self.assertFalse(called["isError"])
+        self.assertEqual(json.loads(called["content"][0]["text"]),
+                         called["structuredContent"])
+        self.assertEqual(called["structuredContent"]["case"], "n3")
+        self.assertTrue(replies[4]["result"]["isError"])
+        self.assertEqual(replies[5]["error"]["code"], -32602)
+        self.assertEqual(replies[6]["error"]["code"], -32601)
+
     def test_verify_and_variants(self):
         code, out, err = self.nbench("list", "-C", str(self.config),
                                      "-v", "solo=3")

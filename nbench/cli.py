@@ -11,6 +11,8 @@
     nbench query WHAT [--json]          runs, changes, gaps, case, trend,
                                         compare, explain: the answers the
                                         agent interface gives
+    nbench mcp                          those questions as tools for agents
+                                        (Model Context Protocol, stdio)
 
 The project's nbench_conf.py (or benchmarks/nbench_conf.py) defines what
 runs; see the README.
@@ -306,6 +308,12 @@ def command_query(args):
     return 0
 
 
+def command_mcp(args):
+    from . import mcp
+    directory, _ = reports_of(args)
+    return mcp.serve(directory)
+
+
 def need(args, name):
     value = getattr(args, name)
     if not value:
@@ -435,6 +443,17 @@ def main(argv=None):
     query.add_argument("--limit", type=int, default=50)
     query.add_argument("--offset", type=int, default=0)
     query.set_defaults(handler=command_query)
+
+    agents = sub.add_parser(
+        "mcp", help="the questions of nbench query as tools for agents: a "
+                    "Model Context Protocol server on stdin and stdout",
+        description="A Model Context Protocol server (stdio) answering from "
+                    "the reports directory: claude mcp add nbench -- nbench "
+                    "mcp. Read-only.")
+    common(agents, variants=False)
+    agents.add_argument("--dir", type=Path,
+                        help="the reports directory (default: the config's)")
+    agents.set_defaults(handler=command_mcp)
 
     args = parser.parse_args(argv)
     return args.handler(args)

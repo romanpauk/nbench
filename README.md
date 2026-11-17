@@ -230,6 +230,24 @@ A run is named the same way everywhere: `latest`, `latest-full`, `previous`,
 `machine:NAME`. Every answer has `view`, the explorer page showing it, and lists
 are limited (`--limit`, `--offset`) with their total.
 
+### Agents
+
+`nbench mcp` gives the same questions as tools of a Model Context Protocol
+server (stdio, read-only), for an agent tracking a project's numbers. Each tool
+is one of `runs`, `changes`, `gaps`, `case`, `trend`, `compare`, `explain`, with
+the parameters above; it answers from the reports directory as it is at each
+call, so runs made meanwhile are there. In Claude Code, from the project's root:
+
+```sh
+claude mcp add nbench -- nbench mcp            # or: -- uv run nbench mcp
+```
+
+or, for everyone working on the project, in its `.mcp.json`:
+
+```json
+{"mcpServers": {"nbench": {"command": "nbench", "args": ["mcp"]}}}
+```
+
 ## The harness
 
 ```cpp
@@ -336,6 +354,7 @@ One reading of results, several front ends:
 | `analysis.py` | what is computed from it: noise, changes, gaps, explanations, noise bands, comparisons |
 | `query.py` | the questions, answered as plain records; naming runs, `view` links |
 | `cli.py`, `present.py` | `nbench query`, `diff`, `run --baseline` as text or JSON |
+| `mcp.py` | `nbench mcp`: each question a tool, its schema from the query's signature |
 | `report/` | report.md, and the explorer's data: the model packed (`dataset.py`) |
 | `web/` | the explorer: `src/data/model.ts` reads the packed model, `src/analysis` holds the page's copy of the analysis' rules |
 
