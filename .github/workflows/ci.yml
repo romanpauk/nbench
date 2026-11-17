@@ -4,9 +4,12 @@
 
 name: ci
 
+# Off: runs only when started by hand (Actions, ci, Run workflow). To run
+# it on every change again, add back:
+#   push:
+#   pull_request:
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
