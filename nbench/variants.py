@@ -54,8 +54,11 @@ class Variant:
     verify     verify(context) or verify(context, variant) -> None, True,
                or an error: checks what the program reported about itself
                ({"allocation_provider": ...})
-    parse      {suite name: parser} replacing a suite's parser for this
-               variant, for runners whose output differs
+    parse      a parser of every suite that has none of its own (a
+               Command suite without parse=): a runner's stats line; or
+               {suite name: parser} replacing a suite's parser for this
+               variant, for runners whose output differs, where "*" is
+               the parser of every suite that has none of its own
     resources  names no two running jobs share ({"gpu"})
     dims       what the variant is, as dimensions the explorer compares and
                trends by ({"allocator": "jemalloc", "compiler": "clang++"});
@@ -77,7 +80,8 @@ class Variant:
         self.prepare = (list(prepare) if isinstance(prepare, (list, tuple))
                         else [prepare])
         self.verify = verify
-        self.parse = dict(parse or {})
+        self.parse = (dict(parse or {}) if parse is None or
+                      isinstance(parse, dict) else {"*": parse})
         self.resources = frozenset(resources)
         self.requires = requires
         self.subst = {k: str(v) for k, v in subst.items()}

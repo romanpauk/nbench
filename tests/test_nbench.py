@@ -691,6 +691,75 @@ class Worktree(unittest.TestCase):
             shutil.rmtree(repo)
 
 
+
+class Configs(unittest.TestCase):
+    """Runs of small configs, each a project of its own."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="nbench-conf-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def run_config(self, text, *args):
+        """The results of a run of the config, and its report."""
+        config = self.dir / "nbench_conf.py"
+        config.write_text("from nbench import *\n" + textwrap.dedent(text))
+        out = self.dir / "r"
+        shutil.rmtree(out, ignore_errors=True)
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            cli.main(["run", "-C", str(config), "--out", str(out), *args])
+        doc = json.loads((out / "results.json").read_text())
+        doc["suites"] = {s["name"]: s for s in doc["suites"]}
+        return doc, (out / "report.md").read_text()
+
+    def test_parser_of_every_suite(self):
+        from nbench import Command, Native, Variant, regex
+        stats = regex(r"guest=(?P<guest>\d+)", stream="stderr")
+        bare, named = Variant("bare", parse=stats), Variant(
+            "named", parse={"*": stats, "own": regex(r"x=(?P<y>\d+)")})
+        out, err = "x=8\n", "guest=4\n"
+        command = Command("runs", "true")
+        own = Command("own", "true", parse=regex(r"x=(?P<x>\d+)"))
+        self.assertEqual(command.parser(bare)(out, err, 0), {"guest": 4})
+        self.assertEqual(command.parser(named)(out, err, 0), {"guest": 4})
+        # a suite's own parser stays, unless the variant names the suite
+        self.assertEqual(own.parser(bare)(out, err, 0), {"x": 8})
+        self.assertEqual(own.parser(named)(out, err, 0), {"y": 8})
+        self.assertEqual(command.parser(Variant("none"))(out, err, 0), {})
+        # so does the protocol the harness prints
+        line = '{"case": "c", "iterations": 1, "ns": 5}\n'
+        self.assertEqual(Native("n", "b").parser(bare)(line, err, 0)
+                         ["ns_per_op"], 5)
+
+    def test_derive_lacking_a_key(self):
+        doc, report = self.run_config("""
+            def runner(name, value):
+                return Variant(name, parse=None if value == "silent" else
+                               regex(r"guest=(?P<guest>\\d+)"))
+
+            config = Config(
+                variant=runner, repetitions=1,
+                default_variants=lambda run: [("one", "stats"),
+                                              ("quiet", "silent")],
+                suites=[Command("runs", "echo guest=4; echo x=2",
+                                values={"n": [1, 3]},
+                                derive={"half": "guest / 2"})],
+                derive=[steady_state("runs", "1", "guest",
+                                     of={"cycles": "steady"})],
+                reports="reports", cache="cache")
+        """)
+        runs = doc["suites"]["runs"]["cases"]
+        self.assertEqual(runs["1"]["one"]["half"], 2)
+        self.assertNotIn("half", runs["1"]["quiet"])
+        self.assertEqual(doc["warnings"], [
+            "suite runs: no half under quiet: no run has guest",
+            "derive steady: no case of runs has cycles under one",
+            "derive steady: no case of runs has cycles, guest under quiet"])
+        self.assertIn("## Warnings", report)
+        self.assertIn("- suite runs: no half under quiet", report)
+
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
     unittest.main()

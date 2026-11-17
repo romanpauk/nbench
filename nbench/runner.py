@@ -60,6 +60,22 @@ def case_like_keys(name, table, metrics):
             "phase), make it a case")
 
 
+def lacking(wanted, have, say):
+    """Warnings of keys no result of a variant has: wanted {name: keys},
+    have {variant: keys its results have}; say(name, missing, under)
+    words one."""
+    found = {}
+    for variant, keys in have.items():
+        for name, needs in wanted.items():
+            missing = sorted(set(needs) - keys)
+            if missing:
+                found.setdefault((name, tuple(missing)), []).append(variant)
+    return [say(name, ", ".join(missing),
+                "" if len(variants) == len(have) else
+                f" under {', '.join(variants)}")
+            for (name, missing), variants in found.items()]
+
+
 def takes_two(fn):
     try:
         parameters = inspect.signature(fn).parameters.values()
@@ -513,13 +529,32 @@ class Run:
             warning = case_like_keys(suite.name, table, metrics)
             if warning:
                 warnings.append(warning)
-                self.say(f"warning: {warning}")
+            # an expression whose keys a variant's runs lack yields nothing
+            have = {}
+            for by_variant in recorded.values():
+                for name, runs in by_variant.items():
+                    for r in runs:
+                        if "error" not in r:
+                            have.setdefault(name, set()).update(r)
+            warnings += lacking(
+                {k: e.names for k, e in suite.expressions.items()}, have,
+                lambda key, missing, under, suite=suite:
+                f"suite {suite.name}: no {key}{under}: no run has {missing}")
             for case, by_variant in table.items():
                 for variant, result in by_variant.items():
                     if "error" not in result:
                         view.setdefault(variant, {}).setdefault(
                             suite.name, {})[case] = result
         for d in self.config.derive:
+            for source, needs in d.reads.items():
+                have = {v: {k for result in cases.values() for k in result}
+                        for v, by_suite in view.items()
+                        for cases in [by_suite.get(source)] if cases}
+                warnings += lacking(
+                    {source: needs}, have,
+                    lambda source, missing, under, d=d:
+                    f"derive {d.name}: no case of {source} has "
+                    f"{missing}{under}")
             table = {}
             for variant in self.variants:
                 made = d.fn(view.get(variant.name, {}), variant) or {}
@@ -550,6 +585,8 @@ class Run:
                 "params": {c: (d.params(c) if d.params else {})
                            for c in table},
                 "metrics": metrics.describe(keys), "cases": table})
+        for warning in warnings:
+            self.say(f"warning: {warning}")
         keys = {k for s in suites for by_variant in s["cases"].values()
                 for result in by_variant.values() for k in result
                 if k not in ("error", "reps")}

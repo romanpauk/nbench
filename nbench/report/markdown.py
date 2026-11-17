@@ -200,6 +200,9 @@ def render(document, threshold=None):
               "; ".join(f"{v}: {', '.join(fmt(x) for x in xs)}"
                         for v, xs in d["values"].items())]
              for d in document["disagreements"]], text=4))
+    if document.get("warnings"):
+        lines.append("## Warnings\n")
+        lines += [f"- {w}" for w in document["warnings"]] + [""]
     noisy = []
     for suite in suites:
         primary = suite["primary"]

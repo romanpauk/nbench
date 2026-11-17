@@ -85,8 +85,13 @@ def allocator(name, path):
 A `Variant` takes substitutions as keywords (`Variant("cpu", run="build/rvg-run
 --stats")` makes `{run}`), an environment, `prepare` steps (`worktree(ref)`,
 `cmake(...)`), `verify(context[, variant])` against what the program reported
-about itself, `parse={suite: parser}` for a runner whose output differs,
-`resources={"gpu"}` that no two running jobs share, and `requires`.
+about itself, `parse` for a runner whose output differs, `resources={"gpu"}`
+that no two running jobs share, and `requires`. `parse=parser` parses every
+suite that has no parser of its own (a `Command` without `parse`: the runner's
+stats line in each); `parse={suite: parser}` replaces the parser of the suites
+it names, and its `"*"` is the parser of every suite that has none of its own.
+A `Native` or `GoogleBenchmark` suite keeps its protocol unless the dict names
+it.
 `Config(matrix={"compiler": ["g++", "clang++"]})` crosses every variant with each
 value, named `this[g++]`, each compared with the reference of its own cell.
 
@@ -127,7 +132,9 @@ Parsers: `native`, `gbench`, `regex(pattern, keys, stream, scale)`, or any
 `steady_state(suite, base, per, of={"cycles": "cycles_steady"})` (each case less a
 trivial program's fixed cost, per unit) adds metrics to the suite's cases;
 `difference(suite, {label: (later, earlier, count)}, metrics, params=...)` makes a
-suite of differences of cases; `Derive(name, fn, into=suite)` does either.
+suite of differences of cases; `Derive(name, fn, into=suite)` does either
+(`reads={suite: [keys]}` names what it needs, for the warning when a variant
+has none of a key).
 
 ### Metrics
 
@@ -159,7 +166,10 @@ run) and `raw/` (every run's output). The markdown report gives the variants and
 host, a summary, the **gaps** (cases where the reference's best is worse than
 another variant's by more than the threshold and its own noise, with the
 counters where it spends more), every suite by group and metric section, scaling
-over `threads:N`, disagreements, noisy cases, failures and skipped cases.
+over `threads:N`, disagreements, warnings, noisy cases, failures and skipped
+cases. A warning names what the config asks for and does not get: a `derive`
+expression or a derivation's metric that no run of a variant has (a variant
+whose parser does not give the key), so that a column of "–" says why.
 
 ### The explorer
 

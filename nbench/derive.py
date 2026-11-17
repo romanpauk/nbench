@@ -84,15 +84,18 @@ class Derive:
     steady state of a guest program); without it they are a suite of their
     own (differences of scenarios), whose cases params(case) describes.
     primary is the metric that ranks such a suite; metrics define the keys
-    it makes."""
+    it makes. reads is {suite: keys} it needs: the run warns of a key no
+    case of a variant has."""
 
     def __init__(self, name, fn, *, title=None, description="",
-                 primary=None, metrics=(), into=None, params=None):
+                 primary=None, metrics=(), into=None, params=None,
+                 reads=None):
         self.name, self.fn = name, fn
         self.title, self.description = title or name, description
         self.primary = primary
         self.metrics = list(metrics)
         self.into, self.params = into, params
+        self.reads = {k: list(v) for k, v in (reads or {}).items()}
 
 
 def steady_state(suite, base, per, of=("cycles",), name="steady",
@@ -127,6 +130,7 @@ def steady_state(suite, base, per, of=("cycles",), name="steady",
     first = next(iter(keys.values()))
     return Derive(name, fn, title=title or f"Steady state over {base}",
                   primary=first, into=suite if into else None,
+                  reads={suite: [per, *keys]},
                   metrics=[Metric(out, f"{key} / {per}, steady",
                                   section="time" if out == first else "cpu")
                            for key, out in keys.items()])
@@ -152,4 +156,5 @@ def difference(suite, pairs, metrics, name="costs", title=None,
         return table
 
     return Derive(name, fn, title=title or name, params=params,
+                  reads={suite: metrics},
                   primary=primary or (metrics[0] if metrics else None))

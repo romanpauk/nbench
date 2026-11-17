@@ -73,7 +73,8 @@ class Suite:
     variants     the variants it applies to: names, or a predicate
     requires     a command that must succeed, or a callable returning true
     collectors   wrap each run (time(), perf_stat())
-    parse        replaces the suite's parser
+    parse        replaces the suite's parser (a variant's parser of this
+                 suite replaces it in turn)
     primary      the metric that ranks variants and repetitions
     aggregate    "best-run": every metric from the run best by primary;
                  "best-each": each metric's best over the runs
@@ -186,7 +187,12 @@ class Suite:
         return name in self.quick
 
     def parser(self, variant):
-        chosen = variant.parse.get(self.name) or self.parse or self.default_parse
+        """The variant's parser of this suite, else the suite's own (its
+        parse, or the protocol its programs print), else the variant's
+        parser of every suite, else one that checks the exit status."""
+        own = self.parse or (self.default_parse if self.protocol else None)
+        chosen = (variant.parse.get(self.name) or own or
+                  variant.parse.get("*") or self.default_parse)
         combined = parsers.combine([chosen] +
                                    [c.parse for c in self.collectors])
         codes = self.exit_codes
@@ -207,6 +213,10 @@ class Suite:
         return wrapped + argv
 
     default_parse = None
+    # whether default_parse reads a protocol of the suite's programs (the
+    # harness', Google Benchmark's), which a variant's parser of every
+    # suite does not replace
+    protocol = False
 
     def list_cases(self, run, variant):
         raise NotImplementedError
@@ -220,6 +230,7 @@ class Native(Suite):
     --run CASE runs one and prints the nbench protocol."""
 
     kind = "native"
+    protocol = True
     default_parse = staticmethod(parsers.native)
 
     def __init__(self, name, binary, *, args=(), **options):
@@ -247,6 +258,7 @@ class GoogleBenchmark(Suite):
     """A Google Benchmark program, one case per process."""
 
     kind = "gbench"
+    protocol = True
     default_parse = staticmethod(parsers.gbench)
 
     def __init__(self, name, binary, *, args=(), **options):
