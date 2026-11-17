@@ -60,10 +60,10 @@ def write_directory(directory, project="", limit=WINDOW, out=None):
     """explorer.html of the last `limit` runs (None: every one) of a
     reports directory, history or archive, into the directory (beside an
     archive) or `out`; None when it has none."""
-    found = Store(directory).runs(limit)
-    if not found:
+    h = Store(directory).history(limit)
+    if not h.runs:
         return None
-    project = project or found[-1][1]["meta"].get("project", "")
+    project = project or h.runs[-1].meta.get("project", "")
     out = (
         Path(out)
         if out
@@ -79,6 +79,6 @@ def write_directory(directory, project="", limit=WINDOW, out=None):
             return ""
         return os.path.relpath(run_directory, out.parent).replace(os.sep, "/") + "/"
 
-    packed = dataset.build(History.of(found), project, href=href)
+    packed = dataset.build(h, project, href=href)
     out.write_text(page(packed, project))
     return out

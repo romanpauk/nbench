@@ -2,10 +2,13 @@
 (web/src/data/schema.ts is the same contract, web/src/data/model.ts the
 same model).
 
-A suite's metric is a column of numbers, one per case and entry of the
-suite, NaN where there is none; its repetitions are offsets into one
-column of every repetition. Each entry names its reference. Gaps of each
-run come from analysis.gaps, as report.md's do.
+A suite's results are as model.Suite holds them: each entry's cells (a
+case under the entry) consecutive and by case, `frames` the offsets of
+each entry's cells, `cell_case` each cell's case; each metric the cells
+that have it (none listed when every cell does) and their values; its
+repetitions likewise, with offsets into one array of every repetition.
+Each entry names its reference. Gaps of each run come from analysis.gaps,
+as report.md's do.
 
 The packed form is one buffer, gzip-compressed and base64-encoded:
 
@@ -13,21 +16,25 @@ The packed form is one buffer, gzip-compressed and base64-encoded:
     header               JSON: the dataset, columns as {"blob": i}
     padding              to 8 bytes
     blobs                each a typed array, 8-byte aligned; header.blobs
-                         gives each one's offset, length and type
+                         gives each one's offset, length and type: f64,
+                         i32, or i32d (integers kept as the differences
+                         between them, to be added up)
 """
 
 import base64
 import gzip
+import itertools
 import json
 import math
 import struct
+import zlib
 from array import array
 
 from .. import analysis
 
 # the version of the packed data (web/src/data/schema.ts SCHEMA): fields
 # added keep it, a change of shape raises it (README, Versions)
-SCHEMA = 2
+SCHEMA = 3
 
 
 class Blobs:
@@ -37,29 +44,36 @@ class Blobs:
         self.items = []
 
     def add(self, kind, values):
-        self.items.append(array(kind, values))
+        """A blob: "d" numbers, "i" integers, or "di" integers that mostly
+        rise by little (cells, offsets), kept as their differences, which
+        compress to almost nothing (i32d; the reader adds them up)."""
+        if kind == "di":
+            ints = array("i", values)
+            item = array("i", [b - a for a, b in zip([0, *ints], ints, strict=False)])
+            self.items.append(("i32d", item))
+        else:
+            item = array(kind, values)
+            self.items.append(({"d": "f64", "i": "i32"}[kind], item))
         return {"blob": len(self.items) - 1}
 
     def pack(self, header):
         layout, offset = [], 0
-        for item in self.items:
-            raw = item.tobytes()
-            layout.append(
-                {
-                    "offset": offset,
-                    "length": len(item),
-                    "type": {"d": "f64", "i": "i32"}[item.typecode],
-                }
-            )
-            offset += len(raw) + (-len(raw)) % 8
+        for kind, item in self.items:
+            size = len(item) * item.itemsize
+            layout.append({"offset": offset, "length": len(item), "type": kind})
+            offset += size + (-size) % 8
         header = finite(dict(header, blobs=layout))
         text = json.dumps(header, separators=(",", ":"), allow_nan=False).encode()
-        out = bytearray(struct.pack("<I", len(text)) + text)
-        out += b"\0" * ((-len(out)) % 8)
-        for item in self.items:
-            raw = item.tobytes()
-            out += raw + b"\0" * ((-len(raw)) % 8)
-        return base64.b64encode(gzip.compress(bytes(out), 9, mtime=0)).decode()
+        # compressed as it is written: the buffer whole is never in memory
+        gz = zlib.compressobj(9, zlib.DEFLATED, 31)  # gzip, its time 0
+        start = struct.pack("<I", len(text)) + text
+        parts = [gz.compress(start + b"\0" * ((-len(start)) % 8))]
+        for _, item in self.items:
+            size = len(item) * item.itemsize
+            parts.append(gz.compress(memoryview(item).cast("B")))
+            parts.append(gz.compress(b"\0" * ((-size) % 8)))
+        parts.append(gz.flush())
+        return base64.b64encode(b"".join(parts)).decode()
 
 
 def finite(value):
@@ -115,41 +129,29 @@ def build(history, project="", back="", href=lambda _: ""):
             )
     out_suites = []
     for s in h.suites:
-        columns = sorted(s.entries)
-        position = {e: i for i, e in enumerate(columns)}
-        width, size = len(columns), len(s.cases) * len(columns)
-        errors = [
-            [c, position[e], s.error(c, e)]
-            for (c, e) in s.cells
-            if s.error(c, e) is not None
-        ]
-        # one pass over the cells, each value into its key's column
-        wanted = set(s.keys)
-        columns_of = {key: [math.nan] * size for key in s.keys}
-        for (c, e), result in s.cells.items():
-            if "error" in result:
-                continue
-            at = c * width + position[e]
-            for key, value in result.items():
-                if key in wanted:
-                    columns_of[key][at] = number(value)
-        values = {key: blobs.add("d", columns_of[key]) for key in s.keys}
-        rep_keys = list(
-            dict.fromkeys(
-                k for result in s.cells.values() for k in result.get("reps", {})
-            )
-        )
-        reps = {}
-        for key in rep_keys:
-            offsets, data = [0], []
-            for cell in range(size):
-                c, at = divmod(cell, width)
-                data += [number(v) for v in s.reps(c, key, columns[at]) or []]
-                offsets.append(len(data))
-            reps[key] = {
-                "offsets": blobs.add("i", offsets),
-                "values": blobs.add("d", data),
+        # its frames (each entry's cells, consecutive) and sparse columns,
+        # as model.Suite holds them
+        offsets = [s.frames[e][0] for e in s.entries] + [len(s.cell_case)]
+        # a column every cell has needs no list of its cells
+        values = {
+            key: {
+                "values": blobs.add("d", map(number, s.columns[key].values)),
+                **(
+                    {}
+                    if len(s.columns[key].cells) == len(s.cell_case)
+                    else {"cells": blobs.add("di", s.columns[key].cells)}
+                ),
             }
+            for key in s.keys
+        }
+        reps = {
+            key: {
+                "cells": blobs.add("di", r.cells),
+                "offsets": blobs.add("di", r.offsets),
+                "values": blobs.add("d", map(number, r.values)),
+            }
+            for key, r in s.repetitions.items()
+        }
         out_suites.append(
             {
                 "name": s.name,
@@ -161,12 +163,14 @@ def build(history, project="", back="", href=lambda _: ""):
                 "groups": s.groups,
                 "threads": s.threads,
                 "params": s.params,
-                "entries": columns,
+                "entries": s.entries,
+                "frames": blobs.add("di", offsets),
+                "cell_case": blobs.add("di", s.cell_case),
                 "metrics": s.definitions,
                 "keys": s.keys,
                 "values": values,
                 "reps": reps,
-                "errors": errors,
+                "errors": [[cell, message] for cell, message in s.errors.items()],
             }
         )
     header = {
@@ -187,7 +191,7 @@ def build(history, project="", back="", href=lambda _: ""):
 
 
 def unpack(packed):
-    """The dataset of a packed string, columns as lists (for tests and for
+    """The dataset of a packed string, blobs as lists (for tests and for
     looking into a page's data)."""
     raw = gzip.decompress(base64.b64decode(packed))
     (length,) = struct.unpack_from("<I", raw)
@@ -195,19 +199,21 @@ def unpack(packed):
     base = 4 + length + (-(4 + length)) % 8
     arrays = []
     for blob in header.pop("blobs"):
-        kind = {"f64": "d", "i32": "i"}[blob["type"]]
-        item = array(kind)
+        item = array("d" if blob["type"] == "f64" else "i")
         size = item.itemsize * blob["length"]
         item.frombytes(raw[base + blob["offset"] : base + blob["offset"] + size])
-        arrays.append(item.tolist())
+        values = item.tolist()
+        if blob["type"] == "i32d":  # differences, added up
+            values = list(itertools.accumulate(values))
+        arrays.append(values)
 
     def resolve(x):
-        return arrays[x["blob"]] if isinstance(x, dict) and "blob" in x else x
+        if isinstance(x, dict):
+            if set(x) == {"blob"}:
+                return arrays[x["blob"]]
+            return {k: resolve(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [resolve(v) for v in x]
+        return x
 
-    for suite in header["suites"]:
-        suite["values"] = {k: resolve(v) for k, v in suite["values"].items()}
-        suite["reps"] = {
-            k: {"offsets": resolve(v["offsets"]), "values": resolve(v["values"])}
-            for k, v in suite["reps"].items()
-        }
-    return header
+    return resolve(header)

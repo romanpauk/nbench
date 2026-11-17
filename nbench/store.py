@@ -13,6 +13,7 @@ writes histories and archives."""
 
 import json
 import math
+import re
 import shutil
 import statistics
 import sys
@@ -62,6 +63,31 @@ def is_archive(path: str | Path) -> bool:
     return str(path).endswith(ARCHIVE)
 
 
+def read(path: Path) -> bytes | None:
+    """The text of a results.json or run file, decompressed."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return zstd.decompress(data) if path.name.endswith(RUN_FILE) else data
+
+
+HEAD = re.compile(rb'\A\s*\{\s*"schema"\s*:\s*\d+\s*,\s*"meta"\s*:\s*')
+
+
+def peek(data: bytes) -> dict[str, Any] | None:
+    """A document's meta alone, read from the start of its text where
+    nbench writes it, without parsing the rest (None: it is not there)."""
+    head = HEAD.match(data)
+    if head is None:
+        return None
+    try:
+        meta, _ = json.JSONDecoder().raw_decode(data.decode(), head.end())
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    return meta if isinstance(meta, dict) else None
+
+
 def load(path: str | Path) -> Document | None:
     """The results document of a run's directory, its results.json or a run
     file (RUN.json.zst), in the current shape; None when there is none, or
@@ -70,13 +96,8 @@ def load(path: str | Path) -> Document | None:
     path = Path(path)
     if path.is_dir():
         path = path / "results.json"
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if path.name.endswith(RUN_FILE):
-        data = zstd.decompress(data)
-    return parse(data, path)
+    data = read(path)
+    return None if data is None else parse(data, path)
 
 
 def parse(data: bytes, where: str | Path) -> Document | None:
@@ -345,10 +366,57 @@ class Store:
         return pairs[-limit:] if limit else pairs
 
     def history(self, limit: int | None = None) -> History:
-        """The runs as one model (model.History)."""
+        """The runs as one model (model.History), the last `limit`: read
+        one at a time, each document dropped once the model has it (a
+        large project's runs together are many times the model). A run's
+        place comes from its meta alone; an archive's runs are in their
+        order already."""
         from .model import History
 
-        return History.of(self.runs(limit))
+        h = History()
+        if self.archive:
+            names = []
+            if self.directory.is_file():
+                with tarfile.open(self.directory, "r:*") as archive:
+                    names = sorted(m.name for m in archive if m.name.endswith(".json"))
+            wanted = set(names[-limit:] if limit else names)
+            seen: set[str] = set()
+            with tarfile.open(self.directory, "r:*") as archive:
+                for member in archive:
+                    if member.name not in wanted:
+                        continue
+                    data = cast(IO[bytes], archive.extractfile(member)).read()
+                    document = parse(data, f"{self.directory}:{member.name}")
+                    if document is not None and key_of(document) not in seen:
+                        seen.add(key_of(document))
+                        h.add(None, document)
+            h.rename()
+            return h
+        listed: list[tuple[tuple[str, str], str, Path]] = []
+        for path in self.files():
+            text = read(path)
+            meta = peek(text) if text is not None else None
+            if meta is None:  # not where nbench writes it: the whole of it
+                document = load(path)
+                meta = document["meta"] if document is not None else None
+            if meta is None:
+                continue
+            directory = path.parent if path.name == "results.json" else None
+            name = directory.name if directory else path.name
+            when = meta.get("stamp") or meta.get("date", "")
+            ident = meta.get("id") or json.dumps(meta, sort_keys=True, default=str)
+            listed.append(((when, name), ident, path))
+        # a run there twice is read from the first found (its directory)
+        first: dict[str, tuple[tuple[str, str], str, Path]] = {}
+        for item in listed:
+            first.setdefault(item[1], item)
+        ordered = sorted(first.values())
+        for _, _, path in ordered[-limit:] if limit else ordered:
+            document = load(path)
+            if document is not None:
+                h.add(path.parent if path.name == "results.json" else None, document)
+        h.rename()
+        return h
 
     def import_runs(self, paths: Iterable[str | Path]) -> list[Path]:
         """Copies runs in: a run's directory or its results.json, a run

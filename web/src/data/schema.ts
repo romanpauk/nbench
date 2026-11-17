@@ -3,7 +3,7 @@
 /** The version of the data this page reads (dataset.py SCHEMA; a Python test
  *  checks they agree). Fields added keep it, and the page takes them as
  *  optional: data packed before them lacks them. A change of shape raises it. */
-export const SCHEMA = 2;
+export const SCHEMA = 3;
 
 export interface MetricDef {
   label: string;
@@ -75,16 +75,23 @@ export interface RawSuite {
   groups: string[];
   threads: number[];
   params: Record<string, string>[];
-  /** the entries of the suite's columns */
+  /** the entries of its results, each with a frame of cells (a case
+   *  under the entry), consecutive and by case */
   entries: number[];
+  /** where each entry's cells start (entries + 1) */
+  frames: Blob | Int32Array;
+  /** each cell's case */
+  cell_case: Blob | Int32Array;
   metrics: Record<string, MetricDef>;
   keys: string[];
-  /** per key: cases × entries, NaN where there is none */
-  values: Record<string, Blob | Float64Array>;
-  /** per key: offsets (cases × entries + 1) into every repetition */
-  reps: Record<string, { offsets: Blob | Int32Array; values: Blob | Float64Array }>;
-  /** [case, column, message] */
-  errors: [number, number, string][];
+  /** per key: the cells that have it (absent: every cell), ascending, and
+   *  their values */
+  values: Record<string, { cells?: Blob | Int32Array; values: Blob | Float64Array }>;
+  /** per key: the cells that kept every repetition, and each one's slice
+   *  (offsets, cells + 1) of the values */
+  reps: Record<string, { cells: Blob | Int32Array; offsets: Blob | Int32Array; values: Blob | Float64Array }>;
+  /** [cell, message] */
+  errors: [number, string][];
 }
 
 export interface Gap {
@@ -112,5 +119,6 @@ export interface Dataset {
   gaps: Gap[];
   disagreements: { run: number; suite: string; case: string; key: string; values: Record<string, number[]> }[];
   skipped: { run: number; suite: string; case: string; variant: string; reason: string }[];
-  blobs?: { offset: number; length: number; type: "f64" | "i32" }[];
+  /** i32d: integers kept as the differences between them, to be added up */
+  blobs?: { offset: number; length: number; type: "f64" | "i32" | "i32d" }[];
 }

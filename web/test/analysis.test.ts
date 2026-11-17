@@ -22,20 +22,25 @@ function small(values: Record<string, number[]>, reps?: Record<string, number[][
   const entries = [0, 1].flatMap(r => ["a", "b"].map(n => ({ run: r, name: n, dims: { variant: n, machine: "box", branch: "main", commit: `c${r}` } })));
   const cells = 4; // one case, four entries
   const data: Dataset = {
-    schema: 2, project: "t", back: "", runs: [run(0), run(1)], entries, dims: ["variant", "machine", "branch", "commit"],
+    schema: 3, project: "t", back: "", runs: [run(0), run(1)], entries, dims: ["variant", "machine", "branch", "commit"],
     run_dims: ["machine", "branch", "commit"], metrics: {}, gaps: [], disagreements: [], skipped: [],
     suites: [{ name: "s", title: "S", description: "", kind: "native", primary: "ns_per_op", cases: ["x"], groups: ["x"], threads: [1],
+      // one case: each entry's frame is one cell, cell k of entry k
       params: [{ size: "16" }], entries: [0, 1, 2, 3], keys: Object.keys(values),
+      frames: Int32Array.from([0, 1, 2, 3, 4]), cell_case: Int32Array.from([0, 0, 0, 0]),
       metrics: { ns_per_op: { label: "Time", unit: "ns/op", better: "lower", section: "time", noise: 0.03, abs_tol: 0, explain: null },
         instructions: { label: "Instructions", unit: "/op", better: "lower", section: "cpu", noise: 0.01, abs_tol: 0, explain: 2 },
         cycles: { label: "Cycles", unit: "/op", better: "lower", section: "cpu", noise: 0.03, abs_tol: 0, explain: 2 },
         minor_faults: { label: "Page faults", unit: "/op", better: "lower", section: "memory", noise: null, abs_tol: 0, min_events: 10, per_op: true, explain: 0.001 },
         operations: { label: "Operations", unit: "", better: null, section: "run", noise: null, abs_tol: 0, explain: null } },
-      values: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Float64Array.from(v.slice(0, cells))])),
+      values: Object.fromEntries(Object.entries(values).map(([k, v]) => {
+        const had = v.slice(0, cells).map((x, cell) => [cell, x]).filter(([, x]) => !Number.isNaN(x));
+        return [k, { cells: Int32Array.from(had.map(([cell]) => cell)), values: Float64Array.from(had.map(([, x]) => x)) }];
+      })),
       reps: Object.fromEntries(Object.entries(reps ?? {}).map(([k, rs]) => {
-        const offsets = [0]; const flat: number[] = [];
-        for (const r of rs) { flat.push(...r); offsets.push(flat.length); }
-        return [k, { offsets: Int32Array.from(offsets), values: Float64Array.from(flat) }];
+        const offsets = [0], kept: number[] = []; const flat: number[] = [];
+        rs.forEach((r, cell) => { if (r.length) { kept.push(cell); flat.push(...r); offsets.push(flat.length); } });
+        return [k, { cells: Int32Array.from(kept), offsets: Int32Array.from(offsets), values: Float64Array.from(flat) }];
       })), errors: [] }],
   };
   return new Model(data);

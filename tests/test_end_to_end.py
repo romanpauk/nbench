@@ -229,19 +229,27 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("governor", data["run_dims"])
         self.assertNotIn("variant", data["run_dims"])
         work = next(s for s in data["suites"] if s["name"] == "work")
-        # cases × entries, NaN where an entry has none
-        cell = {
-            (c, e): v
-            for i, v in enumerate(work["values"]["work"])
-            for c, e in [divmod(i, len(work["entries"]))]
-        }
-        n3 = work["cases"].index("n3")
-        self.assertEqual([cell[(n3, i)] for i in range(4)], [3, 6, 3, 6])
+        # each entry's cells consecutive, by case; a column of the cells
+        # that have it (none listed when every cell does)
         self.assertEqual(work["entries"], [0, 1, 2, 3])
+        n3 = work["cases"].index("n3")
+        column = work["values"]["work"]
+        everyone = range(len(work["cell_case"]))
+        value = dict(zip(column.get("cells", everyone), column["values"], strict=True))
+        frames = work["frames"]
+        cells = [
+            next(
+                cell
+                for cell in range(frames[k], frames[k + 1])
+                if work["cell_case"][cell] == n3
+            )
+            for k in range(4)
+        ]
+        self.assertEqual([value[cell] for cell in cells], [3, 6, 3, 6])
         reps = work["reps"]["work"]
+        j = reps["cells"].index(cells[0])
         self.assertEqual(
-            reps["values"][reps["offsets"][n3 * 4] : reps["offsets"][n3 * 4 + 1]],
-            [3, 3],
+            reps["values"][reps["offsets"][j] : reps["offsets"][j + 1]], [3, 3]
         )
         compile_ = next(s for s in data["suites"] if s["name"] == "compile")
         self.assertNotIn("object/code_median", compile_["keys"])

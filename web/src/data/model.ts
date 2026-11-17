@@ -4,8 +4,20 @@ const SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"];
 const UNKNOWN: MetricDef = { label: "", unit: "", better: null, section: "other", noise: null, abs_tol: 0, min_events: null, per_op: false, explain: null };
 const STATISTIC = /_(noise|spread)$/;
 
-/** A suite: its cases, the entries (variant × run) of its columns, and a
- *  column of numbers per metric, NaN where there is none. */
+/** Where x is in a sorted array between lo and hi, or -1. */
+function find(sorted: Int32Array, x: number, lo = 0, hi = sorted.length): number {
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid] < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < sorted.length && sorted[lo] === x ? lo : -1;
+}
+
+/** A suite: its cases and each case's results under each entry, compact as
+ *  nbench/model.py holds them: each entry's cells (a case under the entry)
+ *  consecutive and by case, each metric a sparse column of the cells that
+ *  have it. */
 export class Suite {
   readonly name: string;
   readonly title: string;
@@ -17,8 +29,10 @@ export class Suite {
   readonly params: Record<string, string>[];
   readonly entries: number[];
   readonly keys: string[];
+  readonly shown: string[];
   private readonly raw: RawSuite;
-  private readonly column = new Map<number, number>();
+  private readonly frame = new Map<number, [number, number]>();
+  private readonly cellCase: Int32Array;
   private readonly caseIndex = new Map<string, number>();
   private readonly errors = new Map<number, string>();
   private readonly model: Model;
@@ -35,47 +49,53 @@ export class Suite {
     this.threads = raw.threads;
     this.params = raw.params;
     this.entries = raw.entries;
-    raw.entries.forEach((e, i) => this.column.set(e, i));
+    this.cellCase = raw.cell_case as Int32Array;
+    const frames = raw.frames as Int32Array;
+    raw.entries.forEach((e, k) => this.frame.set(e, [frames[k], frames[k + 1]]));
     raw.cases.forEach((c, i) => this.caseIndex.set(c, i));
-    for (const [c, col, message] of raw.errors) this.errors.set(c * raw.entries.length + col, message);
+    for (const [cell, message] of raw.errors) this.errors.set(cell, message);
     this.keys = [...raw.keys].sort((a, b) =>
       (SECTIONS.indexOf(this.metric(a).section) - SECTIONS.indexOf(this.metric(b).section)) ||
       ((this.metric(a).order || 0) - (this.metric(b).order || 0)) || a.localeCompare(b));
+    this.shown = this.keys.filter(k => this.metric(k).section !== "run" && !STATISTIC.test(k));
   }
 
   /** What a key is in this suite: the suite's definition, else the runs'. */
   metric(key: string): MetricDef {
     return this.raw.metrics[key] || this.model.metrics[key] || { ...UNKNOWN, label: key };
   }
-  /** The metrics shown: not bookkeeping, not statistics of another. */
-  get shown(): string[] {
-    return this.keys.filter(k => this.metric(k).section !== "run" && !STATISTIC.test(k));
-  }
   index(name: string): number {
     return this.caseIndex.get(name) ?? -1;
   }
   has(entry: number): boolean {
-    return this.column.has(entry);
+    return this.frame.has(entry);
+  }
+  /** The cell of a case under an entry, or -1. */
+  private cell(c: number, entry: number | null): number {
+    if (entry === null || c < 0) return -1;
+    const f = this.frame.get(entry);
+    return f ? find(this.cellCase, c, f[0], f[1]) : -1;
   }
   value(c: number, key: string, entry: number | null): number | null {
-    if (entry === null || c < 0) return null;
-    const col = this.column.get(entry), values = this.raw.values[key] as Float64Array | undefined;
-    if (col === undefined || !values) return null;
-    const v = values[c * this.entries.length + col];
-    return Number.isNaN(v) ? null : v;
+    const column = this.raw.values[key];
+    if (!column) return null;
+    const cell = this.cell(c, entry);
+    if (cell < 0) return null;
+    const at = column.cells ? find(column.cells as Int32Array, cell) : cell;
+    return at < 0 ? null : (column.values as Float64Array)[at];
   }
   /** Every repetition of a value, from the best by the primary metric. */
   reps(c: number, key: string, entry: number | null): Float64Array | null {
-    if (entry === null || c < 0) return null;
-    const col = this.column.get(entry), r = this.raw.reps[key];
-    if (col === undefined || !r) return null;
-    const offsets = r.offsets as Int32Array, i = c * this.entries.length + col;
-    const lo = offsets[i], hi = offsets[i + 1];
-    return hi > lo ? (r.values as Float64Array).subarray(lo, hi) : null;
+    const r = this.raw.reps[key];
+    if (!r) return null;
+    const cell = this.cell(c, entry), at = cell < 0 ? -1 : find(r.cells as Int32Array, cell);
+    if (at < 0) return null;
+    const offsets = r.offsets as Int32Array;
+    return (r.values as Float64Array).subarray(offsets[at], offsets[at + 1]);
   }
   error(c: number, entry: number): string | null {
-    const col = this.column.get(entry);
-    return col === undefined ? null : this.errors.get(c * this.entries.length + col) ?? null;
+    if (!this.errors.size) return null;
+    return this.errors.get(this.cell(c, entry)) ?? null;
   }
   /** Whether a case has anything (a value or an error) under one of the entries. */
   ran(c: number, entries: number[]): boolean {

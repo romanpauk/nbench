@@ -172,7 +172,7 @@ def changes(
                 if (
                     s.error(c, a) is not None
                     and s.error(c, b) is None
-                    and s.result(c, b) is not None
+                    and s.holds(c, b)
                 ):
                     found.append(
                         Change(

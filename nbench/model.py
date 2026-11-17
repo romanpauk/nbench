@@ -17,7 +17,9 @@ every run: older runs are read by today's noise and tolerances."""
 
 import math
 import re
-from collections.abc import Iterable
+from array import array
+from bisect import bisect_left
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Self
 
@@ -42,11 +44,10 @@ UNKNOWN: dict[str, Any] = {
 RUN_DIMS = ["machine", "branch", "commit"]
 
 
-def rename(document: Document, names: dict[str, str]) -> Document:
-    """A document with its metrics renamed ({old: new}, as runs record
-    their config's renamed; a rename of a rename followed): keys of results,
-    their statistics and repetitions, definitions, a suite's primary. A
-    result having both keeps the new one's value."""
+def renaming(names: dict[str, str]) -> Callable[[str], str]:
+    """A key's name after renames ({old: new}, as runs record their
+    config's renamed; a rename of a rename followed), a statistic's
+    (KEY_spread) by its metric's."""
 
     def final(key: str) -> str:
         seen: set[str] = set()
@@ -59,35 +60,13 @@ def rename(document: Document, names: dict[str, str]) -> Document:
         m = STATISTIC.search(key)
         return final(key[: m.start()]) + m.group(0) if m else final(key)
 
-    def keys(d: dict[str, Any]) -> dict[str, Any]:
-        out = {}
-        for k, v in d.items():
-            if of(k) == k or of(k) not in d:
-                out[of(k)] = v
-        return out
+    return of
 
-    def result(r: Any) -> Any:
-        if not isinstance(r, dict) or "error" in r:
-            return r
-        r = keys(r)
-        if isinstance(r.get("reps"), dict):
-            r["reps"] = keys(r["reps"])
-        return r
 
-    out = {**document, "metrics": keys(document.get("metrics") or {})}
-    out["suites"] = [
-        {
-            **s,
-            "primary": final(s["primary"]) if s.get("primary") else s.get("primary"),
-            "metrics": keys(s.get("metrics") or {}),
-            "cases": {
-                c: {v: result(r) for v, r in by.items()}
-                for c, by in s.get("cases", {}).items()
-            },
-        }
-        for s in document.get("suites", [])
-    ]
-    return out
+def renamed_keys(d: dict[str, Any], of: Callable[[str], str]) -> dict[str, Any]:
+    """A dict by renamed keys; one there under both names keeps the new
+    one's value."""
+    return {of(k): v for k, v in d.items() if of(k) == k or of(k) not in d}
 
 
 class Run:
@@ -177,9 +156,42 @@ class Entry:
         self.reference: int | None = None  # the entry it is compared with
 
 
+class Column:
+    """One metric of a suite: the cells that have it (ascending) and its
+    value in each. Sparse, since a metric may be had by few cases."""
+
+    __slots__ = ("cells", "values")
+
+    def __init__(self) -> None:
+        self.cells = array("i")
+        self.values = array("d")
+
+    def at(self, cell: int) -> int:
+        """Where a cell is among the column's, or -1."""
+        i = bisect_left(self.cells, cell)
+        return i if i < len(self.cells) and self.cells[i] == cell else -1
+
+
+class Repetitions:
+    """Every repetition of one metric: the cells that kept them, and each
+    one's slice of values."""
+
+    __slots__ = ("cells", "offsets", "values")
+
+    def __init__(self) -> None:
+        self.cells = array("i")
+        self.offsets = array("i", [0])
+        self.values = array("d")
+
+
 class Suite:
     """A suite over every run it ran in: its cases (in the order first
-    seen) and each case's result under each entry."""
+    seen) and each case's result under each entry.
+
+    Results are held compact, as the explorer holds them (report/
+    dataset.py, web/src/data/model.ts): a cell is a case under an entry,
+    the cells of an entry (its frame) are consecutive and by case; each
+    metric is a Column of the cells that have it."""
 
     def __init__(self, name: str, history: History) -> None:
         self.name = name
@@ -193,11 +205,13 @@ class Suite:
         self.groups: list[str] = []
         self.threads: list[int] = []
         self.definitions: dict[str, dict[str, Any]] = {}
-        # (case index, entry) -> result
-        self.cells: dict[tuple[int, int], dict[str, Any]] = {}
         self.entries: list[int] = []  # the entries of its results, in order
+        self.frames: dict[int, tuple[int, int]] = {}  # entry -> its cells
+        self.cell_case = array("i")  # the case of each cell
+        self.columns: dict[str, Column] = {}
+        self.repetitions: dict[str, Repetitions] = {}
+        self.errors: dict[int, str] = {}  # cell -> its error
         self._case_index: dict[str, int] = {}
-        self._has: set[int] = set()
         self._keys: list[str] | None = None
         self._shown: list[str] | None = None
 
@@ -211,12 +225,55 @@ class Suite:
             self.threads.append(1)
         return c
 
-    def add_result(self, c: int, entry: int, result: dict[str, Any]) -> None:
-        self.cells[(c, entry)] = result
+    def add_frame(self, entry: int, results: list[tuple[int, dict[str, Any]]]) -> None:
+        """An entry's results, (case, result) each: its frame."""
+        start = len(self.cell_case)
+        columns = self.columns
+        for c, result in sorted(results, key=lambda r: r[0]):
+            cell = len(self.cell_case)
+            self.cell_case.append(c)
+            if "error" in result:
+                self.errors[cell] = str(result["error"])
+                continue
+            # one repetition has no spread (older runs recorded 0)
+            alone = result.get("repetitions") == 1
+            for key, value in result.items():
+                if key == "reps":
+                    self._add_repetitions(cell, value)
+                    continue
+                kind = type(value)
+                if (kind is not float and kind is not int) or not math.isfinite(value):
+                    continue
+                if alone and key.endswith(STATISTICS):
+                    continue
+                column = columns.get(key)
+                if column is None:
+                    column = columns[key] = Column()
+                column.cells.append(cell)
+                column.values.append(value)
+        self.frames[entry] = (start, len(self.cell_case))
+        self.entries.append(entry)
         self._keys = self._shown = None
-        if entry not in self._has:
-            self._has.add(entry)
-            self.entries.append(entry)
+
+    def _add_repetitions(self, cell: int, reps: dict[str, Any]) -> None:
+        for key, values in reps.items():
+            found = [x for x in map(number, values) if x is not None]
+            if found:
+                r = self.repetitions.get(key)
+                if r is None:
+                    r = self.repetitions[key] = Repetitions()
+                r.cells.append(cell)
+                r.values.extend(found)
+                r.offsets.append(len(r.values))
+
+    def cell(self, c: int, entry: int | None) -> int:
+        """The cell of a case under an entry, or -1."""
+        frame = self.frames.get(entry) if entry is not None else None
+        if frame is None or c < 0:
+            return -1
+        lo, hi = frame
+        i = bisect_left(self.cell_case, c, lo, hi)
+        return i if i < hi and self.cell_case[i] == c else -1
 
     def metric(self, key: str) -> dict[str, Any]:
         """What a key is in this suite: the suite's definition, else the
@@ -235,15 +292,7 @@ class Suite:
         return self._keys
 
     def _sorted_keys(self) -> list[str]:
-        found = {
-            k
-            for result in self.cells.values()
-            if "error" not in result
-            for k, v in result.items()
-            if k not in ("error", "reps")
-            and number(v) is not None
-            and not k.endswith(("_median", "_worst"))
-        }
+        found = [k for k in self.columns if not k.endswith(("_median", "_worst"))]
 
         def order(k: str) -> tuple[int, float, str]:
             section = self.metric(k)["section"]
@@ -271,31 +320,37 @@ class Suite:
         return self._case_index.get(name, -1)
 
     def has(self, entry: int) -> bool:
-        return entry in self._has
+        return entry in self.frames
 
-    def result(self, c: int, entry: int) -> dict[str, Any] | None:
-        return self.cells.get((c, entry))
+    def holds(self, c: int, entry: int) -> bool:
+        """Whether a case has a result (values or an error) under an entry."""
+        return self.cell(c, entry) >= 0
 
     def value(self, c: int, key: str, entry: int | None) -> float | None:
         """A metric of a case under an entry; None for none (or an
         error)."""
-        if entry is None or c < 0:
+        column = self.columns.get(key)
+        if column is None:
             return None
-        result = self.cells.get((c, entry))
-        if not result or "error" in result:
+        cell = self.cell(c, entry)
+        if cell < 0:
             return None
-        return number(result.get(key))
+        i = column.at(cell)
+        return column.values[i] if i >= 0 else None
 
     def reps(self, c: int, key: str, entry: int | None) -> list[float] | None:
         """Every repetition of a value; None when only the best was kept."""
-        if entry is None or c < 0:
+        r = self.repetitions.get(key)
+        cell = self.cell(c, entry) if r is not None else -1
+        if r is None or cell < 0:
             return None
-        found = (self.cells.get((c, entry)) or {}).get("reps", {}).get(key)
-        return list(found) if found else None
+        i = bisect_left(r.cells, cell)
+        if i == len(r.cells) or r.cells[i] != cell:
+            return None
+        return list(r.values[r.offsets[i] : r.offsets[i + 1]])
 
     def error(self, c: int, entry: int) -> str | None:
-        result = self.cells.get((c, entry))
-        return str(result["error"]) if result and "error" in result else None
+        return self.errors.get(self.cell(c, entry)) if self.errors else None
 
     def ran(self, c: int, entries: Iterable[int]) -> bool:
         """Whether the case has anything (a value or an error) under one of
@@ -307,6 +362,27 @@ class Suite:
             for e in entries
         )
 
+    def rename(self, of: Callable[[str], str]) -> None:
+        """Its metrics by their new names; a cell having both keeps the new
+        one's value."""
+        self.primary = of(self.primary) if self.primary else self.primary
+        self.definitions = renamed_keys(self.definitions, of)
+        for old in [k for k in self.columns if of(k) != k]:
+            column, new = self.columns.pop(old), of(old)
+            kept = self.columns.get(new)
+            if kept is None:
+                self.columns[new] = column
+                continue
+            merged = dict(zip(column.cells, column.values, strict=True))
+            merged.update(zip(kept.cells, kept.values, strict=True))
+            kept.cells = array("i", sorted(merged))
+            kept.values = array("d", (merged[cell] for cell in kept.cells))
+        for old in [k for k in self.repetitions if of(k) != k]:
+            r, new = self.repetitions.pop(old), of(old)
+            if new not in self.repetitions:  # the new one's, when both
+                self.repetitions[new] = r
+        self._keys = self._shown = None
+
     @property
     def varying(self) -> list[str]:
         """The parameters that vary among the cases."""
@@ -315,16 +391,6 @@ class Suite:
             for k, v in p.items():
                 seen.setdefault(k, set()).add(v)
         return [k for k, v in seen.items() if len(v) > 1]
-
-
-def single(result: dict[str, Any]) -> dict[str, Any]:
-    """A result without statistics of its repetitions when it had one:
-    older runs recorded a spread of 0 for it, which is not known."""
-    if result.get("repetitions") != 1 or not any(
-        k.endswith(STATISTICS) for k in result
-    ):
-        return result
-    return {k: v for k, v in result.items() if not k.endswith(STATISTICS)}
 
 
 def number(value: Any) -> float | None:
@@ -342,6 +408,7 @@ class History:
         self.entries: list[Entry] = []
         self.by_run: list[list[int]] = []
         self.metrics: dict[str, dict[str, Any]] = {}
+        self.renamed: dict[str, str] = {}  # every run's renames, the latest last
         self.suites: list[Suite] = []
         self.disagreements: list[dict[str, Any]] = []
         self.skipped: list[dict[str, Any]] = []
@@ -351,14 +418,21 @@ class History:
     def of(cls, found: Iterable[tuple[Path | None, Document]]) -> Self:
         """The history of (directory, document) pairs, oldest first; a
         directory may be None (a document from elsewhere)."""
-        found = list(found)
-        names: dict[str, str] = {}
-        for _, document in found:
-            names.update(document.get("renamed") or {})
         h = cls()
         for directory, document in found:
-            h.add(directory, rename(document, names) if names else document)
+            h.add(directory, document)
+        h.rename()
         return h
+
+    def rename(self) -> None:
+        """Every run read by the names its runs' renames give (the latest
+        run's rename of a key wins): called once every run is added."""
+        if not self.renamed:
+            return
+        of = renaming(self.renamed)
+        self.metrics = renamed_keys(self.metrics, of)
+        for s in self.suites:
+            s.rename(of)
 
     @classmethod
     def of_dataset(cls, data: dict[str, Any]) -> Self:
@@ -367,6 +441,23 @@ class History:
         computes what this does. Its entries' references are the data's
         (older data has none: the reference's name in the entry's cell)."""
         documents: list[tuple[Path | None, Document]] = []
+        # each suite's results by cell, from its sparse columns
+        cells_of: list[dict[int, dict[str, Any]]] = []
+        for s in data["suites"]:
+            results: dict[int, dict[str, Any]] = {}
+            everyone = range(len(s["cell_case"]))
+            for key, column in s["values"].items():
+                for cell, v in zip(
+                    column.get("cells", everyone), column["values"], strict=True
+                ):
+                    results.setdefault(cell, {})[key] = v
+            for key, r in s["reps"].items():
+                for j, cell in enumerate(r["cells"]):
+                    reps = results.setdefault(cell, {}).setdefault("reps", {})
+                    reps[key] = r["values"][r["offsets"][j] : r["offsets"][j + 1]]
+            for cell, message in s["errors"]:
+                results[cell] = {"error": message}
+            cells_of.append(results)
         for i, run in enumerate(data["runs"]):
             entries = [(k, e) for k, e in enumerate(data["entries"]) if e["run"] == i]
             meta = {
@@ -403,36 +494,16 @@ class History:
                 },
             }
             suites = []
-            for s in data["suites"]:
-                width = len(s["entries"])
+            for s, results in zip(data["suites"], cells_of, strict=True):
                 cases: dict[str, dict[str, Any]] = {}
-                for col, k in enumerate(s["entries"]):
-                    if data["entries"][k]["run"] != i:
+                frames = s["frames"]
+                for k, e in enumerate(s["entries"]):
+                    if data["entries"][e]["run"] != i:
                         continue
-                    name = data["entries"][k]["name"]
-                    for c, case in enumerate(s["cases"]):
-                        cell = c * width + col
-                        result = {
-                            key: v[cell]
-                            for key, v in s["values"].items()
-                            if not math.isnan(v[cell])
-                        }
-                        reps = {
-                            key: r["values"][
-                                r["offsets"][cell] : r["offsets"][cell + 1]
-                            ]
-                            for key, r in s["reps"].items()
-                            if r["offsets"][cell + 1] > r["offsets"][cell]
-                        }
-                        if reps:
-                            result["reps"] = reps
-                        if result:
-                            cases.setdefault(case, {})[name] = result
-                    for c, at, message in s["errors"]:
-                        if at == col:
-                            cases.setdefault(s["cases"][c], {})[name] = {
-                                "error": message
-                            }
+                    name = data["entries"][e]["name"]
+                    for cell in range(frames[k], frames[k + 1]):
+                        case = s["cases"][s["cell_case"][cell]]
+                        cases.setdefault(case, {})[name] = results.get(cell, {})
                 if cases:
                     suites.append(
                         {
@@ -513,6 +584,7 @@ class History:
             self.by_run[run.index].append(entry.index)
         for e in self.by_run[run.index]:
             self.entries[e].reference = self._reference_of(run, e, index)
+        self.renamed.update(document.get("renamed") or {})
         self.disagreements += [
             dict(d, run=run.index) for d in document.get("disagreements", [])
         ]
@@ -527,6 +599,7 @@ class History:
             suite.kind = raw.get("kind") or ""
             suite.primary = raw.get("primary")
             suite.definitions.update(raw.get("metrics", {}))
+            frames: dict[int, list[tuple[int, dict[str, Any]]]] = {}
             for case, by_variant in raw.get("cases", {}).items():
                 c = suite.add_case(case)
                 suite.groups[c] = raw.get("groups", {}).get(case, "")
@@ -534,7 +607,10 @@ class History:
                 suite.params[c] = raw.get("params", {}).get(case, {})
                 for name, result in by_variant.items():
                     if name in index:
-                        suite.add_result(c, index[name], single(result))
+                        frames.setdefault(index[name], []).append((c, result))
+            for e in self.by_run[run.index]:
+                if e in frames:
+                    suite.add_frame(e, frames[e])
         return run
 
     def _reference_of(self, run: Run, e: int, index: dict[str, int]) -> int | None:
