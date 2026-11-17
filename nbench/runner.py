@@ -20,12 +20,12 @@ from .collectors import Time
 from .meta import describe, host_meta
 from .metrics import FALLBACK, Metrics
 from .scheduler import Job, schedule
+from .store import SCHEMA
 from .suites import Python, flatten
 from .topology import Host
 from .variants import (Context, Missing, PrepareError, Variant, expand,
                        from_spec, plain)
 
-SCHEMA = 1
 PREPARED = {"tree", "build", "commit", "value"}
 
 
@@ -679,7 +679,7 @@ class Run:
         return {"schema": SCHEMA, "meta": meta,
                 "metrics": metrics.describe(keys), "suites": suites,
                 "disagreements": disagreed, "skipped": self.skipped,
-                "warnings": warnings}
+                "warnings": warnings, "renamed": self.config.renamed}
 
     def in_reports(self):
         """Whether the report is one of the reports directory's, which

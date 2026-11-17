@@ -25,6 +25,8 @@ from array import array
 
 from .. import analysis
 
+# the version of the packed data (web/src/data/schema.ts SCHEMA): fields
+# added keep it, a change of shape raises it (README, Versions)
 SCHEMA = 2
 
 

@@ -4,14 +4,27 @@ interface) finds and loads runs here, and nowhere else."""
 
 import json
 import shutil
+import sys
 from pathlib import Path
 
+# The version of results.json that nbench writes. A change that only adds
+# (a key, a metric, a field of a definition) keeps it: readers ignore what
+# they do not know, and fill() gives older documents what they lack. A
+# change of shape or meaning raises it, with a step in STEPS that brings a
+# document of the version before to it; tests/schemas keeps a document of
+# every version, which must load for good.
 SCHEMA = 1
+
+# version -> a function bringing a document of that version to the next
+STEPS = {}
+
+_warned = set()
 
 
 def load(path):
-    """The results document of a run's directory or its results.json; None
-    when there is none, or it is not a results document nbench reads."""
+    """The results document of a run's directory or its results.json, in
+    the current shape; None when there is none, or it is not a results
+    document nbench reads (one of a newer nbench is, with a warning)."""
     path = Path(path)
     if path.is_dir():
         path = path / "results.json"
@@ -19,15 +32,35 @@ def load(path):
         document = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError):
         return None
+    version = document.get("schema") if isinstance(document, dict) else None
+    if isinstance(version, int) and version > SCHEMA and path not in _warned:
+        _warned.add(path)
+        print(f"nbench: {path} is of results version {version}, written by "
+              f"a newer nbench (this one reads up to {SCHEMA}); left out: "
+              "update nbench", file=sys.stderr)
     return upgrade(document)
 
 
 def upgrade(document):
     """A document in the shape of the current schema (one place for every
-    older shape a reader would otherwise special-case); None when it is not
-    one nbench reads."""
-    if not isinstance(document, dict) or document.get("schema") != SCHEMA:
+    older shape a reader would otherwise special-case): each version's step
+    in turn, then what the current version added since; None when it is
+    not one nbench reads."""
+    if not isinstance(document, dict):
         return None
+    version = document.get("schema")
+    if not isinstance(version, int) or not 1 <= version <= SCHEMA:
+        return None
+    while version < SCHEMA:
+        document = STEPS[version](document)
+        version += 1
+        document["schema"] = version
+    return fill(document)
+
+
+def fill(document):
+    """What a document of the current version may lack, having been written
+    before it was added."""
     meta = document.setdefault("meta", {})
     meta.setdefault("variant_order", list(meta.get("variants", {})))
     for name, info in meta.setdefault("variants", {}).items():
@@ -35,8 +68,28 @@ def upgrade(document):
         info.setdefault("cell", {})
     for key in ("suites", "disagreements", "skipped"):
         document.setdefault(key, [])
-    document.setdefault("metrics", {})
+    document.setdefault("renamed", {})
+    document["metrics"] = definitions(document.get("metrics") or {})
+    for suite in document["suites"]:
+        suite["metrics"] = definitions(suite.get("metrics") or {})
     return document
+
+
+def definitions(stored):
+    """Metric definitions with the fields added since they were written: a
+    default's min_events, and whether a unit is per operation ("/op", or
+    "per OPERATION" once a suite named its operation)."""
+    from .metrics import DEFAULTS
+    out = {}
+    for key, d in stored.items():
+        if "min_events" not in d:
+            default = next((m for m in DEFAULTS if m.key == key), None)
+            unit = d.get("unit") or ""
+            d = {**d, "min_events": default.min_events if default else None,
+                 "per_op": unit.endswith("/op") or (
+                     unit.startswith("per ") and unit != "per run")}
+        out[key] = d
+    return out
 
 
 def key_of(directory, document):

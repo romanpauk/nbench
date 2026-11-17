@@ -27,21 +27,46 @@ UNKNOWN = {"label": "", "unit": "", "better": None, "section": "other",
 RUN_DIMS = ["machine", "branch", "commit"]
 
 
-def completed(definitions):
-    """Stored definitions with what an older nbench did not store: a
-    default's min_events, and whether a unit is per operation ("/op", or
-    "per OPERATION" once a suite named its operation)."""
-    from .metrics import DEFAULTS
-    out = {}
-    for key, d in definitions.items():
-        if "min_events" not in d:
-            default = next((m for m in DEFAULTS if m.key == key), None)
-            unit = d.get("unit") or ""
-            d = {**d, "min_events": default.min_events if default else None,
-                 "per_op": unit.endswith("/op") or (
-                     unit.startswith("per ") and unit != "per run")}
-        out[key] = d
+def rename(document, names):
+    """A document with its metrics renamed ({old: new}, as runs record
+    their config's renamed; a rename of a rename followed): keys of results,
+    their statistics and repetitions, definitions, a suite's primary. A
+    result having both keeps the new one's value."""
+    def final(key):
+        seen = set()
+        while key in names and key not in seen:
+            seen.add(key)
+            key = names[key]
+        return key
+
+    def of(key):
+        m = STATISTIC.search(key)
+        return final(key[:m.start()]) + m.group(0) if m else final(key)
+
+    def keys(d):
+        out = {}
+        for k, v in d.items():
+            if of(k) == k or of(k) not in d:
+                out[of(k)] = v
+        return out
+
+    def result(r):
+        if not isinstance(r, dict) or "error" in r:
+            return r
+        r = keys(r)
+        if isinstance(r.get("reps"), dict):
+            r["reps"] = keys(r["reps"])
+        return r
+
+    out = {**document, "metrics": keys(document.get("metrics") or {})}
+    out["suites"] = [{**s, "primary": final(s["primary"]) if s.get("primary")
+                      else s.get("primary"),
+                      "metrics": keys(s.get("metrics") or {}),
+                      "cases": {c: {v: result(r) for v, r in by.items()}
+                                for c, by in s.get("cases", {}).items()}}
+                     for s in document.get("suites", [])]
     return out
+
 
 
 class Run:
@@ -255,9 +280,13 @@ class History:
     def of(cls, found):
         """The history of (directory, document) pairs, oldest first; a
         directory may be None (a document from elsewhere)."""
+        found = list(found)
+        names = {}
+        for _, document in found:
+            names.update(document.get("renamed") or {})
         h = cls()
         for directory, document in found:
-            h.add(directory, document)
+            h.add(directory, rename(document, names) if names else document)
         return h
 
     @classmethod
@@ -338,7 +367,7 @@ class History:
         run = Run(len(self.runs), directory, document)
         self.runs.append(run)
         self.by_run.append([])
-        self.metrics.update(completed(document.get("metrics", {})))
+        self.metrics.update(document.get("metrics", {}))
         meta = document["meta"]
         index = {}
         for name in run.order:
@@ -369,7 +398,7 @@ class History:
             suite.description = raw.get("description") or ""
             suite.kind = raw.get("kind") or ""
             suite.primary = raw.get("primary")
-            suite.definitions.update(completed(raw.get("metrics", {})))
+            suite.definitions.update(raw.get("metrics", {}))
             for case, by_variant in raw.get("cases", {}).items():
                 c = suite.add_case(case)
                 suite.groups[c] = raw.get("groups", {}).get(case, "")

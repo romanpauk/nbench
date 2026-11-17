@@ -184,3 +184,20 @@ describe("whether a change is real", () => {
     expect(explain(once, once.suites[0], 0, 0, 2, "ns_per_op").real).toBe(null);
   });
 });
+
+describe("the data's version", () => {
+  it("is refused when the page reads another, saying what to do", async () => {
+    const packed = readFileSync(new URL("single.b64", FIXTURES), "utf8");
+    const raw = new Uint8Array(await new Response(new Blob([Uint8Array.from(atob(packed), c => c.charCodeAt(0))]).stream()
+      .pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+    const length = new DataView(raw.buffer).getUint32(0, true);
+    const header = new TextDecoder().decode(raw.subarray(4, 4 + length)).replace(/^\{"schema":\d+/, '{"schema":9');
+    expect(header.startsWith('{"schema":9')).toBe(true);
+    const text = new TextEncoder().encode(header);
+    const out = new Uint8Array(4 + text.length);
+    new DataView(out.buffer).setUint32(0, text.length, true);
+    out.set(text, 4);
+    const gz = new Uint8Array(await new Response(new Blob([out]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+    await expect(unpack(btoa(String.fromCharCode(...gz)))).rejects.toThrow(/version 9.*nbench explore/);
+  });
+});

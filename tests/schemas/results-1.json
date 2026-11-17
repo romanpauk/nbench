@@ -1,0 +1,2246 @@
+{
+ "schema": 1,
+ "meta": {
+  "id": "da8df458738e4164b5c48a21b1298725",
+  "date": "2026-11-17 19:29",
+  "stamp": "2026-11-17-192939",
+  "machine": "sample",
+  "branch": "",
+  "tags": {},
+  "commit": "",
+  "dirty": false,
+  "cpu": "sample cpu",
+  "cpu_count": 32,
+  "kernel": "sample kernel",
+  "cpus": "0-31",
+  "project": "test",
+  "reference": "one",
+  "repetitions": 3,
+  "min_time": "0.1s",
+  "quick": true,
+  "serial": false,
+  "filter": "",
+  "threshold": 0.03,
+  "variant_order": [
+   "one",
+   "two"
+  ],
+  "explorer": false,
+  "variants": {
+   "one": {
+    "base": "one",
+    "cell": {},
+    "dims": {},
+    "artifact": "",
+    "sha256": "",
+    "package": "",
+    "values": {
+     "scale": "1"
+    },
+    "env": {
+     "SCALE": "1"
+    }
+   },
+   "two": {
+    "base": "two",
+    "cell": {},
+    "dims": {},
+    "artifact": "",
+    "sha256": "",
+    "package": "",
+    "values": {
+     "scale": "2"
+    },
+    "env": {
+     "SCALE": "2"
+    }
+   }
+  }
+ },
+ "metrics": {
+  "branch_misses": {
+   "label": "Branch misses",
+   "unit": "/op",
+   "better": "lower",
+   "section": "cache",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": 10,
+   "per_op": true,
+   "explain": 0.02,
+   "order": 7
+  },
+  "count": {
+   "label": "count",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "count_median": {
+   "label": "count_median",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "count_noise": {
+   "label": "count_noise",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "count_spread": {
+   "label": "count_spread",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "count_worst": {
+   "label": "count_worst",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "cpu_ns": {
+   "label": "CPU time",
+   "unit": "ns/op",
+   "better": "lower",
+   "section": "process",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": true,
+   "explain": null,
+   "order": 22
+  },
+  "cycles": {
+   "label": "Cycles",
+   "unit": "/op",
+   "better": "lower",
+   "section": "cpu",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": true,
+   "explain": 2,
+   "order": 4
+  },
+  "dtlb_misses": {
+   "label": "dTLB misses",
+   "unit": "/op",
+   "better": "lower",
+   "section": "cache",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": 10,
+   "per_op": true,
+   "explain": 0.01,
+   "order": 10
+  },
+  "instructions": {
+   "label": "Instructions",
+   "unit": "/op",
+   "better": "lower",
+   "section": "cpu",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": true,
+   "explain": 2,
+   "order": 5
+  },
+  "iterations": {
+   "label": "Iterations",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 32
+  },
+  "l1d_misses": {
+   "label": "L1d misses",
+   "unit": "/op",
+   "better": "lower",
+   "section": "cache",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": 10,
+   "per_op": true,
+   "explain": 0.05,
+   "order": 8
+  },
+  "l2_misses": {
+   "label": "L2 misses",
+   "unit": "/op",
+   "better": "lower",
+   "section": "cache",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": 10,
+   "per_op": true,
+   "explain": 0.02,
+   "order": 9
+  },
+  "minor_faults": {
+   "label": "Page faults",
+   "unit": "/op",
+   "better": "lower",
+   "section": "memory",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": 10,
+   "per_op": true,
+   "explain": 0.001,
+   "order": 12
+  },
+  "n": {
+   "label": "n",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "ns_per_op": {
+   "label": "Time",
+   "unit": "ns/op",
+   "better": "lower",
+   "section": "time",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": true,
+   "explain": null,
+   "order": 0
+  },
+  "ns_per_op_median": {
+   "label": "ns_per_op_median",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "ns_per_op_noise": {
+   "label": "ns_per_op_noise",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "ns_per_op_spread": {
+   "label": "ns_per_op_spread",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "ns_per_op_worst": {
+   "label": "ns_per_op_worst",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "object/code": {
+   "label": "Code",
+   "unit": "B",
+   "better": "lower",
+   "section": "other",
+   "noise": 0,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 41
+  },
+  "off_cpu": {
+   "label": "Off CPU",
+   "unit": "share of wall time",
+   "better": "lower",
+   "section": "process",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 23
+  },
+  "operations": {
+   "label": "Operations",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 33
+  },
+  "peak_rss_mb": {
+   "label": "Peak RSS",
+   "unit": "MB",
+   "better": "lower",
+   "section": "memory",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 14
+  },
+  "per": {
+   "label": "per",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase0": {
+   "label": "phase0",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase1": {
+   "label": "phase1",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase10": {
+   "label": "phase10",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase11": {
+   "label": "phase11",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase12": {
+   "label": "phase12",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase13": {
+   "label": "phase13",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase14": {
+   "label": "phase14",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase15": {
+   "label": "phase15",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase16": {
+   "label": "phase16",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase17": {
+   "label": "phase17",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase18": {
+   "label": "phase18",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase19": {
+   "label": "phase19",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase2": {
+   "label": "phase2",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase20": {
+   "label": "phase20",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase21": {
+   "label": "phase21",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase22": {
+   "label": "phase22",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase23": {
+   "label": "phase23",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase24": {
+   "label": "phase24",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase25": {
+   "label": "phase25",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase26": {
+   "label": "phase26",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase27": {
+   "label": "phase27",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase28": {
+   "label": "phase28",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase29": {
+   "label": "phase29",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase3": {
+   "label": "phase3",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase4": {
+   "label": "phase4",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase5": {
+   "label": "phase5",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase6": {
+   "label": "phase6",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase7": {
+   "label": "phase7",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase8": {
+   "label": "phase8",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "phase9": {
+   "label": "phase9",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "repetitions": {
+   "label": "Repetitions",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 35
+  },
+  "rss_mb": {
+   "label": "RSS at end",
+   "unit": "MB",
+   "better": "lower",
+   "section": "memory",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 13
+  },
+  "seconds": {
+   "label": "seconds",
+   "unit": "",
+   "better": null,
+   "section": "other",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "threads": {
+   "label": "Threads",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 34
+  },
+  "work": {
+   "label": "Work",
+   "unit": "",
+   "better": "lower",
+   "section": "other",
+   "noise": 0,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 40
+  },
+  "work_median": {
+   "label": "work_median",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "work_noise": {
+   "label": "work_noise",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "work_spread": {
+   "label": "work_spread",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  },
+  "work_steady": {
+   "label": "work / n, steady",
+   "unit": "",
+   "better": "lower",
+   "section": "time",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 42
+  },
+  "work_worst": {
+   "label": "work_worst",
+   "unit": "",
+   "better": null,
+   "section": "run",
+   "noise": null,
+   "abs_tol": 0.0,
+   "min_events": null,
+   "per_op": false,
+   "explain": null,
+   "order": 43
+  }
+ },
+ "suites": [
+  {
+   "name": "work",
+   "title": "work",
+   "description": "",
+   "kind": "command",
+   "primary": "work",
+   "groups": {
+    "n3": "n3",
+    "n5": "n5"
+   },
+   "threads": {
+    "n3": 1,
+    "n5": 1
+   },
+   "params": {
+    "n3": {
+     "n": "3"
+    },
+    "n5": {
+     "n": "5"
+    }
+   },
+   "metrics": {
+    "n": {
+     "label": "n",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "per": {
+     "label": "per",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "repetitions": {
+     "label": "Repetitions",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 35
+    },
+    "work": {
+     "label": "Work",
+     "unit": "",
+     "better": "lower",
+     "section": "other",
+     "noise": 0,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 40
+    },
+    "work_median": {
+     "label": "work_median",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "work_noise": {
+     "label": "work_noise",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "work_spread": {
+     "label": "work_spread",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "work_worst": {
+     "label": "work_worst",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "work_steady": {
+     "label": "work / n, steady",
+     "unit": "",
+     "better": "lower",
+     "section": "time",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 42
+    }
+   },
+   "cases": {
+    "n3": {
+     "one": {
+      "work": 3.0,
+      "n": 3.0,
+      "per": 1.0,
+      "work_median": 3.0,
+      "work_worst": 3.0,
+      "work_spread": 0.0,
+      "work_noise": 0.0,
+      "repetitions": 2,
+      "reps": {
+       "work": [
+        3.0,
+        3.0
+       ]
+      }
+     },
+     "two": {
+      "work": 6.0,
+      "n": 3.0,
+      "per": 2.0,
+      "work_median": 6.0,
+      "work_worst": 6.0,
+      "work_spread": 0.0,
+      "work_noise": 0.0,
+      "repetitions": 2,
+      "reps": {
+       "work": [
+        6.0,
+        6.0
+       ]
+      }
+     }
+    },
+    "n5": {
+     "one": {
+      "work": 5.0,
+      "n": 5.0,
+      "per": 1.0,
+      "work_median": 5.0,
+      "work_worst": 5.0,
+      "work_spread": 0.0,
+      "work_noise": 0.0,
+      "repetitions": 2,
+      "reps": {
+       "work": [
+        5.0,
+        5.0
+       ]
+      },
+      "work_steady": 1.0
+     },
+     "two": {
+      "work": 10.0,
+      "n": 5.0,
+      "per": 2.0,
+      "work_median": 10.0,
+      "work_worst": 10.0,
+      "work_spread": 0.0,
+      "work_noise": 0.0,
+      "repetitions": 2,
+      "reps": {
+       "work": [
+        10.0,
+        10.0
+       ]
+      },
+      "work_steady": 2.0
+     }
+    }
+   }
+  },
+  {
+   "name": "same",
+   "title": "same",
+   "description": "",
+   "kind": "command",
+   "primary": "count",
+   "groups": {
+    "1": "1"
+   },
+   "threads": {
+    "1": 1
+   },
+   "params": {
+    "1": {
+     "k": "1"
+    }
+   },
+   "metrics": {
+    "count": {
+     "label": "count",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "count_median": {
+     "label": "count_median",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "count_noise": {
+     "label": "count_noise",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "count_spread": {
+     "label": "count_spread",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "count_worst": {
+     "label": "count_worst",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "repetitions": {
+     "label": "Repetitions",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 35
+    }
+   },
+   "cases": {
+    "1": {
+     "one": {
+      "count": 1.0,
+      "count_median": 1.0,
+      "count_worst": 1.0,
+      "count_spread": 0.0,
+      "count_noise": 0.0,
+      "repetitions": 3,
+      "reps": {
+       "count": [
+        1.0,
+        1.0,
+        1.0
+       ]
+      }
+     },
+     "two": {
+      "count": 2.0,
+      "count_median": 2.0,
+      "count_worst": 2.0,
+      "count_spread": 0.0,
+      "count_noise": 0.0,
+      "repetitions": 3,
+      "reps": {
+       "count": [
+        2.0,
+        2.0,
+        2.0
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "compile",
+   "title": "compile",
+   "description": "",
+   "kind": "python",
+   "primary": "object/code",
+   "groups": {
+    "headers": "headers",
+    "runtime/empty": "runtime"
+   },
+   "threads": {
+    "headers": 1,
+    "runtime/empty": 1
+   },
+   "params": {
+    "headers": {},
+    "runtime/empty": {}
+   },
+   "metrics": {
+    "object/code": {
+     "label": "Code",
+     "unit": "B",
+     "better": "lower",
+     "section": "other",
+     "noise": 0,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 41
+    },
+    "repetitions": {
+     "label": "Repetitions",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 35
+    },
+    "seconds": {
+     "label": "seconds",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    }
+   },
+   "cases": {
+    "headers": {
+     "one": {
+      "object/code": 7,
+      "seconds": 0.5,
+      "repetitions": 1
+     },
+     "two": {
+      "object/code": 14,
+      "seconds": 0.5,
+      "repetitions": 1
+     }
+    },
+    "runtime/empty": {
+     "one": {
+      "object/code": 13,
+      "seconds": 0.5,
+      "repetitions": 1
+     },
+     "two": {
+      "object/code": 26,
+      "seconds": 0.5,
+      "repetitions": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "operations",
+   "title": "operations",
+   "description": "",
+   "kind": "python",
+   "primary": "instructions",
+   "groups": {
+    "runtime/unique/register": "runtime",
+    "runtime/unique/resolve": "runtime",
+    "runtime/unique/broken": "runtime"
+   },
+   "threads": {
+    "runtime/unique/register": 1,
+    "runtime/unique/resolve": 1,
+    "runtime/unique/broken": 1
+   },
+   "params": {
+    "runtime/unique/register": {
+     "operation": "register",
+     "container": "runtime"
+    },
+    "runtime/unique/resolve": {
+     "operation": "resolve",
+     "container": "runtime"
+    },
+    "runtime/unique/broken": {
+     "operation": "broken",
+     "container": "runtime"
+    }
+   },
+   "metrics": {
+    "instructions": {
+     "label": "Instructions",
+     "unit": "per operation",
+     "better": "lower",
+     "section": "cpu",
+     "noise": 0,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 5
+    },
+    "repetitions": {
+     "label": "Repetitions",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 35
+    }
+   },
+   "cases": {
+    "runtime/unique/register": {
+     "one": {
+      "instructions": 10,
+      "repetitions": 1
+     },
+     "two": {
+      "instructions": 20,
+      "repetitions": 1
+     }
+    },
+    "runtime/unique/resolve": {
+     "one": {
+      "instructions": 3,
+      "repetitions": 1
+     },
+     "two": {
+      "instructions": 6,
+      "repetitions": 1
+     }
+    },
+    "runtime/unique/broken": {
+     "one": {
+      "error": "no record"
+     },
+     "two": {
+      "error": "no record"
+     }
+    }
+   }
+  },
+  {
+   "name": "phases",
+   "title": "phases",
+   "description": "",
+   "kind": "python",
+   "primary": null,
+   "groups": {
+    "a": "a",
+    "b": "b",
+    "c": "c"
+   },
+   "threads": {
+    "a": 1,
+    "b": 1,
+    "c": 1
+   },
+   "params": {
+    "a": {},
+    "b": {},
+    "c": {}
+   },
+   "metrics": {
+    "phase0": {
+     "label": "phase0",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase1": {
+     "label": "phase1",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase10": {
+     "label": "phase10",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase11": {
+     "label": "phase11",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase12": {
+     "label": "phase12",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase13": {
+     "label": "phase13",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase14": {
+     "label": "phase14",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase15": {
+     "label": "phase15",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase16": {
+     "label": "phase16",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase17": {
+     "label": "phase17",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase18": {
+     "label": "phase18",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase19": {
+     "label": "phase19",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase2": {
+     "label": "phase2",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase20": {
+     "label": "phase20",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase21": {
+     "label": "phase21",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase22": {
+     "label": "phase22",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase23": {
+     "label": "phase23",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase24": {
+     "label": "phase24",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase25": {
+     "label": "phase25",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase26": {
+     "label": "phase26",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase27": {
+     "label": "phase27",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase28": {
+     "label": "phase28",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase29": {
+     "label": "phase29",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase3": {
+     "label": "phase3",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase4": {
+     "label": "phase4",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase5": {
+     "label": "phase5",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase6": {
+     "label": "phase6",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase7": {
+     "label": "phase7",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase8": {
+     "label": "phase8",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "phase9": {
+     "label": "phase9",
+     "unit": "",
+     "better": null,
+     "section": "other",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "repetitions": {
+     "label": "Repetitions",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 35
+    }
+   },
+   "cases": {
+    "a": {
+     "one": {
+      "phase0": 0,
+      "phase1": 1,
+      "phase2": 2,
+      "phase3": 3,
+      "phase4": 4,
+      "phase5": 5,
+      "phase6": 6,
+      "phase7": 7,
+      "phase8": 8,
+      "phase9": 9,
+      "phase10": 10,
+      "phase11": 11,
+      "phase12": 12,
+      "phase13": 13,
+      "phase14": 14,
+      "phase15": 15,
+      "phase16": 16,
+      "phase17": 17,
+      "phase18": 18,
+      "phase19": 19,
+      "phase20": 20,
+      "phase21": 21,
+      "phase22": 22,
+      "phase23": 23,
+      "phase24": 24,
+      "phase25": 25,
+      "phase26": 26,
+      "phase27": 27,
+      "phase28": 28,
+      "phase29": 29,
+      "repetitions": 1
+     },
+     "two": {
+      "phase0": 0,
+      "phase1": 1,
+      "phase2": 2,
+      "phase3": 3,
+      "phase4": 4,
+      "phase5": 5,
+      "phase6": 6,
+      "phase7": 7,
+      "phase8": 8,
+      "phase9": 9,
+      "phase10": 10,
+      "phase11": 11,
+      "phase12": 12,
+      "phase13": 13,
+      "phase14": 14,
+      "phase15": 15,
+      "phase16": 16,
+      "phase17": 17,
+      "phase18": 18,
+      "phase19": 19,
+      "phase20": 20,
+      "phase21": 21,
+      "phase22": 22,
+      "phase23": 23,
+      "phase24": 24,
+      "phase25": 25,
+      "phase26": 26,
+      "phase27": 27,
+      "phase28": 28,
+      "phase29": 29,
+      "repetitions": 1
+     }
+    },
+    "b": {
+     "one": {
+      "phase0": 0,
+      "repetitions": 1
+     },
+     "two": {
+      "phase0": 0,
+      "repetitions": 1
+     }
+    },
+    "c": {
+     "one": {
+      "phase0": 0,
+      "repetitions": 1
+     },
+     "two": {
+      "phase0": 0,
+      "repetitions": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "cases",
+   "title": "cases",
+   "description": "",
+   "kind": "native",
+   "primary": "ns_per_op",
+   "groups": {
+    "hash": "hash"
+   },
+   "threads": {
+    "hash": 1
+   },
+   "params": {
+    "hash": {}
+   },
+   "metrics": {
+    "branch_misses": {
+     "label": "Branch misses",
+     "unit": "/op",
+     "better": "lower",
+     "section": "cache",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": 10,
+     "per_op": true,
+     "explain": 0.02,
+     "order": 7
+    },
+    "cpu_ns": {
+     "label": "CPU time",
+     "unit": "ns/op",
+     "better": "lower",
+     "section": "process",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": true,
+     "explain": null,
+     "order": 22
+    },
+    "cycles": {
+     "label": "Cycles",
+     "unit": "/op",
+     "better": "lower",
+     "section": "cpu",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": true,
+     "explain": 2,
+     "order": 4
+    },
+    "dtlb_misses": {
+     "label": "dTLB misses",
+     "unit": "/op",
+     "better": "lower",
+     "section": "cache",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": 10,
+     "per_op": true,
+     "explain": 0.01,
+     "order": 10
+    },
+    "instructions": {
+     "label": "Instructions",
+     "unit": "/op",
+     "better": "lower",
+     "section": "cpu",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": true,
+     "explain": 2,
+     "order": 5
+    },
+    "iterations": {
+     "label": "Iterations",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 32
+    },
+    "l1d_misses": {
+     "label": "L1d misses",
+     "unit": "/op",
+     "better": "lower",
+     "section": "cache",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": 10,
+     "per_op": true,
+     "explain": 0.05,
+     "order": 8
+    },
+    "l2_misses": {
+     "label": "L2 misses",
+     "unit": "/op",
+     "better": "lower",
+     "section": "cache",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": 10,
+     "per_op": true,
+     "explain": 0.02,
+     "order": 9
+    },
+    "minor_faults": {
+     "label": "Page faults",
+     "unit": "/op",
+     "better": "lower",
+     "section": "memory",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": 10,
+     "per_op": true,
+     "explain": 0.001,
+     "order": 12
+    },
+    "ns_per_op": {
+     "label": "Time",
+     "unit": "ns/op",
+     "better": "lower",
+     "section": "time",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": true,
+     "explain": null,
+     "order": 0
+    },
+    "ns_per_op_median": {
+     "label": "ns_per_op_median",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "ns_per_op_noise": {
+     "label": "ns_per_op_noise",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "ns_per_op_spread": {
+     "label": "ns_per_op_spread",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "ns_per_op_worst": {
+     "label": "ns_per_op_worst",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 43
+    },
+    "off_cpu": {
+     "label": "Off CPU",
+     "unit": "share of wall time",
+     "better": "lower",
+     "section": "process",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 23
+    },
+    "operations": {
+     "label": "Operations",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 33
+    },
+    "peak_rss_mb": {
+     "label": "Peak RSS",
+     "unit": "MB",
+     "better": "lower",
+     "section": "memory",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 14
+    },
+    "repetitions": {
+     "label": "Repetitions",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 35
+    },
+    "rss_mb": {
+     "label": "RSS at end",
+     "unit": "MB",
+     "better": "lower",
+     "section": "memory",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 13
+    },
+    "threads": {
+     "label": "Threads",
+     "unit": "",
+     "better": null,
+     "section": "run",
+     "noise": null,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 34
+    }
+   },
+   "cases": {
+    "hash": {
+     "one": {
+      "ns_per_op": 1.3364078261061498,
+      "iterations": 105108720,
+      "operations": 105108720,
+      "threads": 1,
+      "instructions": 10.000009466388708,
+      "cycles": 7.015688574649182,
+      "branch_misses": 1.6411578411382043e-05,
+      "l1d_misses": 1.2596481053141927e-05,
+      "l2_misses": 1.3918921284551842e-05,
+      "dtlb_misses": 9.323679329364871e-07,
+      "minor_faults": 0.0,
+      "cpu_ns": 1.3381982389282259,
+      "rss_mb": 1.6796875,
+      "peak_rss_mb": 1.6796875,
+      "off_cpu": 0.0,
+      "ns_per_op_median": 1.34202235,
+      "ns_per_op_worst": 1.70471518208006,
+      "ns_per_op_spread": 0.27559503078265846,
+      "ns_per_op_noise": 0.00420120548845393,
+      "repetitions": 3,
+      "reps": {
+       "ns_per_op": [
+        1.3364078261061498,
+        1.34202235,
+        1.70471518208006
+       ],
+       "instructions": [
+        10.000009466388708,
+        10.00000915,
+        10.0000191145986
+       ],
+       "cycles": [
+        7.015688574649182,
+        7.01473013,
+        7.02643557865306
+       ],
+       "branch_misses": [
+        1.6411578411382043e-05,
+        1.687e-05,
+        3.932001039468869e-05
+       ],
+       "l1d_misses": [
+        1.2596481053141927e-05,
+        1.3e-05,
+        4.019519772282853e-05
+       ],
+       "l2_misses": [
+        1.3918921284551842e-05,
+        1.378e-05,
+        2.746058790467774e-05
+       ],
+       "dtlb_misses": [
+        9.323679329364871e-07,
+        9.1e-07,
+        3.323175072067237e-06
+       ],
+       "minor_faults": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "cpu_ns": [
+        1.3381982389282259,
+        1.34435173,
+        1.5477022248428798
+       ],
+       "rss_mb": [
+        1.6796875,
+        1.6796875,
+        1.6796875
+       ],
+       "peak_rss_mb": [
+        1.6796875,
+        1.6796875,
+        1.6796875
+       ],
+       "off_cpu": [
+        0.0,
+        0.0,
+        0.09210509702013447
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "costs",
+   "title": "costs",
+   "description": "",
+   "kind": "derived",
+   "primary": "object/code",
+   "groups": {
+    "container": "costs"
+   },
+   "threads": {
+    "container": 1
+   },
+   "params": {
+    "container": {
+     "part": "container"
+    }
+   },
+   "metrics": {
+    "object/code": {
+     "label": "Code",
+     "unit": "B",
+     "better": "lower",
+     "section": "other",
+     "noise": 0,
+     "abs_tol": 0.0,
+     "min_events": null,
+     "per_op": false,
+     "explain": null,
+     "order": 41
+    }
+   },
+   "cases": {
+    "container": {
+     "one": {
+      "object/code": 6.0
+     },
+     "two": {
+      "object/code": 12.0
+     }
+    }
+   }
+  }
+ ],
+ "disagreements": [
+  {
+   "suite": "same",
+   "case": "1",
+   "key": "count",
+   "values": {
+    "one": [
+     1.0
+    ],
+    "two": [
+     2.0
+    ]
+   }
+  }
+ ],
+ "skipped": [
+  {
+   "suite": "cases",
+   "case": "*",
+   "variant": "two",
+   "reason": "not for this variant"
+  }
+ ],
+ "warnings": [
+  "suite phases: 30 metric keys, most of them in few cases; if a key names what was measured (an operation, a phase), make it a case"
+ ],
+ "renamed": {}
+}

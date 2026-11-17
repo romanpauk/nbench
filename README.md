@@ -185,6 +185,11 @@ with `min_events=10`. A definition of a key defined already changes only what
 it gives: `Metric("minor_faults", min_events=100)` keeps the rest (one of
 another unit keeps neither `abs_tol` nor `explain`, which are in the unit).
 
+A metric renamed is `Config(renamed={"faults": "minor_faults"})`: every run,
+older ones too, is read by the new name, so its trend goes on. Runs record
+the renames, and the latest run's apply to every run, so readers without the
+config (an imported run, `nbench mcp`) read the same.
+
 ## Running
 
 Every case runs in a fresh process per variant, with address randomization off,
@@ -446,3 +451,17 @@ fails when the file is not what the script writes, so a rule changed in one
 language is changed in both. `src/data` unpacks the results into suites, cases and variants,
 `src/analysis` is what is computed from them (changes, gaps, bands, comparisons),
 `src/state` the view in the address and `src/ui` the tabs.
+
+### Versions
+
+`results.json` carries `"schema"`, the version of its shape (`store.SCHEMA`);
+the explorer's packed data carries its own (`dataset.SCHEMA`, which
+`web/src/data/schema.ts` reads). What only adds, such as a key, a metric or a
+field of a definition, keeps the version: readers ignore what they do not
+know, and `store.fill` gives older documents what they lack (the page takes
+added fields as optional). A change of shape or meaning raises it, with a step
+in `store.STEPS` from the version before; `tests/schemas` keeps a document of
+every version, and each must keep loading. A run of a newer version than
+nbench reads is left out with a warning; data of another version than the page
+reads is refused, saying to write the page again with `nbench explore`.
+Answers of `nbench query --json` and of `nbench mcp` only gain fields.

@@ -708,6 +708,88 @@ class Analysis(unittest.TestCase):
         self.assertIsNone(b.lo[0])
 
 
+class Schemas(unittest.TestCase):
+    """Every version of results.json that nbench ever wrote keeps loading:
+    tests/schemas has a document of each."""
+
+    SAMPLES = Path(__file__).parent / "schemas"
+
+    def reports(self, documents):
+        d = Path(tempfile.mkdtemp(prefix="nbench-schemas-"))
+        self.addCleanup(shutil.rmtree, d)
+        for i, document in enumerate(documents):
+            (d / f"run{i}").mkdir()
+            (d / f"run{i}" / "results.json").write_text(json.dumps(document))
+        return d
+
+    def test_every_version_loads(self):
+        from nbench import store
+        from nbench.query import Query
+        from nbench.report import dataset
+        self.assertTrue((self.SAMPLES / f"results-{store.SCHEMA}.json")
+                        .exists(), "a sample of the current version")
+        self.assertEqual(sorted(store.STEPS), list(range(1, store.SCHEMA)),
+                         "a step from each version to the next")
+        for path in sorted(self.SAMPLES.glob("results-*.json")):
+            with self.subTest(path.name):
+                d = self.reports([json.loads(path.read_text())])
+                h = store.Store(d).history()
+                self.assertEqual(len(h.runs), 1)
+                q = Query(h)
+                self.assertTrue(q.runs()["runs"])
+                s = next(s for s in h.suites if s.primary and s.cases)
+                self.assertTrue(q.case(s.name, s.cases[0]))
+                q.gaps()
+                dataset.build(h)
+
+    def test_a_newer_version_is_left_out_with_a_warning(self):
+        from nbench import store
+        newer = json.loads((self.SAMPLES / "results-1.json").read_text())
+        newer["schema"] = store.SCHEMA + 1
+        d = self.reports([newer])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(store.Store(d).runs(), [])
+        self.assertIn("newer nbench", err.getvalue())
+
+    def test_what_was_added_since_is_filled(self):
+        from nbench import store
+        document = json.loads((self.SAMPLES / "results-1.json").read_text())
+        for d in [document["metrics"]] + [s["metrics"]
+                                          for s in document["suites"]]:
+            for definition in d.values():
+                definition.pop("min_events", None)
+                definition.pop("per_op", None)
+        document["metrics"]["minor_faults"] = {"label": "Page faults",
+                                               "unit": "per pair"}
+        got = store.upgrade(document)["metrics"]["minor_faults"]
+        self.assertEqual((got["min_events"], got["per_op"]), (10, True))
+
+    def test_a_renamed_metric_is_one_series(self):
+        from nbench import store
+        old = document(["a"], {"x": {"a": {"ns_per_op": 10, "faults": 4,
+                                           "faults_spread": 0.1}}}, "a")
+        new = document(["a"], {"x": {"a": {"ns_per_op": 10, "pf": 40}}}, "a")
+        old["meta"].update(id="r0", date="2026-01-01", machine="box")
+        new["meta"].update(id="r1", date="2026-01-02", machine="box")
+        new["renamed"] = {"faults": "pf"}
+        for doc in (old, new):
+            doc["schema"] = store.SCHEMA
+        h = store.Store(self.reports([old, new])).history()
+        s = h.suite("s")
+        self.assertNotIn("faults", s.keys)
+        self.assertEqual([s.value(0, "pf", e.index) for e in h.entries],
+                         [4, 40])
+        self.assertEqual(s.value(0, "pf_spread", 0), 0.1)
+        self.assertEqual([x.key for x in analysis.changes(h, 1, 0)], ["pf"])
+
+    def test_the_page_reads_the_data_version_nbench_packs(self):
+        from nbench.report import dataset
+        ts = (Path(__file__).parent.parent / "web" / "src" / "data" /
+              "schema.ts").read_text()
+        self.assertIn(f"export const SCHEMA = {dataset.SCHEMA};", ts)
+
+
 class Vectors(unittest.TestCase):
     def test_vectors_are_current(self):
         """web/test/vectors.json is what tests/vectors.py writes from the

@@ -1,4 +1,4 @@
-import type { Dataset } from "./schema";
+import { SCHEMA, type Dataset } from "./schema";
 
 /** The dataset from its packed form: base64 of gzip of
  *  [u32 header length][JSON header][padding to 8][typed arrays, 8-aligned]. */
@@ -10,6 +10,10 @@ export async function unpack(packed: string): Promise<Dataset> {
   const buffer = await new Response(stream).arrayBuffer();
   const length = new DataView(buffer).getUint32(0, true);
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, length))) as Dataset;
+  if (header.schema !== SCHEMA) {
+    throw new Error(`the data is of version ${header.schema}, this page reads version ${SCHEMA}: ` +
+      "write the page again from the results with the same nbench (nbench explore)");
+  }
   let base = 4 + length;
   base += (8 - (base % 8)) % 8;
   const arrays = (header.blobs || []).map(b =>

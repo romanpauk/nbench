@@ -1,4 +1,9 @@
-// The packed dataset, as nbench/report/dataset.py writes it (schema 2).
+// The packed dataset, as nbench/report/dataset.py writes it.
+
+/** The version of the data this page reads (dataset.py SCHEMA; a Python test
+ *  checks they agree). Fields added keep it, and the page takes them as
+ *  optional: data packed before them lacks them. A change of shape raises it. */
+export const SCHEMA = 2;
 
 export interface MetricDef {
   label: string;
