@@ -16,11 +16,21 @@ class Collector:
         """What the collector's keys are."""
         return []
 
-    def argv(self):
+    def passes(self):
+        """How many times a run's command runs for this collector to count
+        everything it was asked for."""
+        return 1
+
+    def argv(self, part=0):
+        """The command that wraps pass `part` of a run."""
         return []
 
     def parse(self, stdout, stderr, returncode):
         return {}
+
+    def warnings(self):
+        """What the collector was asked for and does not give."""
+        return []
 
 
 class Time(Collector):
@@ -41,7 +51,10 @@ class Time(Collector):
     def available(self):
         return shutil.which(self.path) is not None
 
-    def argv(self):
+    def argv(self, part=0):
+        """The first pass only: one run's times."""
+        if part:
+            return []
         return [self.path, "-f", "NBENCH_TIME %e %U %S %M %R %F %w %c"]
 
     def parse(self, stdout, stderr, returncode):
@@ -67,21 +80,27 @@ PERF_EVENTS = {"instructions": "instructions:u", "cycles": "cycles:u",
 
 
 class PerfStat(Collector):
-    """perf stat with the first `limit` events the host's perf accepts, so
-    that they fit the core's counters and are counted without sharing. Adds
-    ipc when it has instructions and cycles."""
+    """perf stat of events, each counted the whole run rather than sharing
+    the core's counters: in groups of at most `limit`, one pass of the
+    command each. Events the host's perf does not count are left out, and
+    warned of. Without events, the first `limit` of PERF_EVENTS the host
+    counts, in one pass. Adds ipc when a pass counts instructions and
+    cycles."""
 
     def __init__(self, events=None, limit=6):
+        self.preferred = events is None
         self.wanted = dict(events or PERF_EVENTS)
         self.limit = limit
-        self.events = None
+        self.events = self.groups = None
+        self.missing, self.shared = [], set()
 
     def probe(self):
+        """The events the host's perf counts, in groups."""
         if self.events is None:
             self.events = {}
             if shutil.which("perf"):
                 for key, event in self.wanted.items():
-                    if len(self.events) == self.limit:
+                    if self.preferred and len(self.events) == self.limit:
                         break
                     probe = subprocess.run(
                         ["perf", "stat", "-x,", "-e", event, "--", "true"],
@@ -89,6 +108,11 @@ class PerfStat(Collector):
                     if (probe.returncode == 0 and
                             "<not supported>" not in probe.stderr):
                         self.events[key] = event
+                    elif not self.preferred:
+                        self.missing.append(event)
+            counted = list(self.events.items())
+            self.groups = [dict(counted[i:i + self.limit])
+                           for i in range(0, len(counted), self.limit)]
         return self.events
 
     def available(self):
@@ -105,22 +129,45 @@ class PerfStat(Collector):
                                 if default else "cpu"))
         return found
 
-    def argv(self):
-        events = self.probe()
-        if not events:
+    def passes(self):
+        self.probe()
+        return max(1, len(self.groups))
+
+    def argv(self, part=0):
+        self.probe()
+        if part >= len(self.groups):
             return []
-        return ["perf", "stat", "-x,", "-e", ",".join(events.values()), "--"]
+        return ["perf", "stat", "-x,", "-e",
+                ",".join(self.groups[part].values()), "--"]
 
     def parse(self, stdout, stderr, returncode):
+        """The counts of the events of the pass, whichever it was; an event
+        counted part of the time (sharing a counter, scaled) is noted."""
         metrics = {}
         for key, event in (self.events or {}).items():
-            counted = re.search(rf"^(\d+),[^,]*,{re.escape(event)}", stderr,
-                                re.M)
+            counted = re.search(rf"^(\d+),[^,]*,{re.escape(event)}(?=,|$)"
+                                rf"(?:,\d*,([\d.]+))?", stderr, re.M)
             if counted:
                 metrics[key] = int(counted.group(1))
+                if counted.group(2) and float(counted.group(2)) < 100:
+                    self.shared.add(event)
         if metrics.get("cycles") and "instructions" in metrics:
             metrics["ipc"] = metrics["instructions"] / metrics["cycles"]
         return metrics
+
+    def warnings(self):
+        self.probe()
+        found = []
+        if not shutil.which("perf"):
+            found.append("perf_stat: perf is not installed: no counts")
+        if self.missing:
+            found.append("perf_stat: the host does not count "
+                         + ", ".join(self.missing))
+        if self.shared:
+            found.append(f"perf_stat: {', '.join(sorted(self.shared))} "
+                         "shared a counter (counted part of the run and "
+                         "scaled): lower the limit")
+        return found
 
 
 def usage():
@@ -133,7 +180,8 @@ time = usage
 
 def perf_stat(events=None, limit=6):
     """events: {metric key: perf event}, or a list of perf events whose
-    names (without :u) are the keys."""
+    names (without :u) are the keys. More than `limit` run the command once
+    per group of `limit` (passes)."""
     if isinstance(events, (list, tuple)):
         events = {e.split(":")[0].replace("-", "_"): e for e in events}
     return PerfStat(events, limit)

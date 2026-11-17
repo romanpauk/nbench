@@ -76,6 +76,29 @@ def lacking(wanted, have, say):
             for (name, missing), variants in found.items()]
 
 
+def merged(passes, agree):
+    """One run of its passes' metrics: every key of the first pass, and
+    the keys each later one adds (the counts of its group of events). A
+    key of agree that passes give differently fails the run: they did not
+    run the same work."""
+    for part, metrics in enumerate(passes, 1):
+        if "error" in metrics:
+            return {**metrics, "error": f"pass {part}: {metrics['error']}"}
+    run = dict(passes[0])
+    for part, metrics in enumerate(passes[1:], 2):
+        for key, value in metrics.items():
+            if key in ("context", "subcases"):
+                continue
+            if key not in run:
+                run[key] = value
+            elif key in agree and value != run[key]:
+                a, b = (int(x) if isinstance(x, float) and x.is_integer()
+                        else x for x in (run[key], value))
+                return {"error": f"{key} is {a} in pass 1, {b} in pass "
+                                 f"{part}"}
+    return run
+
+
 def takes_two(fn):
     try:
         parameters = inspect.signature(fn).parameters.values()
@@ -315,6 +338,7 @@ class Run:
             if isinstance(suite, Python):
                 continue
             repetitions = suite.repetitions or self.repetitions
+            parts = suite.passes()
             for index, case in enumerate(plan.cases):
                 for repetition in range(repetitions):
                     shift = (repetition + index) % len(plan.variants)
@@ -325,20 +349,24 @@ class Run:
                                       "not in this variant")
                             continue
                         try:
-                            argv = suite.argv(case, variant, self)
+                            argvs = [suite.argv(case, variant, self, part)
+                                     for part in range(parts)]
                             env = self.env(variant, suite)
                         except Missing as missing:
                             self.skip(suite.name, case.name, variant,
                                       str(missing))
                             continue
-                        raw = (self.out / "raw" / suite.name /
-                               f"{safe(variant.name)}-{repetition}-"
-                               f"{safe(case.name)}.txt")
                         placement = suite.placement_of(case, self.host)
-                        buckets[placement].append(Job(
-                            suite, case, variant, repetition, argv, env,
-                            suite.parser(variant), raw, case.threads,
-                            placement, variant.resources))
+                        # a repetition is every pass of the command
+                        for part, argv in enumerate(argvs):
+                            raw = (self.out / "raw" / suite.name /
+                                   f"{safe(variant.name)}-{repetition}"
+                                   f"{f'.{part + 1}' if parts > 1 else ''}"
+                                   f"-{safe(case.name)}.txt")
+                            buckets[placement].append(Job(
+                                suite, case, variant, repetition, argv, env,
+                                suite.parser(variant), raw, case.threads,
+                                placement, variant.resources, part, parts))
         return [buckets["core"], buckets["group"], buckets["alone"]]
 
     def fixtures(self, phases):
@@ -442,11 +470,23 @@ class Run:
                       f"{name[:56]:<56}", end="", file=sys.stderr,
                       flush=True)
 
+        passes = {}
+
         def finished(job, metrics):
+            progress(f"{job.suite.name}/{job.case.name}")
+            if job.parts > 1:
+                key = (job.suite.name, job.case.name, job.variant.name,
+                       job.repetition)
+                done = passes.setdefault(key, {})
+                done[job.part] = metrics
+                if len(done) < job.parts:
+                    return
+                metrics = merged([done[p] for p in range(job.parts)],
+                                 job.suite.agree)
+                del passes[key]
             metrics = self.finish(job.suite, job.variant, metrics)
             self.record(job.suite, job.case.name, job.variant,
                         job.repetition, metrics)
-            progress(f"{job.suite.name}/{job.case.name}")
 
         schedule(phases, self.host, self.serial, finished)
         for plan in plans:
@@ -478,6 +518,9 @@ class Run:
         view = {}
         for plan in plans:
             suite = plan.suite
+            if not isinstance(suite, Python):
+                warnings += [f"suite {suite.name}: {w}"
+                             for c in suite.collectors for w in c.warnings()]
             metrics = self.suite_metrics(suite.metrics)
             primary = suite.primary
             better = metrics.get(primary).better if primary else None

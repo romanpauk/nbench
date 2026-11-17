@@ -126,7 +126,17 @@ every metric of the repetition best by primary; `best-each` the best of each),
 Parsers: `native`, `gbench`, `regex(pattern, keys, stream, scale)`, or any
 `fn(stdout, stderr, returncode) -> dict`. Collectors: `usage()`
 (`/usr/bin/time`: wall, user, system, peak memory, faults, switches) and
-`perf_stat(events)` (the first six events the host's perf accepts).
+`perf_stat(events, limit=6)`: perf's counts of the whole process, each event
+counted the whole run rather than sharing one of the core's counters. More
+events than `limit` run the command once per group of `limit` (passes; `nbench
+list` shows them), and a repetition is every pass, merged into one run: every
+metric of the first pass, and the counts each later pass adds. A key of `agree`
+that passes give differently fails the run (they did not run the same work);
+other metrics a later pass gives again (a runner's speed) are the first
+pass's. So `best-run` takes all of a case's counts from the passes of one
+repetition. Without events, perf_stat counts the first six of a list of common
+ones that the host has, in one pass. An event the host does not count, and one
+that shared a counter (scaled from part of the run), is warned of.
 
 `Config(derive=[...])` computes values from the aggregated results:
 `steady_state(suite, base, per, of={"cycles": "cycles_steady"})` (each case less a

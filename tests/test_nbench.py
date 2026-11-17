@@ -760,6 +760,82 @@ class Configs(unittest.TestCase):
         self.assertIn("## Warnings", report)
         self.assertIn("- suite runs: no half under quiet", report)
 
+    def test_perf_events_in_groups(self):
+        from unittest import mock
+        from nbench import collectors, perf_stat
+
+        def probe(argv, **kwargs):
+            event = argv[argv.index("-e") + 1]
+            return subprocess.CompletedProcess(
+                argv, 129 if event == "nope:u" else 0, "", "")
+        events = [f"e{i}:u" for i in range(8)] + ["nope:u"]
+        with mock.patch.object(collectors.shutil, "which",
+                               return_value="/usr/bin/perf"), \
+                mock.patch.object(collectors.subprocess, "run", probe):
+            perf = perf_stat(events, limit=3)
+            self.assertEqual(perf.passes(), 3)
+            self.assertEqual(perf.argv(1)[-2:], ["e3:u,e4:u,e5:u", "--"])
+            self.assertEqual(perf.argv(2)[-2:], ["e6:u,e7:u", "--"])
+            self.assertEqual(perf.argv(3), [])
+            # a pass's counts, whichever it was; one scaled is noted
+            self.assertEqual(perf.parse("", "7,,e3:u,100,100.00,,\n"
+                                        "9,,e4:u,100,60.00,,\n"
+                                        "<not counted>,,e5:u,0,0.00,,\n",
+                                        0), {"e3": 7, "e4": 9})
+            self.assertEqual(perf.warnings(), [
+                "perf_stat: the host does not count nope:u",
+                "perf_stat: e4:u shared a counter (counted part of the run "
+                "and scaled): lower the limit"])
+            # the default list: the first `limit` the host counts, one pass
+            preferred = perf_stat(limit=2)
+            self.assertEqual(preferred.passes(), 1)
+            self.assertEqual(list(preferred.probe()),
+                             ["instructions", "cycles"])
+            self.assertEqual(preferred.warnings(), [])
+
+    def test_passes(self):
+        doc, report = self.run_config("""
+            import re
+            from nbench.collectors import Collector
+
+            class Groups(Collector):
+                \"\"\"Two counts a pass, the pass's own: g0 g1, g2 g3, g4 g5.\"\"\"
+                def passes(self):
+                    return 3
+
+                def argv(self, part=0):
+                    return ["env", f"PART={part}"]
+
+                def parse(self, stdout, stderr, returncode):
+                    p = int(re.search(r"part=(\\d)", stdout).group(1))
+                    return {f"g{k}": 10 * p + k for k in (2 * p, 2 * p + 1)}
+
+            config = Config(
+                repetitions=2, default_variants=lambda run: [("one", "1")],
+                suites=[Command(
+                    "work", "echo part=$PART guest=$(( {g} + $PART * {d} )) "
+                            "wall=$PART",
+                    values=[{"g": 4, "d": 0}, {"g": 4, "d": 1}],
+                    case="d{d}", collectors=[Groups()], agree=["guest"],
+                    parse=regex(r"guest=(?P<guest>\\d+) wall=(?P<wall>\\d+)"),
+                    derive={"sum": "g0 + g5"}, primary="g0")],
+                reports="reports", cache="cache")
+        """)
+        work = doc["suites"]["work"]["cases"]
+        # every pass's group, the first pass's other keys, derived after
+        self.assertEqual({k: v for k, v in work["d0"]["one"].items()
+                          if k[0] in "gws" and "_" not in k},
+                         {"g0": 0, "g1": 1, "g2": 12, "g3": 13, "g4": 24,
+                          "g5": 25, "guest": 4, "wall": 0, "sum": 25})
+        self.assertEqual(work["d0"]["one"]["repetitions"], 2)
+        # passes that did not run the same work fail the run
+        self.assertEqual(work["d1"]["one"]["error"],
+                         "guest is 4 in pass 1, 5 in pass 2")
+        raw = self.dir / "r" / "raw" / "work"
+        self.assertTrue((raw / "one-1.3-d0.txt").is_file())
+        rows = (self.dir / "r" / "results.csv").read_text().splitlines()
+        self.assertEqual(len(rows), 1 + 2 * 2)
+
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
     unittest.main()

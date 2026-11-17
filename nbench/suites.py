@@ -72,7 +72,9 @@ class Suite:
                  ("cycles / guest_instructions")
     variants     the variants it applies to: names, or a predicate
     requires     a command that must succeed, or a callable returning true
-    collectors   wrap each run (time(), perf_stat())
+    collectors   wrap each run (time(), perf_stat()); one with more perf
+                 events than the core counts at once runs the command
+                 once per group (passes), merged into one run
     parse        replaces the suite's parser (a variant's parser of this
                  suite replaces it in turn)
     primary      the metric that ranks variants and repetitions
@@ -205,11 +207,17 @@ class Suite:
 
         return parse
 
-    def wrap(self, argv):
-        """argv under the collectors."""
+    def passes(self):
+        """How many times each run's command runs: once for each group of
+        events its collectors count (perf_stat with more than fit the
+        core's counters)."""
+        return max([c.passes() for c in self.collectors] + [1])
+
+    def wrap(self, argv, part=0):
+        """argv under the collectors, for pass `part` of a run."""
         wrapped = []
         for collector in self.collectors:
-            wrapped += collector.argv()
+            wrapped += collector.argv(part)
         return wrapped + argv
 
     default_parse = None
@@ -221,7 +229,7 @@ class Suite:
     def list_cases(self, run, variant):
         raise NotImplementedError
 
-    def argv(self, case, variant, run):
+    def argv(self, case, variant, run, part=0):
         raise NotImplementedError
 
 
@@ -247,11 +255,11 @@ class Native(Suite):
                                                listed.returncode))
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
 
-    def argv(self, case, variant, run):
+    def argv(self, case, variant, run, part=0):
         ns = int(self.min_time_of(case, run.quick, run.min_time) * 1e9)
         return self.wrap([run.expand(self.binary, variant), "--run",
                           case.name, "--min-time-ns", str(ns)] +
-                         [run.expand(a, variant) for a in self.args])
+                         [run.expand(a, variant) for a in self.args], part)
 
 
 class GoogleBenchmark(Suite):
@@ -276,13 +284,13 @@ class GoogleBenchmark(Suite):
                                                listed.returncode))
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
 
-    def argv(self, case, variant, run):
+    def argv(self, case, variant, run, part=0):
         time_s = self.min_time_of(case, run.quick, run.min_time)
         return self.wrap([run.expand(self.binary, variant),
                           f"--benchmark_filter=^{posix_escape(case.name)}$",
                           "--benchmark_format=json",
                           f"--benchmark_min_time={time_s:g}s"] +
-                         [run.expand(a, variant) for a in self.args])
+                         [run.expand(a, variant) for a in self.args], part)
 
 
 class Command(Suite):
@@ -352,11 +360,11 @@ class Command(Suite):
     def threads_value(self, bound):
         return int(expand(str(self.threads), bound))
 
-    def argv(self, case, variant, run):
+    def argv(self, case, variant, run, part=0):
         command = run.expand(case.template, variant, case.params)
         if self.discard_output:
             command += " > /dev/null"
-        return self.wrap(["sh", "-c", command])
+        return self.wrap(["sh", "-c", command], part)
 
 
 def Programs(name, programs, *, collectors=None, **options):

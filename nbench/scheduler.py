@@ -13,12 +13,14 @@ class Job:
     placement  "core": one physical core beside other such jobs; "group": a
                whole last-level cache group; "alone": the machine
     resources  names no two running jobs share (a GPU)
+    part       which of a run's `parts` passes it is (perf events in groups)
     """
 
     def __init__(self, suite, case, variant, repetition, argv, env, parse,
-                 raw, threads=1, placement="core", resources=()):
+                 raw, threads=1, placement="core", resources=(), part=0,
+                 parts=1):
         self.suite, self.case, self.variant = suite, case, variant
-        self.repetition = repetition
+        self.repetition, self.part, self.parts = repetition, part, parts
         self.argv, self.env, self.parse, self.raw = argv, env, parse, raw
         self.threads, self.placement = threads, placement
         self.resources = frozenset(resources)

@@ -194,8 +194,10 @@ def command_list(args):
             missing = [v.name for v in plan.variants
                        if not plan.has(case.name, v)]
             note = f"  not in {', '.join(missing)}" if missing else ""
+            passes = suite.passes() if suite.kind != "python" else 1
             placement = ("" if suite.kind == "python" else
-                         f" [{suite.placement_of(case, run.host)}]")
+                         f" [{suite.placement_of(case, run.host)}"
+                         f"{f', {passes} passes' if passes > 1 else ''}]")
             print(f"  {case.name}{placement}{note}")
     for skipped in run.skipped:
         print(f"skipped {skipped['suite']}/{skipped['case']} "
