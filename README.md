@@ -227,8 +227,14 @@ for CI. `nbench diff A B [--pair OLD=NEW]` does the same for two reports.
 
 A run is named the same way everywhere: `latest`, `latest-full`, `previous`,
 `-1`, `-2`... from the latest, an id or commit prefix, or `branch:NAME`,
-`machine:NAME`. Every answer has `view`, the explorer page showing it, and lists
-are limited (`--limit`, `--offset`) with their total.
+`machine:NAME`. An answer names runs by id, and its `runs` gives each one's
+date, commit, branch and machine once. Numbers are raw, with their `unit` and
+which way is `better`; the reference's own value says `"reference": true` (a
+baseline's `"base": true`) where the others give their `ratio`, so a ratio of
+`null` is only one that cannot be (against 0). `explain`'s `real` is true or
+false when the repetitions' spread is known, null when only each run's best
+was kept. Every answer has `view`, the explorer page showing it, and lists are
+limited (`--limit`, `--offset`) with their total.
 
 ### Agents
 

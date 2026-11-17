@@ -28,8 +28,9 @@ def summary(answer):
             f"{s['better']} better, {s['changed']} other")
 
 
-def run_name(r):
-    return (f"{r['id']} ({r['date']} {r['commit']}{'+' if r['dirty'] else ''}"
+def run_name(a, ident):
+    r = a["runs"][ident]
+    return (f"{ident} ({r['date']} {r['commit']}{'+' if r['dirty'] else ''}"
             f" {r['machine']}{' quick' if r['quick'] else ''})")
 
 
@@ -47,14 +48,14 @@ def runs(a):
 
 
 def changes(a):
-    lines = [f"{run_name(a['run'])} against {run_name(a['against'])}",
+    lines = [f"{run_name(a, a['run'])} against {run_name(a, a['against'])}",
              summary(a)]
     lines += [change_line(x) for x in a["items"]]
     return lines + more(a, len(a["items"])) + [a["view"]]
 
 
 def gaps(a):
-    lines = [f"{run_name(a['run'])}: {a['total']} gaps"]
+    lines = [f"{run_name(a, a['run'])}: {a['total']} gaps"]
     for g in a["items"]:
         ratio = "∞" if g["ratio"] is None else f"{g['ratio']:.2f}x"
         why = "; ".join(f"{c['metric']} {fmt(c['reference'])} vs "
@@ -68,7 +69,7 @@ def gaps(a):
 
 def case(a):
     names = [v["name"] for v in a["variants"]]
-    lines = [f"{a['suite']}/{a['case']} in {run_name(a['run'])}"
+    lines = [f"{a['suite']}/{a['case']} in {run_name(a, a['run'])}"
              + (f"  [{', '.join(a['flags'])}]" if a["flags"] else "")]
     if a["params"]:
         lines.append("  " + " ".join(f"{k}={v}" for k, v in a["params"].items()))
@@ -85,7 +86,8 @@ def case(a):
             if v is None:
                 cells.append(f"{'–':>22}")
                 continue
-            r = f" {v['ratio']:.3g}x" if v["ratio"] is not None else ""
+            r = (f" {v['ratio']:.3g}x" if v.get("ratio") is not None else
+                 " –" if "ratio" in v else "")
             cells.append(f"{fmt(v['value']) + r:>22}")
         lines.append(f"  {(m['label'] + unit(m['unit'])):<{width}}"
                      + "".join(cells))
@@ -104,7 +106,8 @@ def trend(a):
         step = (f"  STEP {p['step']}" + (" worse" if p.get("worse") else
                                          " better" if p.get("worse") is False
                                          else "")) if p["step"] else ""
-        lines.append(f"  {p['date']} {p['commit']:<9} {p['machine'][:12]:<12}"
+        r = a["runs"][p["run"]]
+        lines.append(f"  {r['date']} {r['commit']:<9} {r['machine'][:12]:<12}"
                      f" {fmt(p['value']):>10}"
                      f"{reps}{band}{step}")
     return lines + [a["view"]]
@@ -116,11 +119,12 @@ def compare(a):
              + (f", holding {', '.join(a['held'])} equal" if a["held"] else "")
              + (" (each against its run's reference first)"
                 if a["mode"] == "norm" else "")]
-    if a["machines"] > 1 or a["runs"] > 1:
-        lines.append(f"  from {a['runs']} runs on {a['machines']} machines")
+    if a["from_machines"] > 1 or a["from_runs"] > 1:
+        lines.append(f"  from {a['from_runs']} runs on "
+                     f"{a['from_machines']} machines")
     def mean(v):
         g = a["geomean"][v]
-        return "1x" if v == a["base"] else "–" if g is None else f"{g:.3g}x"
+        return "–" if g is None else f"{g:.3g}x"
     lines.append(f"  {'geometric mean':<40}"
                  + "".join(f"{mean(v):>14}" for v in a["values"]))
     lines.append(f"  {'':<40}" + "".join(f"{v:>14}" for v in a["values"]))
@@ -131,8 +135,10 @@ def compare(a):
             cell = row["cells"].get(v)
             if not cell:
                 cells.append(f"{'–':>14}")
-            elif cell["ratio"] is None:
+            elif cell.get("base"):
                 cells.append(f"{fmt(cell['value']):>14}")
+            elif cell["ratio"] is None:
+                cells.append(f"{'–':>14}")
             else:
                 cells.append(f"{cell['ratio']:>13.3g}x")
         lines.append(f"  {name[:40]:<40}" + "".join(cells))
@@ -142,10 +148,11 @@ def compare(a):
 def explain(a):
     lines = [f"{a['suite']}/{a['case']} {a['label']} of {a['variant']}: "
              f"{fmt(a['was'])} -> {fmt(a['now'])}{unit(a['unit'])}, "
-             f"{run_name(a['against'])} -> {run_name(a['run'])}"]
+             f"{run_name(a, a['against'])} -> {run_name(a, a['run'])}"]
     lines += [f"  {x}" for x in a["lines"]]
-    lines.append(f"  cause: {a['cause']}"
-                 + ("" if a["real"] else " (not shown to be real)"))
+    lines.append(f"  cause: {a['cause']}" + (
+        "" if a["real"] else " (not shown to be real)" if a["real"] is False
+        else " (its repetitions' spread is not known: confirm it)"))
     lines.append(f"  confirm: {a['confirm']}")
     return lines + [a["view"]]
 

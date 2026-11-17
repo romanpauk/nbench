@@ -8,8 +8,9 @@ export const pct = (x: number | null, sign = true) =>
 export interface Explanation {
   /** moved past its noise */
   past: boolean;
-  /** past its noise and more than its repetitions spread */
-  real: boolean;
+  /** past its noise and more than its repetitions spread; null when the
+   *  spread is not known (only each run's best repetition was kept) */
+  real: boolean | null;
   /** the change and whether it is past the noise and the spread */
   lines: string[];
   /** where the change comes from: code, layout and memory, or the host */
@@ -26,12 +27,16 @@ export function explain(m: Model, s: Suite, c: number, before: number, after: nu
   const ch = (k: string) => change(s.value(c, k, before), s.value(c, k, after));
   const moved = ch(key), def = s.metric(key), run = m.entries[after].run;
   const noise = tolerance(m, s, key, run);
-  const spread = Math.max(s.value(c, key + "_spread", before) ?? 0, s.value(c, key + "_spread", after) ?? 0);
+  const known = [s.value(c, key + "_spread", before), s.value(c, key + "_spread", after)].filter((x): x is number => x !== null);
+  const spread = known.length ? Math.max(...known) : null;
   const repetitions = Math.min(30, Math.max(5, Math.ceil(8 * ((spread || 0.02) / Math.max(Math.abs(moved ?? 0), 0.005)) ** 2)));
   if (moved === null) return { lines: ["No earlier value to compare with."], cause: "none", repetitions, past: false, real: false };
-  const past = Math.abs(moved) > noise, real = past && !(spread && Math.abs(moved) <= spread);
-  const lines = [`${def.label} ${pct(moved)}: ${past ? "past" : "within"} its noise (±${pct(noise, false)})` +
-    (spread ? `; its repetitions spread ${pct(spread, false)}${Math.abs(moved) <= spread ? ", as much as it moved: not shown to be real" : ""}` : "") + "."];
+  const past = Math.abs(moved) > noise;
+  const real = !past ? false : spread === null ? null : Math.abs(moved) > spread;
+  const spreadText = spread === null
+    ? (past ? "; only each run's best repetition was kept, so it is not shown to be more than their spread" : "")
+    : spread ? `; its repetitions spread ${pct(spread, false)}${Math.abs(moved) <= spread ? ", as much as it moved: not shown to be real" : ""}` : "";
+  const lines = [`${def.label} ${pct(moved)}: ${past ? "past" : "within"} its noise (±${pct(noise, false)})${spreadText}.`];
   if (!past) return { lines, cause: "none", repetitions, past, real };
   let cause: Explanation["cause"] = "unknown";
   const ins = key === "instructions" ? null : ch("instructions"), cyc = key === "cycles" ? null : ch("cycles");

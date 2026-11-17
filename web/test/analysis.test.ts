@@ -162,3 +162,15 @@ describe("changes with no better way, or from 0", () => {
     expect(found).toEqual([["a", "words", "changed", 4], ["b", "instructions", "worse", null]]);
   });
 });
+
+describe("whether a change is real", () => {
+  it("past its noise and its repetitions' spread; unknown without repetitions", () => {
+    // entries: run 0 a, b; run 1 a, b
+    const tight = small({ ns_per_op: [10, 10, 13, 13], ns_per_op_spread: [0.01, 0.01, 0.01, 0.01] });
+    expect(explain(tight, tight.suites[0], 0, 0, 2, "ns_per_op").real).toBe(true);
+    const loose = small({ ns_per_op: [10, 10, 13, 13], ns_per_op_spread: [0.5, 0.5, 0.5, 0.5] });
+    expect(explain(loose, loose.suites[0], 0, 0, 2, "ns_per_op").real).toBe(false);
+    const once = small({ ns_per_op: [10, 10, 13, 13] });
+    expect(explain(once, once.suites[0], 0, 0, 2, "ns_per_op").real).toBe(null);
+  });
+});

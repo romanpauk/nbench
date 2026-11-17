@@ -47,7 +47,8 @@ def aggregate(runs, primary, better, mode, metrics, keep=None):
             result[key] = (min(values) if direction == "lower" else
                            max(values) if direction == "higher" else
                            statistics.median(values))
-    if primary:
+    if primary and len(good) > 1:
+        # how repetitions differ: nothing to say of one
         values = [r[primary] for r in good]
         best, median = values[0], statistics.median(values)
         result[primary + "_median"] = median

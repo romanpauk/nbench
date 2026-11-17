@@ -23,7 +23,11 @@ A run is named the same way everywhere (the explorer's address, --run,
     branch:NAME, machine:NAME, both with a comma: the latest such run
 
 Every answer has `view`: the explorer page showing it (a path with the
-page's address), and lists are limited (limit, offset) with their total."""
+page's address), and lists are limited (limit, offset) with their total.
+An answer names runs by id; its `runs` gives each one's date, commit,
+branch, machine once. A reference's (a baseline's) own value says so
+("reference": true, "base": true) instead of a ratio; a ratio of null is
+one that cannot be (against 0)."""
 
 from pathlib import Path
 from urllib.parse import urlencode
@@ -187,6 +191,12 @@ class Query:
                 "dirty": r.dirty, "branch": r.branch, "machine": r.machine,
                 "quick": r.quick}
 
+    def table(self, *runs):
+        """The runs an answer names (by id elsewhere in it), each once."""
+        return {self.h.runs[r].id: {k: v for k, v in self.describe(r).items()
+                                    if k != "id"}
+                for r in dict.fromkeys(runs)}
+
     # questions -----------------------------------------------------------
 
     def runs(self, machine=None, branch=None, last=None, quick=True):
@@ -245,8 +255,8 @@ class Query:
             if h.label(x.before) != h.label(x.entry):
                 item["was_variant"] = h.label(x.before)
             items.append(item)
-        return {"run": self.describe(after), "against": self.describe(before),
-                "summary": summary, "total": len(found), "offset": offset,
+        return {"run": a.id, "against": b.id,
+                "runs": self.table(after, before), "summary": summary, "total": len(found), "offset": offset,
                 "items": items,
                 "view": self.view(run=a.id, vs=b.id)}
 
@@ -276,8 +286,8 @@ class Query:
                               "other": rounded(b)} for k, a, b in g.counters],
                 "view": self.view(tab="cases", run=h.runs[r].id, suite=s.name,
                                   case=s.cases[g.case])})
-        return {"run": self.describe(r), "total": len(found),
-                "offset": offset, "items": items,
+        return {"run": h.runs[r].id, "runs": self.table(r),
+                "total": len(found), "offset": offset, "items": items,
                 "view": self.view(run=h.runs[r].id, gapSuite=suite)}
 
     def case(self, suite, case, run=None):
@@ -304,11 +314,13 @@ class Query:
                     continue
                 ref = h.reference(e)
                 reps = s.reps(c, key, e)
+                # the reference says so; any other has its ratio to it
+                # (null only when there is none: against 0)
                 values[h.label(e)] = {
                     "value": rounded(v),
-                    "ratio": (rounded(analysis.ratio(v, s.value(c, key, ref)),
-                                      4)
-                              if ref is not None and ref != e else None),
+                    **({"reference": True} if ref is None or ref == e else
+                       {"ratio": rounded(analysis.ratio(
+                           v, s.value(c, key, ref)), 4)}),
                     "spread": rounded(s.value(c, key + "_spread", e), 4),
                     **({"reps": [rounded(x) for x in reps]} if reps else {})}
             if values:
@@ -325,7 +337,7 @@ class Query:
                      **({"error": s.error(c, e)} if s.error(c, e) else {})}
                     for e in entries]
         return {"suite": s.name, "case": s.cases[c], "params": s.params[c],
-                "run": self.describe(r),
+                "run": h.runs[r].id, "runs": self.table(r),
                 "flags": sorted(analysis.flags(h, s, c, r, vs, gapped)),
                 "variants": variants, "metrics": metrics,
                 "view": self.view(tab="cases", run=h.runs[r].id, suite=s.name,
@@ -361,7 +373,7 @@ class Query:
         for j, r in enumerate(runs):
             st = steps.get(j)
             points.append({
-                **self.describe(r), "value": rounded(t.points[j]),
+                "run": h.runs[r].id, "value": rounded(t.points[j]),
                 **({"low": rounded(t.ranges[j][0]),
                     "high": rounded(t.ranges[j][1]),
                     "median": rounded(t.ranges[j][2])} if t.ranges[j] else {}),
@@ -374,6 +386,7 @@ class Query:
                 "better": d.get("better"), "variant": variant,
                 "noise": rounded(analysis.noise(h, s, key, runs[-1]), 4),
                 "steps": len(t.band.steps), "points": points,
+                "runs": self.table(*runs),
                 "view": self.view(tab="cases", run=h.runs[runs[-1]].id,
                                   suite=s.name, case=s.cases[c], metric=key,
                                   line=variant)}
@@ -416,27 +429,30 @@ class Query:
                              "these vary: " + ", ".join(others))
         p = analysis.pivot(h, s, key, entries, dim, base, held, mode)
         d = s.metric(key)
-        geomean = [None if v == p.base else rounded(analysis.gmean(
+        geomean = [1 if v == p.base else rounded(analysis.gmean(
             [row["cells"][i]["ratio"] for row in p.rows
              if row["cells"][i]]), 4) for i, v in enumerate(p.values)]
-        rows = []
+        rows, named = [], []
         for row in p.rows[offset:offset + limit]:
             cells = {}
             for v, cell in zip(p.values, row["cells"]):
                 if cell:
                     e = h.entries[cell["entry"]]
+                    named.append(e.run)
+                    # the baseline says so; any other has its ratio to it
                     cells[v] = {"value": rounded(cell["value"]),
-                                "ratio": (None if v == p.base else
-                                          rounded(cell["ratio"], 4)),
+                                **({"base": True} if v == p.base else
+                                   {"ratio": rounded(cell["ratio"], 4)}),
                                 "run": h.runs[e.run].id, "variant": e.name}
             rows.append({"case": s.cases[row["case"]], "group": row["group"],
                          "cells": cells})
         return {"suite": s.name, "metric": key, "label": d["label"],
                 "unit": d.get("unit", ""), "better": d.get("better"),
                 "dim": dim, "dims": dims, "values": p.values, "base": p.base,
-                "held": p.held, "mode": mode, "runs": p.runs,
-                "machines": p.machines, "geomean": dict(zip(p.values, geomean)),
+                "held": p.held, "mode": mode, "from_runs": p.runs,
+                "from_machines": p.machines, "geomean": dict(zip(p.values, geomean)),
                 "total": len(p.rows), "offset": offset, "rows": rows,
+                "runs": self.table(*named),
                 "view": self.view(tab="compare", suite=s.name, metric=key,
                                   dim=dim, base=p.base, cmode=mode,
                                   held=",".join(p.held) or "-")}
@@ -472,10 +488,12 @@ class Query:
         d = s.metric(key)
         return {"suite": s.name, "case": s.cases[c], "variant": name,
                 "metric": key, "label": d["label"], "unit": d.get("unit", ""),
-                "run": self.describe(after), "against": self.describe(before),
+                "run": ra.id, "against": rb.id,
+                "runs": self.table(after, before),
                 "was": rounded(x.was), "now": rounded(x.now),
                 "change": rounded(x.change), "noise": rounded(x.noise),
                 "spread": rounded(x.spread, 4), "past_noise": x.past,
+                # true, false, or null: its repetitions' spread is not known
                 "real": x.real, "cause": x.cause, "lines": x.lines,
                 "confirm": command,
                 "view": self.view(tab="cases", run=ra.id, vs=rb.id,

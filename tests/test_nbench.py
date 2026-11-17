@@ -408,13 +408,21 @@ class EndToEnd(unittest.TestCase):
         work_metric = next(m for m in answer["metrics"]
                            if m["metric"] == "work")
         self.assertEqual(work_metric["values"]["two"]["ratio"], 2)
+        self.assertTrue(work_metric["values"]["one"]["reference"])
+        self.assertNotIn("ratio", work_metric["values"]["one"])
         self.assertEqual(work_metric["values"]["one"]["reps"], [3, 3])
+        self.assertEqual(list(answer["runs"]), [answer["run"]])
         code, answer = ask("trend", "-s", "work", "-c", "n3", "-m", "work",
                            "--quick")
         self.assertEqual([p["value"] for p in answer["points"]], [3, 3])
         code, answer = ask("compare", "-s", "work", "-m", "work",
                            "--dim", "variant")
         self.assertEqual(answer["base"], "one")
+        row = answer["rows"][0]["cells"]
+        self.assertTrue(row["one"]["base"])
+        self.assertEqual(row["two"]["ratio"], 2)
+        self.assertEqual(answer["geomean"], {"one": 1, "two": 2})
+        self.assertEqual(set(answer["runs"]), {row["one"]["run"]})
         code, answer = ask("case", "-s", "work", "-c", "nope")
         self.assertEqual(code, 2)
         self.assertIn("no case 'nope' in work", answer["error"])
@@ -609,8 +617,41 @@ class Analysis(unittest.TestCase):
         host = q.explain("s", "host", run="latest")
         code = q.explain("s", "code", run="latest")
         self.assertEqual((host["cause"], code["cause"]), ("host", "code"))
-        self.assertTrue(code["past_noise"] and code["real"])
+        # one repetition each: past its noise, whether past its spread is
+        # not known
+        self.assertTrue(code["past_noise"])
+        self.assertIsNone(code["real"])
+        self.assertIsNone(code["spread"])
         self.assertIn("nbench ab -s s -c 'code'", code["confirm"])
+        self.assertEqual(list(code["runs"]), ["r1", "r0"])
+        self.assertEqual((code["run"], code["against"]), ("r1", "r0"))
+
+    def test_real_past_the_spread_of_repetitions(self):
+        from nbench.query import Query
+        def result(time, spread):
+            return {"ns_per_op": time, "ns_per_op_spread": spread,
+                    "repetitions": 5}
+        h = two_runs({"tight": {"v": result(10, 0.01)},
+                      "loose": {"v": result(10, 0.5)}},
+                     {"tight": {"v": result(13, 0.01)},
+                      "loose": {"v": result(13, 0.5)}})
+        q = Query(h)
+        self.assertIs(q.explain("s", "tight", run="latest")["real"], True)
+        loose = q.explain("s", "loose", run="latest")
+        self.assertIs(loose["real"], False)
+        self.assertIn("not shown to be real", loose["lines"][0])
+
+    def test_one_repetition_has_no_spread(self):
+        from nbench.model import History
+        h = two_runs({"v": {"x": {"ns_per_op": 1, "ns_per_op_spread": 0.0,
+                                  "repetitions": 1}}},
+                     {"v": {"x": {"ns_per_op": 1, "repetitions": 1}}})
+        s = h.suites[0]
+        self.assertIsNone(s.value(0, "ns_per_op_spread", h.by_run[0][0]))
+        self.assertIsInstance(h, History)
+        self.assertNotIn("ns_per_op_spread",
+                         aggregate([{"ns_per_op": 1}], "ns_per_op", "lower",
+                                   "best-run", Metrics()))
 
     def test_band_steps(self):
         b = analysis.band([10, 10.1, 9.9, 10, 13, 13.1], [None] * 6, 0.03, 0,

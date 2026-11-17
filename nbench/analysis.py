@@ -234,9 +234,11 @@ class Explanation:
     now: float
     change: float
     noise: float
-    spread: float       # the larger repetition spread of the two
+    spread: float       # the larger repetition spread of the two; None
+                        # when only each run's best repetition was kept
     past: bool          # moved past its noise
-    real: bool          # past its noise and more than its repetitions spread
+    real: bool          # past its noise and more than its repetitions
+                        # spread; None when the spread is not known
     cause: str          # code, layout, host, unknown; none when not past
     lines: list
     repetitions: int    # an interleaved A/B's repetitions to tell it apart
@@ -256,8 +258,9 @@ def explain(h, s, c, before, after, key):
     was, now = s.value(c, key, before), s.value(c, key, after)
     m = ch(key)
     n = noise(h, s, key, h.entries[after].run)
-    sp = max(s.value(c, key + "_spread", before) or 0,
-             s.value(c, key + "_spread", after) or 0)
+    known = [x for x in (s.value(c, key + "_spread", before),
+                         s.value(c, key + "_spread", after)) if x is not None]
+    sp = max(known) if known else None
     repetitions = min(30, max(5, math.ceil(
         8 * ((sp or 0.02) / max(abs(m or 0), 0.005)) ** 2)))
     label = s.metric(key)["label"]
@@ -265,12 +268,19 @@ def explain(h, s, c, before, after, key):
         return Explanation(key, was, now, None, n, sp, False, False, "none",
                            ["No earlier value to compare with."], repetitions)
     past = abs(m) > n
-    real = past and not (sp and abs(m) <= sp)
+    real = (False if not past else None if sp is None else abs(m) > sp)
+    if sp is None:
+        spread_text = ("; only each run's best repetition was kept, so it is "
+                       "not shown to be more than their spread"
+                       if past else "")
+    elif sp:
+        spread_text = (f"; its repetitions spread {pct(sp, False)}" +
+                       (", as much as it moved: not shown to be real"
+                        if abs(m) <= sp else ""))
+    else:
+        spread_text = ""
     lines = [f"{label} {pct(m)}: {'past' if past else 'within'} its noise "
-             f"(±{pct(n, False)})" +
-             (f"; its repetitions spread {pct(sp, False)}" +
-              (", as much as it moved: not shown to be real"
-               if abs(m) <= sp else "") if sp else "") + "."]
+             f"(±{pct(n, False)}){spread_text}."]
     if not past:
         return Explanation(key, was, now, m, n, sp, False, False, "none",
                            lines, repetitions)

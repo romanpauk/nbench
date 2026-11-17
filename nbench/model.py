@@ -204,6 +204,15 @@ class Suite:
         return [k for k, v in seen.items() if len(v) > 1]
 
 
+def single(result):
+    """A result without statistics of its repetitions when it had one:
+    older runs recorded a spread of 0 for it, which is not known."""
+    if result.get("repetitions") != 1:
+        return result
+    return {k: v for k, v in result.items()
+            if not re.search(r"_(median|worst|spread|noise)$", k)}
+
+
 def number(value):
     """A finite number, or None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -350,7 +359,7 @@ class History:
                 suite.params[c] = raw.get("params", {}).get(case, {})
                 for name, result in by_variant.items():
                     if name in index:
-                        suite.add_result(c, index[name], result)
+                        suite.add_result(c, index[name], single(result))
         return run
 
     def _reference_of(self, run, e, index):
