@@ -79,7 +79,8 @@ class Suite:
                  suite replaces it in turn)
     primary      the metric that ranks variants and repetitions
     aggregate    "best-run": every metric from the run best by primary;
-                 "best-each": each metric's best over the runs
+                 "best-each": each metric's best over the runs (the
+                 config's derivations read the run best by primary)
     env          variables every run of the suite gets
     exit_codes   the exit statuses of a successful run; None takes any
                  (a runner that passes on its guest's status)

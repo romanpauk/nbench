@@ -138,7 +138,13 @@ repetition. Without events, perf_stat counts the first six of a list of common
 ones that the host has, in one pass. An event the host does not count, and one
 that shared a counter (scaled from part of the run), is warned of.
 
-`Config(derive=[...])` computes values from the aggregated results:
+`Config(derive=[...])` computes values from the aggregated results, each case's
+from one repetition: the best by primary, as `best-run` keeps it, whatever the
+suite's `aggregate`. Under `best-each` every metric is its own best, often of
+another repetition, and a difference of two (a case less the base, slots over
+cycles) would mix runs; so a `best-each` suite shows each metric's best, and its
+steady state is of the best run. When no repetition is best (not every run has
+the primary), the run warns that a derivation mixes them.
 `steady_state(suite, base, per, of={"cycles": "cycles_steady"})` (each case less a
 trivial program's fixed cost, per unit) adds metrics to the suite's cases;
 `difference(suite, {label: (later, earlier, count)}, metrics, params=...)` makes a

@@ -515,7 +515,7 @@ class Run:
 
     def document(self, plans):
         suites, disagreed, warnings = [], [], []
-        view = {}
+        view, mixed = {}, {}
         for plan in plans:
             suite = plan.suite
             if not isinstance(suite, Python):
@@ -585,10 +585,30 @@ class Run:
                 f"suite {suite.name}: no {key}{under}: no run has {missing}")
             for case, by_variant in table.items():
                 for variant, result in by_variant.items():
-                    if "error" not in result:
-                        view.setdefault(variant, {}).setdefault(
-                            suite.name, {})[case] = result
+                    if "error" in result:
+                        continue
+                    runs = [r for r in recorded.get(case, {}).get(variant, [])
+                            if "error" not in r]
+                    if len(runs) > 1 and not (
+                            primary and all(primary in r for r in runs)):
+                        # no repetition is best: each metric is its own
+                        mixed.setdefault(suite.name, primary)
+                    elif suite.aggregate == "best-each":
+                        # derivations read one repetition's metrics, so that
+                        # a difference of two is of the same run
+                        result = aggregate(runs, primary, better, "best-run",
+                                           metrics)
+                    view.setdefault(variant, {}).setdefault(
+                        suite.name, {})[case] = result
         for d in self.config.derive:
+            for source in {*d.reads, d.into} & set(mixed):
+                warnings.append(
+                    f"derive {d.name}: "
+                    + (f"not every run of {source} has its primary "
+                       f"{mixed[source]}" if mixed[source] else
+                       f"{source} has no primary")
+                    + ", so a case's metrics come from different "
+                    "repetitions")
             for source, needs in d.reads.items():
                 have = {v: {k for result in cases.values() for k in result}
                         for v, by_suite in view.items()
@@ -617,6 +637,10 @@ class Run:
                         result = into["cases"].get(case, {}).get(variant)
                         if result is not None and "error" not in result:
                             result.update(row)
+                        # and of what later derivations read
+                        read = view.get(variant, {}).get(d.into, {}).get(case)
+                        if read is not None and read is not result:
+                            read.update(row)
                 into["metrics"].update(metrics.describe(keys))
                 continue
             suites.append({

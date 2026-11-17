@@ -851,6 +851,45 @@ class Configs(unittest.TestCase):
         rows = (self.dir / "r" / "results.csv").read_text().splitlines()
         self.assertEqual(len(rows), 1 + 2 * 2)
 
+    def test_derivations_of_one_repetition(self):
+        doc, report = self.run_config("""
+            # the first and the second run of a case print different counts
+            RUN = ("r=$(( $(cat {out}/{suite}-{k} 2>/dev/null || echo 0) + 1 )); "
+                   "echo $r > {out}/{suite}-{k}; "
+                   "if [ $r = 1 ]; then echo n={n} cycles={c1} slots={s1} p=1; "
+                   "else echo n={n} cycles={c2} slots={s2}; fi")
+            CASES = [{"k": "base", "n": 1, "c1": 100, "s1": 50, "c2": 110,
+                      "s2": 40},
+                     {"k": "big", "n": 11, "c1": 1100, "s1": 500, "c2": 1200,
+                      "s2": 300}]
+            STATS = regex(r"n=(?P<n>\\d+) cycles=(?P<cycles>\\d+) "
+                          r"slots=(?P<slots>\\d+)(?: p=(?P<p>\\d+))?")
+
+            config = Config(
+                repetitions=2, default_variants=lambda run: [("one", "1")],
+                suites=[Command(name, RUN.replace("{suite}", name),
+                                values=CASES, case="{k}", parse=STATS,
+                                primary=primary, aggregate="best-each")
+                        for name, primary in (("each", "cycles"),
+                                              ("loose", "p"))],
+                derive=[steady_state(name, "base", "n", of=("slots",),
+                                     derive={"share": "slots / cycles"},
+                                     name=f"{name}_steady")
+                        for name in ("each", "loose")],
+                reports="reports", cache="cache")
+        """, "--serial")
+        big = doc["suites"]["each"]["cases"]["big"]["one"]
+        # the suite's own: each metric's best (slots, informational: the
+        # median); the steady state: the repetition best by cycles, both of
+        # its counts
+        self.assertEqual((big["cycles"], big["slots"]), (1100, 400))
+        self.assertEqual(big["slots_per_n"], 45)
+        self.assertEqual(big["share"], 0.45)
+        self.assertEqual(doc["warnings"], [
+            "derive loose_steady: not every run of loose has its primary p, "
+            "so a case's metrics come from different repetitions"])
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
     unittest.main()
