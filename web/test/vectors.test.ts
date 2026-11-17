@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { unpack } from "../src/data/load";
 import { Model } from "../src/data/model";
 import { defaultHeld, pivot, varying, type CompareMode } from "../src/analysis/compare";
-import { byRank, changes, tolerance, type Change } from "../src/analysis/changes";
+import { byRank, changes, floor, tolerance, type Change } from "../src/analysis/changes";
 import { explain } from "../src/analysis/explain";
 import { FlagIndex } from "../src/analysis/flags";
 import { band } from "../src/analysis/noise";
@@ -97,7 +97,7 @@ for (const [name, v] of Object.entries(VECTORS) as [string, any][]) {
         const noise = tolerance(m, s, t.key, t.runs[t.runs.length - 1]);
         close(noise, t.noise, `${t.suite}/${t.case} noise`);
         close(points.map(num), t.points, `${t.suite}/${t.case} points`);
-        const b = band(points, spreads, noise, def.abs_tol || 0, def.better);
+        const b = band(points, spreads, noise, floor(s, c, t.key, ...entries), def.better);
         close(b.lo.map(num), t.lo, `${t.suite}/${t.case} lo`);
         close(b.hi.map(num), t.hi, `${t.suite}/${t.case} hi`);
         expect(b.steps, `${t.suite}/${t.case} steps`).toEqual(t.steps);

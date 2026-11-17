@@ -7,6 +7,10 @@ export interface MetricDef {
   section: string;
   noise: number | null;
   abs_tol: number;
+  /** for a count of events: fewer over a run is no difference */
+  min_events?: number | null;
+  /** a count per operation (min_events is converted by the case's operations) */
+  per_op?: boolean;
   explain: number | null;
   order?: number;
 }

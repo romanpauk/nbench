@@ -14,8 +14,10 @@ Two quantities decide what is reported:
              as a gap: at least the run's threshold, the metric's noise
              and the reference's own noise.
 
-Below a metric's abs_tol nothing is a difference (a counter that resolves
-to whole units, a time below the clock's grain)."""
+Below a metric's floor nothing is a difference: its abs_tol (a counter
+that resolves to whole units, a time below the clock's grain), and for a
+count of events, min_events over the run (a few stray page faults; small
+counts move by large fractions, so noise alone cannot tell)."""
 
 import math
 import statistics
@@ -77,6 +79,23 @@ def noise(h, suite, key, run, threshold=None):
     return h.runs[run].threshold if threshold is None else threshold
 
 
+def floor(s, c, key, *entries):
+    """The absolute difference of a metric of a case below which it has
+    not moved: its abs_tol, or min_events over a run of the entries (per
+    operation, by the fewest operations, for a count per operation)."""
+    d = s.metric(key)
+    tol = d.get("abs_tol") or 0
+    events = d.get("min_events")
+    if events:
+        if not d.get("per_op"):
+            return max(tol, events)
+        ops = [s.value(c, "operations", e) for e in entries]
+        ops = [o for o in ops if o]
+        if ops:
+            return max(tol, events / min(ops))
+    return tol
+
+
 # Changes between runs -----------------------------------------------------
 
 @dataclass
@@ -135,7 +154,7 @@ def changes(h, after, before, suites=None, mapping=None, threshold=None,
                     if was is None or now is None:
                         continue
                     d = s.metric(key)
-                    if abs(now - was) <= (d.get("abs_tol") or 0):
+                    if abs(now - was) <= floor(s, c, key, a, b):
                         continue
                     n = noise(h, s, key, after, threshold)
                     if key == s.primary:
@@ -193,7 +212,7 @@ def gaps(h, run, suites=None, threshold=None):
         if not p or not s.metric(p).get("better"):
             continue
         d = s.metric(p)
-        better, floor = d["better"], d.get("noise") or 0
+        better, own = d["better"], d.get("noise") or 0
         for ref in h.references(run):
             if not s.has(ref):
                 continue
@@ -207,10 +226,10 @@ def gaps(h, run, suites=None, threshold=None):
                     continue
                 value, who = (min(rivals) if better == "lower"
                               else max(rivals))
-                if abs(ours - value) <= (d.get("abs_tol") or 0):
+                if abs(ours - value) <= floor(s, c, p, ref, who):
                     continue
                 worse = worse_by(ours, value, better)
-                if worse <= max(limit, floor,
+                if worse <= max(limit, own,
                                 s.value(c, p + "_noise", ref) or 0):
                     continue
                 found.append(Gap(s, c, ref, who, ours, value, 1 + worse,
@@ -342,7 +361,7 @@ class Band:
     steps: list         # [{"at": i, "dir": "up"/"down", "worse": bool/None}]
 
 
-def band(points, spreads, n, abs_tol, better, window=5):
+def band(points, spreads, n, least, better, window=5):
     """The noise band of a series: at each point, the median of up to
     `window` earlier points, give or take the larger of the noise and
     their own spread; a point out of it is a step."""
@@ -358,7 +377,7 @@ def band(points, spreads, n, abs_tol, better, window=5):
         lo.append(base * (1 - tol))
         hi.append(base * (1 + tol))
         if (v is not None and (v < base * (1 - tol) or v > base * (1 + tol))
-                and abs(v - base) > abs_tol):
+                and abs(v - base) > least):
             steps.append({"at": j, "dir": "up" if v > base else "down",
                           "worse": (worse_by(v, base, better) > 0
                                     if better else None)})
@@ -386,11 +405,12 @@ def trend(h, s, c, key, name, runs):
     for e in entries:
         reps = s.reps(c, key, e)
         ranges.append((min(reps), max(reps), median(reps)) if reps else None)
-    d = s.metric(key)
     n = noise(h, s, key, runs[-1]) if runs else 0
     return Trend(runs, entries, points, spreads, ranges,
-                 band(points, spreads, n, d.get("abs_tol") or 0,
-                      d.get("better")))
+                 band(points, spreads, n,
+                      floor(s, c, key, *[e for e in entries
+                                         if e is not None]),
+                      s.metric(key).get("better")))
 
 
 # Comparing along a dimension ----------------------------------------------

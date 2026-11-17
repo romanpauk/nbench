@@ -22,8 +22,26 @@ SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"]
 # statistics of another metric, not metrics of their own
 STATISTIC = re.compile(r"_(median|worst|spread|noise)$")
 UNKNOWN = {"label": "", "unit": "", "better": None, "section": "other",
-           "noise": None, "abs_tol": 0, "explain": None}
+           "noise": None, "abs_tol": 0, "min_events": None, "per_op": False,
+           "explain": None}
 RUN_DIMS = ["machine", "branch", "commit"]
+
+
+def completed(definitions):
+    """Stored definitions with what an older nbench did not store: a
+    default's min_events, and whether a unit is per operation ("/op", or
+    "per OPERATION" once a suite named its operation)."""
+    from .metrics import DEFAULTS
+    out = {}
+    for key, d in definitions.items():
+        if "min_events" not in d:
+            default = next((m for m in DEFAULTS if m.key == key), None)
+            unit = d.get("unit") or ""
+            d = {**d, "min_events": default.min_events if default else None,
+                 "per_op": unit.endswith("/op") or (
+                     unit.startswith("per ") and unit != "per run")}
+        out[key] = d
+    return out
 
 
 class Run:
@@ -320,7 +338,7 @@ class History:
         run = Run(len(self.runs), directory, document)
         self.runs.append(run)
         self.by_run.append([])
-        self.metrics.update(document.get("metrics", {}))
+        self.metrics.update(completed(document.get("metrics", {})))
         meta = document["meta"]
         index = {}
         for name in run.order:
@@ -351,7 +369,7 @@ class History:
             suite.description = raw.get("description") or ""
             suite.kind = raw.get("kind") or ""
             suite.primary = raw.get("primary")
-            suite.definitions.update(raw.get("metrics", {}))
+            suite.definitions.update(completed(raw.get("metrics", {})))
             for case, by_variant in raw.get("cases", {}).items():
                 c = suite.add_case(case)
                 suite.groups[c] = raw.get("groups", {}).get(case, "")

@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import { along } from "../analysis/compare";
 import { explain, pct } from "../analysis/explain";
-import { tolerance } from "../analysis/changes";
+import { floor, tolerance } from "../analysis/changes";
 import { band } from "../analysis/noise";
 import { gmean, median, ratio } from "../analysis/stats";
 import type { Model, Suite } from "../data/model";
@@ -175,7 +175,7 @@ function MetricTable({ v, c }: { v: View; c: number }) {
         const present = vals.filter((x): x is number => x !== null);
         // the best only when it is ahead of every other by more than the metric's noise
         const sorted = [...present].sort((a, b) => def.better === "lower" ? a - b : b - a);
-        const ahead = sorted.length > 1 && Math.abs(sorted[1] - sorted[0]) > Math.max(def.abs_tol || 0, tol * Math.abs(sorted[0]), 1e-12);
+        const ahead = sorted.length > 1 && Math.abs(sorted[1] - sorted[0]) > Math.max(floor(s, c, k, ...entries), tol * Math.abs(sorted[0]), 1e-12);
         const best = def.better && ahead ? sorted[0] : null;
         const rows = [];
         if (def.section && def.section !== section && keys.some(x => s.metric(x).section !== def.section)) {
@@ -240,7 +240,7 @@ function Trend({ v, c }: { v: View; c: number }) {
   const lines = trendLines(m, s, runs);
   const focus = lines.find(l => l.key === r.line) ?? lines.find(l => l.key === m.runs[v.run].reference) ?? lines[0];
   const pts = (l: typeof focus) => runs.map(R => s.value(c, k, l.byRun.get(R) ?? null));
-  const b = band(pts(focus), runs.map(R => s.value(c, k + "_spread", focus.byRun.get(R) ?? null)), tolerance(m, s, k, v.run), def.abs_tol || 0, def.better);
+  const b = band(pts(focus), runs.map(R => s.value(c, k + "_spread", focus.byRun.get(R) ?? null)), tolerance(m, s, k, v.run), floor(s, c, k, ...runs.map(R => focus.byRun.get(R) ?? null)), def.better);
   const series: Series[] = lines.filter(l => l.color).map(l => ({ key: l.key, color: l.color, points: pts(l), ranges: runs.map(R => {
     const reps = s.reps(c, k, l.byRun.get(R) ?? null);
     return reps ? [Math.min(...reps), Math.max(...reps), median(reps)!] : null;
@@ -288,7 +288,7 @@ function Point({ v, c, runs, at, entryOf, line }: { v: View; c: number; runs: nu
             const a = s.value(c, key, p), b = s.value(c, key, e);
             if (a === null && b === null) return null;
             const d = s.metric(key);
-            const past = Math.abs((b ?? 0) - (a ?? 0)) > (d.abs_tol || 0);
+            const past = Math.abs((b ?? 0) - (a ?? 0)) > floor(s, c, key, p, e);
             return <tr key={key}><td>{d.label}<Unit unit={d.unit} /></td><Num value={a} isBase pct better={d.better} digits={4} />
               <Num value={b} base={a} pct better={past ? d.better : null} tol={tolerance(m, s, key, R)} digits={4} /></tr>;
           })}</tbody>

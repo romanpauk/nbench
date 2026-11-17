@@ -4,7 +4,7 @@ import { unpack } from "../src/data/load";
 import { Model } from "../src/data/model";
 import type { Dataset } from "../src/data/schema";
 import { along, pivot, varying } from "../src/analysis/compare";
-import { changes } from "../src/analysis/changes";
+import { changes, floor } from "../src/analysis/changes";
 import { explain } from "../src/analysis/explain";
 import { FlagIndex } from "../src/analysis/flags";
 import { band } from "../src/analysis/noise";
@@ -28,7 +28,9 @@ function small(values: Record<string, number[]>, reps?: Record<string, number[][
       params: [{ size: "16" }], entries: [0, 1, 2, 3], keys: Object.keys(values),
       metrics: { ns_per_op: { label: "Time", unit: "ns/op", better: "lower", section: "time", noise: 0.03, abs_tol: 0, explain: null },
         instructions: { label: "Instructions", unit: "/op", better: "lower", section: "cpu", noise: 0.01, abs_tol: 0, explain: 2 },
-        cycles: { label: "Cycles", unit: "/op", better: "lower", section: "cpu", noise: 0.03, abs_tol: 0, explain: 2 } },
+        cycles: { label: "Cycles", unit: "/op", better: "lower", section: "cpu", noise: 0.03, abs_tol: 0, explain: 2 },
+        minor_faults: { label: "Page faults", unit: "/op", better: "lower", section: "memory", noise: null, abs_tol: 0, min_events: 10, per_op: true, explain: 0.001 },
+        operations: { label: "Operations", unit: "", better: null, section: "run", noise: null, abs_tol: 0, explain: null } },
       values: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Float64Array.from(v.slice(0, cells))])),
       reps: Object.fromEntries(Object.entries(reps ?? {}).map(([k, rs]) => {
         const offsets = [0]; const flat: number[] = [];
@@ -89,6 +91,14 @@ describe("analysis", () => {
     const s = m.suites[0];
     const found = changes(m, s, 0, 1, 0);
     expect(found.map(f => [m.label(f.entry), f.key, f.verdict])).toEqual([["b", "ns_per_op", "worse"]]);
+  });
+
+  it("counts no difference of a few events over a run", () => {
+    // a million operations: 3 page faults more are none, 50 are
+    const m = small({ ns_per_op: [10, 10, 10, 10], operations: [1e6, 1e6, 1e6, 1e6], minor_faults: [0, 0, 3e-6, 5e-5] });
+    const found = changes(m, m.suites[0], 0, 1, 0);
+    expect(found.map(f => [m.label(f.entry), f.key])).toEqual([["b", "minor_faults"]]);
+    expect(floor(m.suites[0], 0, "minor_faults", 0, 2)).toBeCloseTo(1e-5);
   });
 
   it("tells code from layout from the host", () => {

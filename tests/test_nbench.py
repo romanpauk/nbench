@@ -621,6 +621,38 @@ class Analysis(unittest.TestCase):
         with self.assertRaises(Exception):
             q.run("r9")
 
+    def test_few_events_are_no_change(self):
+        ops = 1e6
+
+        def faults(n, per_run=None):
+            out = {"ns_per_op": 10, "operations": ops,
+                   "minor_faults": n / ops}
+            if per_run is not None:
+                out["faults"] = per_run
+            return out
+        h = two_runs({"a": {"x": faults(0, 5)}, "b": {"x": faults(0)},
+                      "c": {"x": faults(1000)}},
+                     {"a": {"x": faults(3, 12)}, "b": {"x": faults(50)},
+                      "c": {"x": faults(1100)}})
+        got = [(x.suite.cases[x.case], x.key) for x in
+               analysis.changes(h, 1, 0)]
+        # 3 faults more over a run, or 7 counted per run, are none; 50
+        # from 0 are, after 10% more of a thousand
+        self.assertEqual(got, [("c", "minor_faults"), ("b", "minor_faults")])
+
+    def test_a_definition_over_the_default(self):
+        m = Metrics([Metric("minor_faults", min_events=100),
+                     Metric("branch_misses", unit="per run")])
+        faults = m.get("minor_faults").describe("minor_faults")
+        self.assertEqual((faults["label"], faults["unit"], faults["section"],
+                          faults["min_events"], faults["explain"]),
+                         ("Page faults", "/op", "memory", 100, 0.001))
+        # of another unit: what is in the unit is not kept
+        misses = m.get("branch_misses").describe("branch_misses")
+        self.assertEqual((misses["label"], misses["per_op"],
+                          misses["explain"], misses["min_events"]),
+                         ("Branch misses", False, None, 10))
+
     def test_explain_the_host_and_the_code(self):
         from nbench.query import Query
         before = {"ns_per_op": 10, "instructions": 100, "cycles": 40}

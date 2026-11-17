@@ -169,14 +169,21 @@ steady_state("pipeline", "hello", "guest_instructions", of={"cycles": "cycles_st
 ### Metrics
 
 `Metric(key, label, unit, better="lower"|"higher"|None, section, noise, abs_tol,
-explain)`, in `Config(metrics=...)` or a suite's `metrics=`, where a key means
+min_events, explain)`, in `Config(metrics=...)` or a suite's `metrics=`, where a key means
 what it means in that suite (`instructions` per operation in one, per run in
 another: the `perf_stat()` collector declares its counts per run). A key with `*` defines a family (`phase/*`). `noise` is the relative
 change between runs of the same program (0 for sizes and counts of a
 deterministic program); `abs_tol` an absolute change that never counts;
+`min_events`, for a count of events, a difference of fewer events over the
+whole run that never counts (a count per operation, `/op`, is converted by
+the case's operations): small counts move by large fractions, so a relative
+noise alone cannot tell three stray page faults from a regression;
 `explain` the per-operation difference that lists a metric as a reason for a
 gap. The common keys (time, cycles, instructions, cache and TLB misses, faults,
-resident memory, process times) are defined already.
+resident memory, process times) are defined already, the counts of events
+with `min_events=10`. A definition of a key defined already changes only what
+it gives: `Metric("minor_faults", min_events=100)` keeps the rest (one of
+another unit keeps neither `abs_tol` nor `explain`, which are in the unit).
 
 ## Running
 

@@ -1,7 +1,7 @@
 import type { Dataset, Entry, Gap, MetricDef, RawSuite, Run } from "./schema";
 
 const SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"];
-const UNKNOWN: MetricDef = { label: "", unit: "", better: null, section: "other", noise: null, abs_tol: 0, explain: null };
+const UNKNOWN: MetricDef = { label: "", unit: "", better: null, section: "other", noise: null, abs_tol: 0, min_events: null, per_op: false, explain: null };
 const STATISTIC = /_(noise|spread)$/;
 
 /** A suite: its cases, the entries (variant × run) of its columns, and a

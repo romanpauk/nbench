@@ -28,6 +28,18 @@ export function moved(was: number, now: number): number {
   return Math.abs(now - was) / Math.max(Math.abs(was), 1e-12);
 }
 
+/** The absolute difference of a metric of a case below which it has not
+ *  moved: its abs_tol, or min_events over a run of the entries (per
+ *  operation, by the fewest operations, for a count per operation):
+ *  nbench/analysis.py floor. */
+export function floor(s: Suite, c: number, key: string, ...entries: (number | null)[]): number {
+  const def = s.metric(key), tol = def.abs_tol || 0, events = def.min_events;
+  if (!events) return tol;
+  if (!def.per_op) return Math.max(tol, events);
+  const ops = entries.map(e => s.value(c, "operations", e)).filter((o): o is number => !!o);
+  return ops.length ? Math.max(tol, events / Math.min(...ops)) : tol;
+}
+
 /** The order of changes: the largest first, and changes from 0, which have
  *  no size relative to what was, after those that have one, the largest
  *  difference first (nbench/analysis.py rank). */
@@ -48,7 +60,7 @@ export function changes(m: Model, s: Suite, c: number, to: number, from: number,
     for (const key of keys ?? s.shown) {
       const def = s.metric(key), was = s.value(c, key, before), now = s.value(c, key, e);
       if (was === null || now === null) continue;
-      if (Math.abs(now - was) <= (def.abs_tol || 0)) continue;
+      if (Math.abs(now - was) <= floor(s, c, key, e, before)) continue;
       let noise = tolerance(m, s, key, to);
       if (key === s.primary) {
         noise = Math.max(noise, s.value(c, key + "_noise", e) ?? 0, s.value(c, key + "_noise", before) ?? 0);
