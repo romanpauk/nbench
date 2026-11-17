@@ -364,6 +364,20 @@ class EndToEnd(unittest.TestCase):
         found = q.changes(1, 0)["items"]
         self.assertEqual([(x["case"], x["metric"], x["verdict"])
                           for x in found], [("n3", "work", "worse")])
+        # judged by chosen metrics only; a filter naming none is an error
+        self.assertEqual(q.changes(1, 0, metrics=["wo*"])["summary"]
+                         ["worse"], 1)
+        self.assertEqual(q.changes(1, 0, metrics="per")["summary"]["worse"],
+                         0)
+        with self.assertRaises(Exception):
+            q.changes(1, 0, metrics=["nope"])
+        (self.dir / "r3").mkdir()
+        (self.dir / "r3" / "results.json").write_text(json.dumps(after))
+        for keys, failed in (("per", 0), ("per,work", 1)):
+            code, out, _ = self.nbench("diff", str(self.dir / "r1"),
+                                       str(self.dir / "r3"), "--fail-on",
+                                       "regression", "--fail-metrics", keys)
+            self.assertEqual(code, failed, out)
         h = q.h
         self.assertEqual([(h.label(a), h.label(b)) for a, b in
                           analysis.pairs(h, 0, 1, [("one", "two")])],

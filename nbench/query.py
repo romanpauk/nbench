@@ -29,6 +29,7 @@ branch, machine once. A reference's (a baseline's) own value says so
 ("reference": true, "base": true) instead of a ratio; a ratio of null is
 one that cannot be (against 0)."""
 
+import fnmatch
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -218,12 +219,13 @@ class Query:
              "view": self.view(run=r.id)} for r in found]}
 
     def changes(self, run="latest", against="previous", suite=None,
-                verdict=None, limit=LIMIT, offset=0, threshold=None,
-                mapping=None):
+                verdict=None, metrics=None, limit=LIMIT, offset=0,
+                threshold=None, mapping=None):
         """What moved past its noise from run `against` to `run`: each
         metric of each case and variant (worse, better, or changed when it
         has no better way), and cases that newly failed. Worse first, the
-        largest first."""
+        largest first. With `metrics` (keys or patterns, phase/*), only
+        theirs, and no failures."""
         h = self.h
         after = self.run(run)
         before = self.run(against, relative_to=after)
@@ -234,6 +236,9 @@ class Query:
             self.suite(suite)
         found = analysis.changes(h, after, before, [suite] if suite else None,
                                  mapping, threshold)
+        if metrics:
+            found = [x for x in found
+                     if x.key in self.metric_keys(metrics, after, before)]
         summary = {v: sum(1 for x in found if x.verdict == v)
                    for v in ("worse", "better", "changed")}
         if verdict:
@@ -261,6 +266,23 @@ class Query:
                 "runs": self.table(after, before), "summary": summary, "total": len(found), "offset": offset,
                 "items": items,
                 "view": self.view(run=a.id, vs=b.id)}
+
+    def metric_keys(self, patterns, *runs):
+        """The metric keys of runs' suites that patterns name; a pattern
+        naming none is an error (a filter that never matches is a typo)."""
+        if isinstance(patterns, str):
+            patterns = [p for p in patterns.split(",") if p.strip()]
+        keys = {k for s in self.h.suites
+                if any(self.h.entries_of(s, r) for r in runs)
+                for k in s.shown}
+        found = set()
+        for pattern in patterns:
+            named = {k for k in keys if fnmatch.fnmatchcase(k, pattern.strip())}
+            if not named:
+                raise QueryError(f"no metric {pattern!r}; there are "
+                                 + ", ".join(sorted(keys)[:30]))
+            found |= named
+        return found
 
     def gaps(self, run="latest", suite=None, min_ratio=None, limit=LIMIT,
              offset=0, threshold=None):

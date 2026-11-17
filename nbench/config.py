@@ -39,6 +39,9 @@ class Config:
     ab_metrics        the metrics `nbench ab` prints beside the primary one
     machine           the machine's name in results (default: NBENCH_MACHINE,
                       else the host's short name); --machine overrides it
+    fail_metrics      the metrics (keys or patterns) whose regression fails
+                      --fail-on regression (default: every one);
+                      --fail-metrics overrides it
     renamed           {old key: new key}: a metric renamed; every run is
                       read by the new name (runs record it, so readers
                       without the config read so too)
@@ -50,7 +53,7 @@ class Config:
                  reports="build/nbench/reports", cache="build/nbench/cache",
                  repetitions=2, min_time="0.1s", quick_repetitions=3,
                  threshold=0.03, ab_metrics=("cycles", "instructions"),
-                 machine=None, root=None, renamed=None):
+                 machine=None, root=None, renamed=None, fail_metrics=None):
         self.name, self.suites = name, list(suites)
         self.metrics = Metrics(list(metrics) +
                                [m for d in derive for m in d.metrics])
@@ -66,6 +69,7 @@ class Config:
         self.ab_metrics = list(ab_metrics)
         self.machine = machine
         self.renamed = dict(renamed or {})
+        self.fail_metrics = list(fail_metrics or [])
         self.root = Path(root) if root else None
         names = [s.name for s in self.suites] + [d.name for d in self.derive]
         duplicate = {n for n in names if names.count(n) > 1}

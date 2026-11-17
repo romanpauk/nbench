@@ -40,6 +40,8 @@ PARAMETERS = {
                 "Only changes of this verdict."),
     "min_ratio": ({"type": "number"}, "Only gaps at least this many times "
                                       "worse."),
+    "metrics": ({"type": "array", "items": {"type": "string"}},
+                "Only these metrics: keys or patterns (phase/*)."),
     "dim": ({"type": "string"}, "The dimension to compare by: variant, a "
                                 "matrix axis (compiler), machine, branch, "
                                 "commit, a tag, or run."),

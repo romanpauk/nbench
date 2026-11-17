@@ -88,6 +88,15 @@ def latest_of(config):
     return link.resolve() if link.exists() else None
 
 
+def fail_metrics(args, config=None):
+    """The metrics --fail-on regression judges: --fail-metrics, else the
+    config's fail_metrics; none: every one."""
+    given = getattr(args, "fail_metrics", None)
+    if given is not None:
+        return [k.strip() for k in given.split(",") if k.strip()]
+    return list(getattr(config, "fail_metrics", None) or [])
+
+
 def baseline_of(path, name, document):
     """(directory, document) of the run a new run is compared with: the run
     of a run directory or file; of a reports directory, history or archive,
@@ -153,6 +162,9 @@ def command_run(args):
             where, before = baseline_of(baseline, args.baseline_run, document)
             q = of_documents([(where, before), (run.out, document)])
             answer = q.changes(1, 0, limit=60, threshold=run.threshold)
+            failing = fail_metrics(args, config)
+            judged = q.changes(1, 0, metrics=failing, limit=20,
+                               threshold=run.threshold) if failing else answer
         except QueryError as e:
             sys.exit(f"nbench: {e}")
         meta = before["meta"]
@@ -160,7 +172,11 @@ def command_run(args):
               f"{meta.get('commit', '')} {meta.get('branch', '')} "
               f"{meta.get('machine', '')}): {present.summary(answer)}")
         print("\n".join(present.change_line(x) for x in answer["items"]))
-        worse = answer["summary"]["worse"] > 0
+        worse = judged["summary"]["worse"] > 0
+        if failing:
+            print(f"{judged['summary']['worse']} worse of "
+                  f"{', '.join(failing)}, which --fail-on regression "
+                  "judges")
     if not (args.filter or args.quick or args.suite or args.out):
         link = Path(config.root) / config.reports / "latest"
         if link.is_symlink() or not link.exists():
@@ -315,11 +331,16 @@ def command_diff(args):
     try:
         answer = q.changes(1, 0, limit=args.limit, mapping=mapping,
                            threshold=args.threshold)
+        failing = fail_metrics(args)
+        judged = q.changes(1, 0, metrics=failing, limit=1, mapping=mapping,
+                           threshold=args.threshold) if failing else answer
     except QueryError as e:
         sys.exit(f"nbench: {e}")
     print(present.summary(answer))
     print("\n".join(present.change_line(x) for x in answer["items"]))
-    if args.fail_on == "regression" and answer["summary"]["worse"]:
+    if failing:
+        print(f"{judged['summary']['worse']} worse of {', '.join(failing)}")
+    if args.fail_on == "regression" and judged["summary"]["worse"]:
         return 1
     return 0
 
@@ -336,7 +357,8 @@ def command_query(args):
                                not a.no_quick),
         "changes": lambda: q.changes(a.run or "latest",
                                      a.against or "previous", a.suite,
-                                     a.verdict, a.limit, a.offset),
+                                     a.verdict, metrics=a.metrics,
+                                     limit=a.limit, offset=a.offset),
         "gaps": lambda: q.gaps(a.run or "latest", a.suite, a.min_ratio,
                                a.limit, a.offset),
         "case": lambda: q.case(need(a, "suite"), need(a, "case"), a.run),
@@ -437,6 +459,10 @@ def main(argv=None):
                           "name runs: branch:main, a commit, an id "
                           "(default: the latest of this machine, else the "
                           "latest)")
+    run.add_argument("--fail-metrics", metavar="KEY,...",
+                     help="the metrics (keys or patterns, phase/*) whose "
+                          "regression fails --fail-on regression (default: "
+                          "the config's fail_metrics, else every one)")
     run.add_argument("--fail-on", choices=["never", "error", "regression"],
                      default="never",
                      help="exit 1 when a case fails or variants disagree "
@@ -524,6 +550,9 @@ def main(argv=None):
                          help="compare variant OLD of base with NEW of new")
     compare.add_argument("--threshold", type=float)
     compare.add_argument("--limit", type=int, default=200)
+    compare.add_argument("--fail-metrics", metavar="KEY,...",
+                         help="the metrics whose regression fails (default: "
+                              "every one)")
     compare.add_argument("--fail-on", choices=["never", "regression"],
                          default="never")
     compare.set_defaults(handler=command_diff)
@@ -549,6 +578,9 @@ def main(argv=None):
                        help="(default: the suite's primary)")
     query.add_argument("--variant", help="(default: the reference)")
     query.add_argument("--verdict", choices=["worse", "better", "changed"])
+    query.add_argument("--metrics", metavar="KEY,...",
+                       help="changes: only these metrics (keys or "
+                            "patterns, phase/*)")
     query.add_argument("--min-ratio", type=float)
     query.add_argument("--dim", help="compare: the dimension")
     query.add_argument("--base", help="compare: its baseline value")

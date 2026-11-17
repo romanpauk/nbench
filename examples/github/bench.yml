@@ -62,6 +62,10 @@ jobs:
           done
           ls -la ci
 
+      # A regression of any metric fails it, unless the config's
+      # fail_metrics names those that count: on a shared runner, the counts
+      # (fail_metrics=["instructions"] where it counts them) rather than
+      # times, which move with the host.
       - name: Run, against the kept branch's latest run
         run: |
           baseline=()

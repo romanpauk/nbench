@@ -331,7 +331,12 @@ nbench explore --dir ci/history.tar.zst -o ci/explorer.html       # the last 200
 ```
 
 `--baseline-run` names a run as queries do (`branch:main`, a commit, whole or a
-prefix, an id); without it, the latest run of this machine. A run in a
+prefix, an id); without it, the latest run of this machine. A regression of
+any metric fails `--fail-on regression`; `--fail-metrics instructions,phase/*`
+(or the config's `fail_metrics`) judges only those, and every change is still
+listed. A name that matches no metric is an error, not a filter that never
+fails. `nbench query changes --metrics ...` and the agent interface's
+`metrics` filter the same way. A run in a
 detached checkout takes its branch from the CI (GitHub's and GitLab's
 variables). Zstd comes with Python 3.14; an older Python keeps gzip (`.gz`).
 
