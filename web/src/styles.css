@@ -160,3 +160,6 @@ span.num { font-family: var(--mono); font-size: 12.5px; padding: 1px 6px; border
 /* a commit, linked to its page in the repository */
 a.commit { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
 a.commit:hover { text-decoration-style: solid; }
+
+/* a header's second line (compare: which column is the baseline) */
+th .under { display: block; font-size: 0.85em; font-weight: normal; text-transform: none; letter-spacing: 0; color: var(--muted); }

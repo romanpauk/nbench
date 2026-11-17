@@ -245,14 +245,16 @@ interface give it as `commit_url`.
   it marked. A run on the trend shows what changed from the run before it,
   whether the counters moved with the time (the code or the host), and the
   `nbench ab` command that settles it.
-- **Compare**: any dimension, against a baseline value, with the others held
-  equal: compilers in one checkout, machines, branches, allocators, or a case
-  parameter (`case size`, `case implementation`). By default what the variant
-  is is held equal and what the run is (machine, branch, commit, tags) is not;
-  each is a chip to switch. For each combination it takes the latest run of
-  each value, against the baseline's, or each first against the reference of
-  its own run, which is how times of different sessions and machines compare
-  at all (the page says so when the values come from more than one).
+- **Compare**: one metric, its columns by one dimension (variant, compiler,
+  machine, branch, commit, a tag, run, or a case parameter: `case threads` is
+  scaling), one value of it the baseline (1×). Each row is a case with what
+  is chosen under "Same in a row" the same across it, so a row compares only
+  results that differ in the columns' dimension. By default what the variant
+  is stays the same and what the run is (machine, branch, commit, tags) does
+  not; each is a chip to switch. A value is the latest run's of its row and
+  column; when they come from more than one run or machine, each can first be
+  divided by its own run's reference, which cancels the drift between
+  sessions and machines (the only way their times compare).
 - **Runs**: every run with its dimensions, its variants and its failures.
 
 The view is in the address (`#tab=compare&dim=compiler&...`), so a link shows it.

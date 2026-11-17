@@ -4,9 +4,24 @@ import { gmean, ratio } from "../analysis/stats";
 import { navigate } from "../state/route";
 import type { View } from "../state/view";
 import { openCase } from "./overview";
+import type { ComponentChildren } from "preact";
 import { Commit, Num, Panel, RunLabel, Seg, Select, SortHead, sortRows, Unit, useSort } from "./parts";
 
-const MODES: [CompareMode, string][] = [["base", "Against the baseline"], ["norm", "Each against its run's reference first"]];
+const MODES: [CompareMode, string][] = [["base", "As measured"], ["norm", "Each relative to its run's reference"]];
+
+/** The columns' widths: the first from its labels, the rest equal, so
+ *  choosing another baseline, sorting or a value's form moves nothing. */
+function Columns({ labels, count }: { labels: string[]; count: number }) {
+  const first = Math.min(44, Math.max(14, ...labels.map(x => x.length)) + 2);
+  return <colgroup><col style={`width:${first}ch`} />{Array.from({ length: count }, (_, i) => <col key={i} />)}</colgroup>;
+}
+const tableWidth = (labels: string[], count: number) => `min-width:${Math.min(44, Math.max(14, ...labels.map(x => x.length)) + 2) + 18 * count}ch`;
+
+/** A column's header: its value, and under it whether it is the baseline
+ *  (a line every header has, so none grows). */
+function Head({ children, baseline }: { children: ComponentChildren; baseline: boolean }) {
+  return <>{children}<span class="under">{baseline ? "baseline, 1×" : "against it"}</span></>;
+}
 
 function ByParameter({ v, param }: { v: View; param: string }) {
   const { m, r, run, suite: s, metric: k } = v;
@@ -26,11 +41,12 @@ function ByParameter({ v, param }: { v: View; param: string }) {
       <div class="controls">
         <Select label="Baseline" id="base" value={base} options={values.map(x => [x, x])} onChange={x => navigate({ base: x })} />
       </div>
-      <p class="note">{def.label} in <RunLabel run={m.runs[run]} />: the cases of each combination of the other parameters, by {param}, under each variant, against {param}={base}. Click a row for the case.</p>
+      <p class="note">{def.label} in <RunLabel run={m.runs[run]} />. Each column is one {param}, {param}={base} the baseline; each row is a variant on the cases that differ only in {param}. Click a row for the case.</p>
       {out.length ? (
-        <div class="scroll"><table>
+        <div class="scroll"><table class="metrics" style={tableWidth(out.map(o => `${o.rest} · ${m.label(o.e)}`), values.length)}>
+          <Columns labels={out.map(o => `${o.rest} · ${m.label(o.e)}`)} count={values.length} />
           <thead><tr><SortHead sort={sort} col={-1}>{param} →</SortHead>{values.map((x, j) => (
-            <SortHead key={x} sort={sort} col={j} title={x === base ? undefined : "Sort by the ratio to the baseline"}>{x}{x === base ? <span class="muted"> (baseline)</span> : null}</SortHead>
+            <SortHead key={x} sort={sort} col={j} title={x === base ? undefined : "Sort by the ratio to the baseline"}><Head baseline={x === base}>{param}={x}</Head></SortHead>
           ))}</tr></thead>
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({out.length} rows)</span></td>{values.map((x, i) => (
@@ -62,12 +78,12 @@ export function Compare({ v }: { v: View }) {
     <div class="controls">
       <Select label="Suite" id="csuite" value={s.name} options={m.suites.map(x => [x.name, x.title])} onChange={x => navigate({ suite: x, case: "", dim: "", base: "", held: "" })} />
       <Select label="Metric" id="metric" value={k} options={s.shown.map(x => [x, `${s.metric(x).label}${s.metric(x).unit ? ` (${s.metric(x).unit})` : ""}`])} onChange={x => navigate({ metric: x })} />
-      {dims.length ? <Select label="Dimension" id="dim" value={dims.includes(r.dim) ? r.dim : dims[0]} options={dims.map(d => [d, d])} onChange={x => navigate({ dim: x, base: "", held: "" })} /> : null}
+      {dims.length ? <Select label="Columns by" id="dim" value={dims.includes(r.dim) ? r.dim : dims[0]} options={dims.map(d => [d, d])} onChange={x => navigate({ dim: x, base: "", held: "" })} /> : null}
     </div>
   );
-  if (!dims.length) return <Panel title="Compare">{head}<p class="note">Nothing varies among the runs in scope: widen the scope (machine, branch, runs) or run more variants.</p></Panel>;
+  if (!dims.length) return <Panel title={`${def.label} compared`}>{head}<p class="note">Nothing varies among the runs in scope: widen the scope (machine, branch, runs) or run more variants.</p></Panel>;
   const dim = dims.includes(r.dim) ? r.dim : dims[0];
-  if (dim.startsWith("case ")) return <Panel title={`Compare by ${dim}`}>{head}<ByParameter v={v} param={dim.slice(5)} /></Panel>;
+  if (dim.startsWith("case ")) return <Panel title={`${def.label} by ${dim.slice(5)}`}>{head}<ByParameter v={v} param={dim.slice(5)} /></Panel>;
   const others = dims.filter(d => d !== dim && d !== "run" && !d.startsWith("case "));
   const held = new Set(r.held ? r.held.split(",").filter(d => others.includes(d)) : defaultHeld(m, entries, dim, others));
   const p = pivot(m, s, k, entries, dim, r.base, held, r.cmode);
@@ -75,24 +91,27 @@ export function Compare({ v }: { v: View }) {
   const tol = tolerance(m, s, k, v.run);
   const rows = sortRows(p.rows, sort[0], (row, col) => col === -1 ? `${s.cases[row.c]} ${row.group}`
     : p.values[col] === p.base ? row.cells[col]?.value ?? null : row.cells[col]?.ratio ?? null);
+  const several = p.runs > 1 || p.machines > 1;
+  const heldText = held.size ? ` with the same ${[...held].join(", ")}` : "";
   const warn = p.machines > 1 && r.cmode === "base" ? `The values come from ${p.machines} machines: times compare only each against its run's reference first; counts compare as long as the binaries are the same.`
     : p.runs > 1 && r.cmode === "base" ? `The values come from ${p.runs} runs: times drift between sessions, so compare them each against its run's reference first; counts and sizes compare as they are.` : "";
   return (
-    <Panel title={`Compare by ${dim}`}>
+    <Panel title={`${def.label} by ${dim}`}>
       {head}
       <div class="controls">
         <Select label="Baseline" id="base" value={p.base} options={p.values.map(x => [x, x])} onChange={x => navigate({ base: x })} />
-        <Seg label="Relative" value={r.cmode} options={MODES} onChange={x => navigate({ cmode: x })} />
+        {several ? <Seg label="Values" value={r.cmode} options={MODES} onChange={x => navigate({ cmode: x })} /> : null}
       </div>
-      {others.length ? <div class="controls"><span class="lab">Held equal</span><div class="chips">{others.map(d => (
+      {others.length ? <div class="controls"><span class="lab" title="What is the same across a row: a row compares only results that differ in the columns' dimension">Same in a row</span><div class="chips">{others.map(d => (
         <button key={d} class="chip" aria-pressed={held.has(d)} onClick={() => toggle(d)}>{d}</button>
       ))}</div></div> : null}
-      <p class="note">{def.label}<Unit unit={def.unit} />. For every combination of the held dimensions, the latest run of each {dim}, against {p.base}{r.cmode === "norm" ? ", each first relative to its run's reference" : ""}. Click a row for the case.</p>
+      <p class="note">{def.label}<Unit unit={def.unit} />. Each column is one {dim}, {p.base} the baseline (1×); each row is a case{heldText}, so across a row only the {dim} differs; each value is the latest run's{several && r.cmode === "norm" ? ", first divided by its run's reference variant (which cancels the drift between runs and machines)" : ""}. Click a row for the case.</p>
       {warn ? <p class="warn">{warn}</p> : null}
       {p.rows.length ? (
-        <div class="scroll"><table>
+        <div class="scroll"><table class="metrics" style={tableWidth(p.rows.map(row => `${s.cases[row.c]} · ${row.group}`), p.values.length)}>
+          <Columns labels={p.rows.map(row => `${s.cases[row.c]} · ${row.group}`)} count={p.values.length} />
           <thead><tr><SortHead sort={sort} col={-1}>case</SortHead>{p.values.map((x, j) => (
-            <SortHead key={x} sort={sort} col={j} title={x === p.base ? undefined : "Sort by the ratio to the baseline"}>{dim === "commit" ? <Commit commit={x} url={m.commitUrl(x)} /> : x}{x === p.base ? <span class="muted"> (baseline)</span> : null}</SortHead>
+            <SortHead key={x} sort={sort} col={j} title={x === p.base ? undefined : "Sort by the ratio to the baseline"}><Head baseline={x === p.base}>{dim === "commit" ? <Commit commit={x} url={m.commitUrl(x)} /> : x}</Head></SortHead>
           ))}</tr></thead>
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({p.rows.length} rows)</span></td>{p.values.map((x, i) => (

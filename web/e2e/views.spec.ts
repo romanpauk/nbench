@@ -167,3 +167,20 @@ test("a commit links to its page in the repository", async ({ page: p }) => {
   await p.goto(page("example") + "#tab=overview");
   await expect(p.locator(".panel h2 a.commit").first()).toBeVisible();
 });
+
+test("compare keeps its columns when the baseline changes", async ({ page: p }) => {
+  await p.goto(page("nalloc") + "#tab=compare&suite=threads");
+  const table = p.locator("main table.metrics");
+  await expect(table).toBeVisible();
+  const columns = async () => table.locator("thead th").evaluateAll(ths => ths.map(th => {
+    const r = th.getBoundingClientRect();
+    return [Math.round(r.left), Math.round(r.width), Math.round(r.height)];
+  }));
+  const before = await columns();
+  const options = await p.locator("#base option").evaluateAll(os => os.map(o => (o as HTMLOptionElement).value));
+  for (const value of options.slice(1)) {
+    await p.locator("#base").selectOption(value);
+    await expect(table.locator("thead th").filter({ hasText: "baseline, 1×" })).toContainText(value);
+    expect(await columns()).toEqual(before);
+  }
+});
