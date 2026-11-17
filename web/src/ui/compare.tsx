@@ -6,7 +6,7 @@ import type { View } from "../state/view";
 import { openCase } from "./overview";
 import type { ComponentChildren } from "preact";
 import { scaleOf } from "./format";
-import { Commit, Num, Panel, RunLabel, Seg, Select, SortHead, sortRows, Unit, useSort } from "./parts";
+import { Commit, Num, Panel, RunLabel, Seg, Select, SortHead, sortRows, Under, useSort } from "./parts";
 
 const MODES: [CompareMode, string][] = [["base", "As measured"], ["norm", "Each relative to its run's reference"]];
 
@@ -18,10 +18,10 @@ function Columns({ labels, count }: { labels: string[]; count: number }) {
 }
 const tableWidth = (labels: string[], count: number) => `min-width:${Math.min(44, Math.max(14, ...labels.map(x => x.length)) + 2) + 18 * count}ch`;
 
-/** A column's header: its value, and under it whether it is the baseline
- *  (a line every header has, so none grows). */
-function Head({ children, baseline }: { children: ComponentChildren; baseline: boolean }) {
-  return <>{children}<span class="under">{baseline ? "baseline, 1×" : "against it"}</span></>;
+/** A column's header: its value, and under it the unit and whether it is
+ *  the baseline (a line every header has, so none grows). */
+function Head({ children, baseline, unit }: { children: ComponentChildren; baseline: boolean; unit: string }) {
+  return <>{children}<Under>{unit ? `${unit} · ` : ""}{baseline ? "baseline, 1×" : "against it"}</Under></>;
 }
 
 function ByParameter({ v, param }: { v: View; param: string }) {
@@ -43,12 +43,12 @@ function ByParameter({ v, param }: { v: View; param: string }) {
       <div class="controls">
         <Select label="Baseline" id="base" value={base} options={values.map(x => [x, x])} onChange={x => navigate({ base: x })} />
       </div>
-      <p class="note">{def.label}<Unit unit={sc.unit} /> in <RunLabel run={m.runs[run]} />. Each column is one {param}, {param}={base} the baseline; each row is a variant on the cases that differ only in {param}. Click a row for the case.</p>
+      <p class="note">{def.label} in <RunLabel run={m.runs[run]} />. Each column is one {param}, {param}={base} the baseline; each row is a variant on the cases that differ only in {param}. Click a row for the case.</p>
       {out.length ? (
         <div class="scroll"><table class="metrics" style={tableWidth(out.map(o => `${o.rest} · ${m.label(o.e)}`), values.length)}>
           <Columns labels={out.map(o => `${o.rest} · ${m.label(o.e)}`)} count={values.length} />
           <thead><tr><SortHead sort={sort} col={-1}>{param} →</SortHead>{values.map((x, j) => (
-            <SortHead key={x} sort={sort} col={j} title={x === base ? undefined : "Sort by the ratio to the baseline"}><Head baseline={x === base}>{param}={x}</Head></SortHead>
+            <SortHead key={x} sort={sort} col={j} title={x === base ? undefined : "Sort by the ratio to the baseline"}><Head baseline={x === base} unit={sc.unit}>{param}={x}</Head></SortHead>
           ))}</tr></thead>
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({out.length} rows)</span></td>{values.map((x, i) => (
@@ -100,7 +100,7 @@ export function Compare({ v }: { v: View }) {
   const warn = p.machines > 1 && r.cmode === "base" ? `The values come from ${p.machines} machines: times compare only each against its run's reference first; counts compare as long as the binaries are the same.`
     : p.runs > 1 && r.cmode === "base" ? `The values come from ${p.runs} runs: times drift between sessions, so compare them each against its run's reference first; counts and sizes compare as they are.` : "";
   return (
-    <Panel title={<>{def.label}<Unit unit={sc.unit} /> by {dim}</>}>
+    <Panel title={`${def.label} by ${dim}`}>
       {head}
       <div class="controls">
         <Select label="Baseline" id="base" value={p.base} options={p.values.map(x => [x, x])} onChange={x => navigate({ base: x })} />
@@ -115,7 +115,7 @@ export function Compare({ v }: { v: View }) {
         <div class="scroll"><table class="metrics" style={tableWidth(p.rows.map(row => `${s.cases[row.c]} · ${row.group}`), p.values.length)}>
           <Columns labels={p.rows.map(row => `${s.cases[row.c]} · ${row.group}`)} count={p.values.length} />
           <thead><tr><SortHead sort={sort} col={-1}>case</SortHead>{p.values.map((x, j) => (
-            <SortHead key={x} sort={sort} col={j} title={x === p.base ? undefined : "Sort by the ratio to the baseline"}><Head baseline={x === p.base}>{dim === "commit" ? <Commit commit={x} url={m.commitUrl(x)} /> : x}</Head></SortHead>
+            <SortHead key={x} sort={sort} col={j} title={x === p.base ? undefined : "Sort by the ratio to the baseline"}><Head baseline={x === p.base} unit={sc.unit}>{dim === "commit" ? <Commit commit={x} url={m.commitUrl(x)} /> : x}</Head></SortHead>
           ))}</tr></thead>
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({p.rows.length} rows)</span></td>{p.values.map((x, i) => (

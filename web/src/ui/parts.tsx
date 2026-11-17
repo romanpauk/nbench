@@ -146,6 +146,12 @@ export function Num(props: {
   return <Tag class={cls} style={h.style} title={title}>{body}</Tag>;
 }
 
+/** A column header's second line (its unit, what it is compared with):
+ *  every header of a table has one or none, so none is taller. */
+export function Under(props: { children: ComponentChildren }) {
+  return props.children ? <span class="under">{props.children}</span> : null;
+}
+
 /** The switch of every number: its value, relative, or both. */
 export function ShowSwitch() {
   return <Seg label="Values" value={route.value.show} options={[["abs", "Absolute"], ["rel", "Relative"], ["both", "Both"]]}

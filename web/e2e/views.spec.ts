@@ -184,3 +184,16 @@ test("compare keeps its columns when the baseline changes", async ({ page: p }) 
     expect(await columns()).toEqual(before);
   }
 });
+
+test("a table of one metric names its unit in the columns", async ({ page: p }) => {
+  await p.goto(page("dingo") + "#tab=cases&suite=footprint&metric=memory");
+  const table = p.locator("main table").first();
+  await expect(table).toBeVisible();
+  const under = await table.locator("thead th .under").allTextContents();
+  expect(under.length).toBeGreaterThan(1);
+  expect(new Set(under)).toEqual(new Set(["MiB"]));
+  // and no number written in the exponent form
+  expect(await table.locator("tbody").textContent()).not.toMatch(/\de\d/);
+  await p.goto(page("dingo") + "#tab=compare&suite=footprint&metric=memory");
+  await expect(p.locator("main table.metrics thead th .under").first()).toContainText("MiB · ");
+});

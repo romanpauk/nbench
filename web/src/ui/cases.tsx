@@ -10,7 +10,7 @@ import { navigate } from "../state/route";
 import { metricOf, type View } from "../state/view";
 import { CurveChart, RepStrip, TrendChart, type Series } from "./charts";
 import { num, PALETTE, scaleOf, withUnit } from "./format";
-import { FlagMarks, Icon, Num, Panel, RunLabel, Select, SortHead, sortRows, Unit, useSort } from "./parts";
+import { FlagMarks, Icon, Num, Panel, RunLabel, Select, SortHead, sortRows, Under, Unit, useSort } from "./parts";
 
 /** Suites unfolded in the list; the selected one always is. */
 export const unfolded = signal<Set<string>>(new Set());
@@ -118,8 +118,9 @@ function SuiteView({ v }: { v: View }) {
   const rows = sortRows(cases.map(c => ({ c, vals: entries.map(e => s.value(c, k, e)) })), sort[0],
     (x, col) => col === -1 ? s.cases[x.c] : compared && col !== ri ? ratio(x.vals[col], x.vals[ri]) : x.vals[col]);
   const sc = scaleOf(def.unit, rows.flatMap(x => x.vals));
+  // one metric: its unit is the columns'
   const head = (col: number, text: string) => (
-    <SortHead sort={sort} col={col} title={col >= 0 && compared && col !== ri ? "Sort by the ratio to the reference" : undefined}>{text}</SortHead>
+    <SortHead sort={sort} col={col} title={col >= 0 && compared && col !== ri ? "Sort by the ratio to the reference" : undefined}>{text}{col >= 0 ? <Under>{sc.unit}</Under> : null}</SortHead>
   );
   return (
     <>
@@ -129,7 +130,7 @@ function SuiteView({ v }: { v: View }) {
         </div>
         {curve}
       </Panel>
-      <Panel title={<>{def.label}<Unit unit={sc.unit} /></>}>
+      <Panel title={def.label}>
         <div class="scroll"><table>
           <thead><tr>{head(-1, "case")}{entries.map((e, i) => head(i, m.label(e)))}</tr></thead>
           <tbody>
