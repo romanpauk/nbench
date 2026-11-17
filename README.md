@@ -170,7 +170,9 @@ adds `ref`. The bar above the tabs picks the run, the run it is compared with
 (by default the one before it), the scope (machine, branch, the last N runs,
 quick runs), and how every number shows: its value, relative to what it is
 compared with, or both. In each mode a number is tinted green where better
-and red where worse, deeper the further off.
+and red where worse, deeper the further off. A table sorts by a column's header:
+a variant's column by its ratio to the reference (to the baseline in
+Compare), whichever way the numbers show.
 
 - **Overview**: one run: each suite's geometric means against the reference,
   the gaps (as many as there are, by suite and ratio), what changed past its

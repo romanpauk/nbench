@@ -95,3 +95,25 @@ test("the case table keeps its columns from case to case", async ({ page: p }) =
     expect(await columns()).toEqual(before);
   }
 });
+
+test("a variant's column sorts by its ratio to the reference", async ({ page: p }) => {
+  await p.goto(page("nalloc") + "#tab=cases&suite=allocation");
+  const ratios = async () => (await p.locator("main table tbody tr:not(.gm) td:nth-child(3) .r").allTextContents()).map(x => parseFloat(x));
+  const head = p.locator("main table thead th", { hasText: "glibc" });
+  await head.click();
+  await expect(head).toHaveAttribute("aria-sort", "ascending");
+  const up = await ratios();
+  expect(up.length).toBeGreaterThan(3);
+  expect(up).toEqual([...up].sort((a, b) => a - b));
+  await head.click();
+  await expect(head).toHaveAttribute("aria-sort", "descending");
+  const down = await ratios();
+  expect(down).toEqual([...down].sort((a, b) => b - a));
+  // showing values alone, still by the ratio (in each cell's hover text)
+  await p.getByRole("group", { name: "Values" }).getByRole("button", { name: "Absolute" }).click();
+  await expect(head).toHaveAttribute("aria-sort", "descending");
+  const shown = (await p.locator("main table tbody tr:not(.gm) td:nth-child(3)").evaluateAll(tds => tds.map(td => td.getAttribute("title") ?? ""))).map(x => parseFloat(x));
+  expect(shown).toEqual(down);
+  const values = (await p.locator("main table tbody tr:not(.gm) td:nth-child(3)").allTextContents()).map(x => parseFloat(x.replace(/,/g, "")));
+  expect(values).not.toEqual([...values].sort((a, b) => b - a));
+});

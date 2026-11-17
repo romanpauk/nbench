@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { along } from "../analysis/compare";
 import { explain, pct } from "../analysis/explain";
 import { tolerance } from "../analysis/changes";
@@ -10,7 +10,7 @@ import { navigate } from "../state/route";
 import { metricOf, type View } from "../state/view";
 import { CurveChart, RepStrip, TrendChart, type Series } from "./charts";
 import { PALETTE, sig } from "./format";
-import { FlagMarks, Icon, Num, Panel, Select, Unit } from "./parts";
+import { FlagMarks, Icon, Num, Panel, Select, SortHead, Unit, sortRows, useSort } from "./parts";
 
 /** Suites unfolded in the list; the selected one always is. */
 export const unfolded = signal<Set<string>>(new Set());
@@ -88,7 +88,7 @@ function SuiteView({ v }: { v: View }) {
   const cases = s.cases.map((_, c) => c).filter(c => matches(r.filter, s.cases[c]) && s.ran(c, entries));
   const ri = entries.findIndex(e => m.reference(e) === e), compared = ri >= 0 && entries.length > 1;
   const rel = compared && r.show !== "abs", tol = tolerance(m, s, k, run);
-  const [sort, setSort] = useState<{ col: number | null; dir: number }>({ col: null, dir: 1 });
+  const sort = useSort(`${s.name}\u0000${k}`);
   const params = s.varying;
   const axis = params.includes(r.along) ? r.along : params.includes("threads") ? "threads" : params[0];
   let curve = null;
@@ -113,18 +113,11 @@ function SuiteView({ v }: { v: View }) {
       );
     }
   }
-  const rows = cases.map(c => ({ c, vals: entries.map(e => s.value(c, k, e)) }));
-  if (sort.col !== null) {
-    const key = (x: { c: number; vals: (number | null)[] }) => sort.col === -1 ? s.cases[x.c] : rel ? ratio(x.vals[sort.col!], x.vals[ri]) : x.vals[sort.col!];
-    rows.sort((a, b) => {
-      const p = key(a), q = key(b);
-      if (typeof p === "string") return sort.dir * p.localeCompare(q as string);
-      return sort.dir * ((p ?? Infinity) - ((q as number | null) ?? Infinity));
-    });
-  }
+  // a variant's column sorts by its ratio to the reference; the reference's, and every one with none, by value
+  const rows = sortRows(cases.map(c => ({ c, vals: entries.map(e => s.value(c, k, e)) })), sort[0],
+    (x, col) => col === -1 ? s.cases[x.c] : compared && col !== ri ? ratio(x.vals[col], x.vals[ri]) : x.vals[col]);
   const head = (col: number, text: string) => (
-    <th class={col >= 0 ? "sortable plain" : "sortable"} onClick={() => setSort(sort.col === col ? { col, dir: -sort.dir } : { col, dir: 1 })}>
-      {text}{sort.col === col ? <> <Icon name={sort.dir > 0 ? "up" : "down"} /></> : null}</th>
+    <SortHead sort={sort} col={col} title={col >= 0 && compared && col !== ri ? "Sort by the ratio to the reference" : undefined}>{text}</SortHead>
   );
   return (
     <>

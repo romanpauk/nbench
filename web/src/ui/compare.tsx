@@ -4,7 +4,7 @@ import { gmean, ratio } from "../analysis/stats";
 import { navigate } from "../state/route";
 import type { View } from "../state/view";
 import { openCase } from "./overview";
-import { Num, Panel, Seg, Select, Unit } from "./parts";
+import { Num, Panel, Seg, Select, SortHead, Unit, sortRows, useSort } from "./parts";
 
 const MODES: [CompareMode, string][] = [["base", "Against the baseline"], ["norm", "Each against its run's reference first"]];
 
@@ -19,6 +19,8 @@ function ByParameter({ v, param }: { v: View; param: string }) {
     const cells = values.map(x => (byValue.has(x) ? s.value(byValue.get(x)!, k, e) : null));
     if (cells.some(x => x !== null)) out.push({ rest, e, c: byValue.get(base) ?? [...byValue.values()][0], cells, ratios: cells.map(x => ratio(x, b)) });
   }
+  const sort = useSort(`${s.name}\u0000${k}\u0000${param}\u0000${base}`);
+  const sorted = sortRows(out, sort[0], (o, col) => col === -1 ? `${o.rest} ${m.label(o.e)}` : values[col] === base ? o.cells[col] : o.ratios[col]);
   return (
     <>
       <div class="controls">
@@ -27,12 +29,14 @@ function ByParameter({ v, param }: { v: View; param: string }) {
       <p class="note">{def.label} in {m.runs[run].label}: the cases of each combination of the other parameters, by {param}, under each variant, against {param}={base}. Click a row for the case.</p>
       {out.length ? (
         <div class="scroll"><table>
-          <thead><tr><th>{param} →</th>{values.map(x => <th key={x} class="plain">{x}{x === base ? <span class="muted"> (baseline)</span> : null}</th>)}</tr></thead>
+          <thead><tr><SortHead sort={sort} col={-1}>{param} →</SortHead>{values.map((x, j) => (
+            <SortHead key={x} sort={sort} col={j} title={x === base ? undefined : "Sort by the ratio to the baseline"}>{x}{x === base ? <span class="muted"> (baseline)</span> : null}</SortHead>
+          ))}</tr></thead>
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({out.length} rows)</span></td>{values.map((x, i) => (
               <Num key={x} value={gmean(out.map(o => o.cells[i]))} ratio={x === base ? undefined : gmean(out.map(o => o.ratios[i]))} isBase={x === base} better={def.better} tol={tol} />
             ))}</tr>
-            {out.slice(0, 600).map((o, i) => (
+            {sorted.slice(0, 600).map((o, i) => (
               <tr key={i} class="click" onClick={() => openCase(s, s.cases[o.c])}>
                 <td>{o.rest || s.title} <span class="muted">· {m.label(o.e)}</span></td>
                 {o.cells.map((x, j) => <Num key={j} value={x} ratio={values[j] === base ? undefined : o.ratios[j]} isBase={values[j] === base} better={def.better} tol={tol} />)}
@@ -47,6 +51,8 @@ function ByParameter({ v, param }: { v: View; param: string }) {
 
 export function Compare({ v }: { v: View }) {
   const { m, r, suite: s, metric: k } = v;
+  // before any return: a hook is called on every render
+  const sort = useSort(`${s.name}\u0000${k}\u0000${r.dim}\u0000${r.base}\u0000${r.cmode}\u0000${r.held}`);
   const def = s.metric(k);
   const scope = new Set(v.scope);
   const entries = m.entries.map((_, i) => i).filter(i => scope.has(m.entries[i].run) && s.has(i));
@@ -67,6 +73,8 @@ export function Compare({ v }: { v: View }) {
   const p = pivot(m, s, k, entries, dim, r.base, held, r.cmode);
   const toggle = (d: string) => { const next = new Set(held); next.has(d) ? next.delete(d) : next.add(d); navigate({ held: [...next].join(",") || "-" }); };
   const tol = tolerance(m, s, k, v.run);
+  const rows = sortRows(p.rows, sort[0], (row, col) => col === -1 ? `${s.cases[row.c]} ${row.group}`
+    : p.values[col] === p.base ? row.cells[col]?.value ?? null : row.cells[col]?.ratio ?? null);
   const warn = p.machines > 1 && r.cmode === "base" ? `The values come from ${p.machines} machines: times compare only each against its run's reference first; counts compare as long as the binaries are the same.`
     : p.runs > 1 && r.cmode === "base" ? `The values come from ${p.runs} runs: times drift between sessions, so compare them each against its run's reference first; counts and sizes compare as they are.` : "";
   return (
@@ -83,13 +91,15 @@ export function Compare({ v }: { v: View }) {
       {warn ? <p class="warn">{warn}</p> : null}
       {p.rows.length ? (
         <div class="scroll"><table>
-          <thead><tr><th>case</th>{p.values.map(x => <th key={x} class="plain">{x}{x === p.base ? <span class="muted"> (baseline)</span> : null}</th>)}</tr></thead>
+          <thead><tr><SortHead sort={sort} col={-1}>case</SortHead>{p.values.map((x, j) => (
+            <SortHead key={x} sort={sort} col={j} title={x === p.base ? undefined : "Sort by the ratio to the baseline"}>{x}{x === p.base ? <span class="muted"> (baseline)</span> : null}</SortHead>
+          ))}</tr></thead>
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({p.rows.length} rows)</span></td>{p.values.map((x, i) => (
               <Num key={x} value={gmean(p.rows.map(row => row.cells[i]?.value ?? null))} ratio={x === p.base ? undefined : gmean(p.rows.map(row => row.cells[i]?.ratio ?? null))}
                 isBase={x === p.base} better={def.better} tol={tol} />
             ))}</tr>
-            {p.rows.slice(0, 600).map((row, i) => (
+            {rows.slice(0, 600).map((row, i) => (
               <tr key={i} class="click" onClick={() => openCase(s, s.cases[row.c])}>
                 <td class="name" title={s.cases[row.c]}>{s.cases[row.c]}{row.group ? <span class="muted"> · {row.group}</span> : null}</td>
                 {row.cells.map((x, j) => !x ? <td key={j} class="num muted">–</td>

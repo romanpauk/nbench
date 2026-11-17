@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { useState } from "preact/hooks";
 import { FLAGS, type Flags } from "../analysis/flags";
 import { pct } from "../analysis/explain";
 import { ratio } from "../analysis/stats";
@@ -132,4 +133,39 @@ export function Num(props: {
 export function ShowSwitch() {
   return <Seg label="Values" value={route.value.show} options={[["abs", "Absolute"], ["rel", "Relative"], ["both", "Both"]]}
     onChange={x => navigate({ show: x as Show })} />;
+}
+
+/** The column a table is sorted by (-1 the names, null none) and which way;
+ *  it holds for one `scope` (a suite, a comparison), and resets with it. */
+export interface Sorting { col: number | null; dir: number; scope: string }
+
+export function useSort(scope: string): [Sorting, (s: Sorting) => void] {
+  const [sort, setSort] = useState<Sorting>({ col: null, dir: 1, scope });
+  return [sort.scope === scope ? sort : { col: null, dir: 1, scope }, setSort];
+}
+
+/** A header that sorts its column: once ascending, again descending. */
+export function SortHead(props: { sort: [Sorting, (s: Sorting) => void]; col: number; children: ComponentChildren; title?: string }) {
+  const [s, set] = props.sort;
+  const on = s.col === props.col;
+  return (
+    <th class={props.col >= 0 ? "sortable plain" : "sortable"} title={props.title}
+      aria-sort={on ? (s.dir > 0 ? "ascending" : "descending") : undefined}
+      onClick={() => set({ col: props.col, dir: on ? -s.dir : 1, scope: s.scope })}>
+      {props.children}{on ? <> <Icon name={s.dir > 0 ? "up" : "down"} /></> : null}</th>
+  );
+}
+
+/** The rows in the order of the sorted column's key: names by text, numbers
+ *  by value; a row with no number goes last either way. */
+export function sortRows<T>(rows: T[], s: Sorting, key: (row: T, col: number) => number | string | null): T[] {
+  if (s.col === null) return rows;
+  const col = s.col;
+  return [...rows].sort((a, b) => {
+    const p = key(a, col), q = key(b, col);
+    if (typeof p === "string" || typeof q === "string") return s.dir * String(p ?? "").localeCompare(String(q ?? ""));
+    const pn = p === null || Number.isNaN(p), qn = q === null || Number.isNaN(q);
+    if (pn || qn) return pn === qn ? 0 : pn ? 1 : -1;
+    return s.dir * (p - q);
+  });
 }

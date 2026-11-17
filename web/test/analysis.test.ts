@@ -9,6 +9,7 @@ import { explain } from "../src/analysis/explain";
 import { FlagIndex } from "../src/analysis/flags";
 import { band } from "../src/analysis/noise";
 import { latestFull, latestWith } from "../src/state/view";
+import { sortRows } from "../src/ui/parts";
 
 const FIXTURES = new URL("../public/fixtures/", import.meta.url);
 const load = async (name: string) => new Model(await unpack(readFileSync(new URL(name, FIXTURES), "utf8")));
@@ -136,5 +137,18 @@ describe("the run shown", () => {
     const m = await load("example.b64"), s = m.suite("work")!;
     const R = latestWith(m, s, "hash"), e = m.entriesOf(s, R)[0];
     expect(s.reps(s.index("hash"), "ns_per_op", e)?.length).toBe(m.runs[R].repetitions);
+  });
+});
+
+describe("sorting a table", () => {
+  const rows = [{ n: "b", x: 2 }, { n: "a", x: null }, { n: "c", x: 0.5 }, { n: "d", x: NaN }, { n: "e", x: 1 }];
+  const key = (r: { n: string; x: number | null }, col: number) => (col === -1 ? r.n : r.x);
+  it("orders numbers either way, with the empty ones last", () => {
+    expect(sortRows(rows, { col: 0, dir: 1, scope: "" }, key).map(r => r.n)).toEqual(["c", "e", "b", "a", "d"]);
+    expect(sortRows(rows, { col: 0, dir: -1, scope: "" }, key).map(r => r.n)).toEqual(["b", "e", "c", "a", "d"]);
+  });
+  it("orders names as text, and leaves an unsorted table be", () => {
+    expect(sortRows(rows, { col: -1, dir: -1, scope: "" }, key).map(r => r.n)).toEqual(["e", "d", "c", "b", "a"]);
+    expect(sortRows(rows, { col: null, dir: 1, scope: "" }, key)).toBe(rows);
   });
 });
