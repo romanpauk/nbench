@@ -2,7 +2,8 @@
 server, for agents. It speaks JSON-RPC over stdin and stdout (the stdio
 transport), with the standard library alone, and only reads: it answers
 from the reports directory as it is at each call, so runs made while it
-runs are there.
+runs are there. With --allow-run it also measures: start_run and start_ab
+start jobs (jobs.py), which build and run the project's code.
 
     claude mcp add nbench -- nbench mcp          (from the project's root)
 
@@ -16,6 +17,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
+from .jobs import JobError, Jobs
 from .query import Query, QueryError
 from .store import Store
 
@@ -55,8 +57,27 @@ PARAMETERS = {
     "quick": ({"type": "boolean"}, "Quick runs too."),
     "limit": ({"type": "integer", "minimum": 1}, "At most this many items."),
     "offset": ({"type": "integer", "minimum": 0}, "Items from this one on."),
+    # measuring (--allow-run)
+    "variants": ({"type": "array", "items": {"type": "string"}},
+                 "Variants, NAME=VALUE each, as nbench run -v takes them."),
+    "cases": ({"type": "array", "items": {"type": "string"}, "minItems": 1},
+              "Case names (or SUITE/NAME)."),
+    "suites": ({"type": "string"}, "A regular expression of suites to run."),
+    "filter": ({"type": "string"}, "A regular expression of cases to run "
+                                   "(name or suite/name)."),
+    "repetitions": ({"type": "integer", "minimum": 1}, "Repetitions of each "
+                                                       "case."),
+    "reference": ({"type": "string"}, "The variant the others are compared "
+                                      "with."),
+    "tags": ({"type": "array", "items": {"type": "string"}},
+             "Dimensions of the run, KEY=VALUE each (governor=performance)."),
+    "id": ({"type": "string"}, "A job's id."),
 }
+# a parameter that means something else to a tool than to the queries
+OVERRIDES = {("start_run", "quick"): "Only the suites' quick cases, with "
+                                     "the config's quick repetitions."}
 TOOLS = ["runs", "changes", "gaps", "case", "trend", "compare", "explain"]
+JOB_TOOLS = ["start_run", "start_ab", "job", "jobs", "cancel_job"]
 INSTRUCTIONS = (
     "Benchmark results of this project, measured by nbench: runs of suites "
     "of cases under variants (builds, allocators, compilers...), each "
@@ -68,16 +89,21 @@ INSTRUCTIONS = (
     "ab command that confirms it. A change is real only past its noise "
     "and its repetitions' spread; say so when it is not. Each answer's "
     "view is the explorer page showing it, to link for a person.")
+MEASURING = (
+    " start_run and start_ab measure: they build and run the project's "
+    "code in the background, one at a time, and can take a long time; "
+    "poll job, then ask about the run it made.")
 
 
 def describe(name):
-    """The MCP tool of a Query method."""
-    method = getattr(Query, name)
+    """The MCP tool of a Query method, or of a Jobs method (measuring)."""
+    method = getattr(Jobs if name in JOB_TOOLS else Query, name)
     properties, required = {}, []
     for p in list(inspect.signature(method).parameters.values())[1:]:
         if p.name not in PARAMETERS:
             continue  # for scripts only (mapping, threshold)
         schema, text = PARAMETERS[p.name]
+        text = OVERRIDES.get((name, p.name), text)
         properties[p.name] = {**schema, "description": text}
         if p.default is inspect.Parameter.empty:
             required.append(p.name)
@@ -86,7 +112,10 @@ def describe(name):
             "inputSchema": {"type": "object", "properties": properties,
                             "required": required,
                             "additionalProperties": False},
-            "annotations": {"readOnlyHint": True, "openWorldHint": False}}
+            "annotations": ({"readOnlyHint": True, "openWorldHint": False}
+                            if name in TOOLS or name in ("job", "jobs") else
+                            {"readOnlyHint": False, "destructiveHint": False,
+                             "openWorldHint": False})}
 
 
 def version():
@@ -100,8 +129,10 @@ class Server:
     """Answers one message at a time; the history is read again when the
     reports directory's runs change."""
 
-    def __init__(self, directory):
+    def __init__(self, directory, jobs=None):
         self.directory = Path(directory)
+        self.jobs = jobs        # measuring, when allowed
+        self.tools = TOOLS + (JOB_TOOLS if jobs else [])
         self.protocol = VERSIONS[0]
         self._query = None
         self._seen = None
@@ -131,11 +162,13 @@ class Server:
                     "protocolVersion": self.protocol,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "nbench", "version": version()},
-                    "instructions": INSTRUCTIONS})
+                    "instructions": INSTRUCTIONS + (MEASURING if self.jobs
+                                                    else "")})
             if method == "ping":
                 return result(ident, {})
             if method == "tools/list":
-                return result(ident, {"tools": [describe(t) for t in TOOLS]})
+                return result(ident, {"tools": [describe(t)
+                                                for t in self.tools]})
             if method == "tools/call":
                 return result(ident, self.call(params.get("name"),
                                                params.get("arguments") or {}))
@@ -144,9 +177,12 @@ class Server:
             return error(ident, -32602, str(e))
 
     def call(self, name, arguments):
-        if name not in TOOLS:
+        if name not in self.tools:
             raise BadArguments(f"no tool {name!r}; there are "
-                               + ", ".join(TOOLS))
+                               + ", ".join(self.tools) + (
+                                   "" if self.jobs or name not in JOB_TOOLS
+                                   else " (measuring needs nbench mcp "
+                                        "--allow-run)"))
         schema = describe(name)["inputSchema"]
         unknown = set(arguments) - set(schema["properties"])
         if unknown:
@@ -155,8 +191,11 @@ class Server:
         if missing:
             raise BadArguments(f"{name} needs {', '.join(missing)}")
         try:
-            answer = getattr(self.query(), name)(**arguments)
-        except QueryError as e:
+            if name in JOB_TOOLS:
+                answer = getattr(self.jobs, name)(**arguments)
+            else:
+                answer = getattr(self.query(), name)(**arguments)
+        except (QueryError, JobError) as e:
             return {"content": [{"type": "text", "text": str(e)}],
                     "isError": True}
         text = json.dumps(answer, ensure_ascii=False,
@@ -180,13 +219,13 @@ def error(ident, code, text):
             "error": {"code": code, "message": text}}
 
 
-def serve(directory, stdin=None, stdout=None):
+def serve(directory, stdin=None, stdout=None, jobs=None):
     """Reads messages, a line each, until stdin closes. Anything else that
     would print goes to stderr: stdout carries only the protocol."""
     stdin = stdin or sys.stdin
     out = stdout or sys.stdout
     sys.stdout = sys.stderr
-    server = Server(directory)
+    server = Server(directory, jobs)
     for line in stdin:
         if not line.strip():
             continue

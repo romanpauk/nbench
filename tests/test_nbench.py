@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -460,6 +461,86 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(replies[4]["result"]["isError"])
         self.assertEqual(replies[5]["error"]["code"], -32602)
         self.assertEqual(replies[6]["error"]["code"], -32601)
+
+    def test_jobs(self):
+        """Measuring for an agent: nbench mcp --allow-run starts jobs that
+        outlive it; their runs are then asked about like any other."""
+        from nbench.config import load
+        from nbench.jobs import JobError, Jobs
+        from nbench.query import Query
+
+        def wait(jobs, ident):
+            for _ in range(600):
+                job = jobs.read(ident)
+                if job["state"] != "running":
+                    return job
+                time.sleep(0.1)
+            self.fail(f"job {ident} still running: {jobs.answer(ident)}")
+
+        def message(i, method, params=None):
+            return json.dumps({"jsonrpc": "2.0", "id": i, "method": method,
+                               **({"params": params} if params else {})})
+        session = "\n".join([
+            message(1, "initialize", {"protocolVersion": "2025-06-18",
+                                      "capabilities": {}, "clientInfo": {
+                                          "name": "t", "version": "1"}}),
+            message(2, "tools/list"),
+            message(3, "tools/call", {"name": "start_run", "arguments": {
+                "suites": "work", "quick": True}})]) + "\n"
+        done = subprocess.run(
+            [sys.executable, "-m", "nbench", "mcp", "-C", str(self.config),
+             "--allow-run"], input=session, capture_output=True, text=True,
+            cwd=ROOT, timeout=60)
+        replies = {r["id"]: r for r in map(json.loads,
+                                           done.stdout.splitlines())}
+        self.assertIn("start_run", [x["name"] for x in
+                                    replies[2]["result"]["tools"]])
+        started = replies[3]["result"]["structuredContent"]
+        self.assertEqual(started["kind"], "run")
+        jobs = Jobs(load(self.config))
+        job = wait(jobs, started["id"])
+        self.assertEqual(job["state"], "done", jobs.answer(job["id"]))
+        q = Query.open(self.dir / "reports")
+        self.assertEqual(q.runs()["runs"][0]["id"], job["run"])
+        self.assertEqual(q.runs()["runs"][0]["suites"], ["work"])
+
+        # an ab: each case under each variant, from its own results
+        ab = jobs.start_ab(["one=1", "two=2"], ["n3"], suites="work",
+                           repetitions=2)
+        self.assertEqual(wait(jobs, ab["id"])["state"], "done")
+        answer = jobs.job(ab["id"])
+        self.assertEqual([c["case"] for c in answer["cases"]], ["n3"])
+        work = next(m for m in answer["cases"][0]["metrics"]
+                    if m["metric"] == "work")
+        self.assertEqual(work["values"]["two"]["ratio"], 2)
+
+        # one at a time; a job stopped
+        stopped = jobs.start_run(suites="work", quick=True)
+        with self.assertRaisesRegex(JobError, "still running"):
+            jobs.start_run()
+        self.assertEqual(jobs.cancel_job(stopped["id"])["state"],
+                         "cancelled")
+        from nbench.jobs import alive
+        pid = jobs.read(stopped["id"])["pid"]
+        for _ in range(50):
+            if not alive(pid):
+                break
+            time.sleep(0.1)
+        self.assertFalse(alive(pid), "the cancelled job still runs")
+        self.assertEqual([j["state"] for j in jobs.jobs()["jobs"]],
+                         ["cancelled", "done", "done"])
+        with self.assertRaisesRegex(JobError, "NAME=VALUE"):
+            jobs.start_ab(["one", "two=2"], ["n3"])
+
+        # without --allow-run there is no measuring
+        done = subprocess.run(
+            [sys.executable, "-m", "nbench", "mcp", "--dir",
+             str(self.dir / "reports")],
+            input=message(1, "tools/call", {"name": "start_run",
+                                            "arguments": {}}) + "\n",
+            capture_output=True, text=True, cwd=ROOT, timeout=60)
+        self.assertIn("--allow-run", json.loads(done.stdout)["error"]
+                      ["message"])
 
     def test_verify_and_variants(self):
         code, out, err = self.nbench("list", "-C", str(self.config),

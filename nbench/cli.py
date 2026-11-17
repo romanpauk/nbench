@@ -11,8 +11,10 @@
     nbench query WHAT [--json]          runs, changes, gaps, case, trend,
                                         compare, explain: the answers the
                                         agent interface gives
-    nbench mcp                          those questions as tools for agents
-                                        (Model Context Protocol, stdio)
+    nbench mcp [--allow-run]            those questions as tools for agents
+                                        (Model Context Protocol, stdio);
+                                        measuring too when allowed
+    nbench jobs [ID]                    the measurements it started
 
 The project's nbench_conf.py (or benchmarks/nbench_conf.py) defines what
 runs; see the README.
@@ -310,8 +312,38 @@ def command_query(args):
 
 def command_mcp(args):
     from . import mcp
-    directory, _ = reports_of(args)
-    return mcp.serve(directory)
+    from .jobs import Jobs
+    if not args.allow_run:
+        directory, _ = reports_of(args)
+        return mcp.serve(directory)
+    config = load(args.config)
+    jobs = Jobs(config)
+    if args.dir and args.dir.resolve() != jobs.reports.resolve():
+        sys.exit(f"nbench: with --allow-run the reports directory is the "
+                 f"config's, {jobs.reports}")
+    return mcp.serve(jobs.reports, jobs=jobs)
+
+
+def command_jobs(args):
+    from .jobs import JobError, Jobs
+    jobs = Jobs(load(args.config))
+    try:
+        if args.cancel:
+            jobs.cancel(args.cancel)
+        if args.id or args.cancel:
+            answer = jobs.answer(args.id or args.cancel)
+            print(json.dumps(answer, indent=1) if args.json else
+                  "\n".join([f"{answer['id']} {answer['kind']} "
+                             f"{answer['state']}" + (
+                                 f" run {answer['run']}" if answer["run"]
+                                 else "")] + answer["log"]))
+            return 0
+    except JobError as e:
+        sys.exit(f"nbench: {e}")
+    for job in jobs.jobs()["jobs"]:
+        print(f"{job['id']}  {job['kind']:3}  {job['state']:9}  "
+              f"{job['started']}  {job['run'] or ''}")
+    return 0
 
 
 def need(args, name):
@@ -453,7 +485,18 @@ def main(argv=None):
     common(agents, variants=False)
     agents.add_argument("--dir", type=Path,
                         help="the reports directory (default: the config's)")
+    agents.add_argument("--allow-run", action="store_true",
+                        help="tools that measure too: start_run, start_ab "
+                             "(they build and run the project's code)")
     agents.set_defaults(handler=command_mcp)
+
+    started = sub.add_parser("jobs", help="the measurements nbench mcp "
+                                          "--allow-run started")
+    common(started, variants=False)
+    started.add_argument("id", nargs="?", help="a job: its state and log")
+    started.add_argument("--cancel", metavar="ID", help="stop a job")
+    started.add_argument("--json", action="store_true")
+    started.set_defaults(handler=command_jobs)
 
     args = parser.parse_args(argv)
     return args.handler(args)

@@ -248,6 +248,15 @@ or, for everyone working on the project, in its `.mcp.json`:
 {"mcpServers": {"nbench": {"command": "nbench", "args": ["mcp"]}}}
 ```
 
+With `--allow-run` the agent can measure too: `start_run` and `start_ab` start
+`nbench run` or `nbench ab` as a job in the background, `job` gives its state,
+the end of its log and, when it is done, the run's id (to ask `changes` or
+`gaps` of) or an ab's cases under each variant; `jobs` lists them and
+`cancel_job` stops one. They build and run the project's code, so they are off
+unless allowed. A job runs in a process of its own, which outlives the agent's
+session, one at a time (two measurements at once disturb each other), and is
+kept in the reports directory's `.jobs/`; `nbench jobs [ID]` shows them.
+
 ## The harness
 
 ```cpp
@@ -355,6 +364,7 @@ One reading of results, several front ends:
 | `query.py` | the questions, answered as plain records; naming runs, `view` links |
 | `cli.py`, `present.py` | `nbench query`, `diff`, `run --baseline` as text or JSON |
 | `mcp.py` | `nbench mcp`: each question a tool, its schema from the query's signature |
+| `jobs.py` | measurements started for an agent: `nbench run` or `ab` in a process of their own, kept in `.jobs/` |
 | `report/` | report.md, and the explorer's data: the model packed (`dataset.py`) |
 | `web/` | the explorer: `src/data/model.ts` reads the packed model, `src/analysis` holds the page's copy of the analysis' rules |
 
