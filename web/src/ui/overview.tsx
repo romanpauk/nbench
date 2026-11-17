@@ -1,4 +1,4 @@
-import { changes, tolerance, type Change } from "../analysis/changes";
+import { changes, moved, tolerance, type Change } from "../analysis/changes";
 import { pct } from "../analysis/explain";
 import { gmean, ratio } from "../analysis/stats";
 import type { Suite } from "../data/model";
@@ -95,10 +95,11 @@ function Changes({ v }: { v: View }) {
     if (!m.entriesOf(s, run).length) continue;
     for (let c = 0; c < s.cases.length; c++) all.push(...changes(m, s, c, run, vs));
   }
-  const worse = all.filter(x => x.verdict === "worse").length, better = all.length - worse;
-  const shown = (r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind)).sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+  const worse = all.filter(x => x.verdict === "worse").length, better = all.filter(x => x.verdict === "better").length;
+  const size = (x: Change) => moved(x.was, x.now);
+  const shown = (r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind)).sort((a, b) => size(b) - size(a));
   return (
-    <Panel title={<>Changes since {m.runs[vs].label} <span class="count">{worse} worse, {better} better</span></>}
+    <Panel title={<>Changes since {m.runs[vs].label} <span class="count">{worse} worse, {better} better{all.length > worse + better ? `, ${all.length - worse - better} other` : ""}</span></>}
       note="Each metric of each case and variant that moved past its noise. Times of different sessions move with the host; a case shows whether its counters moved with them.">
       <div class="controls">
         <Seg label="Changes" value={r.chKind} options={[["worse", `worse (${worse})`], ["better", `better (${better})`], ["all", "all"]]}
@@ -112,7 +113,7 @@ function Changes({ v }: { v: View }) {
             return (
               <tr key={i}><td class="name"><CaseLink s={x.suite} name={x.suite.cases[x.c]} text={`${x.suite.name} · ${x.suite.cases[x.c]}`} /></td>
                 <td>{m.label(x.entry)}</td><td class="text">{def.label}<span class="muted"> {def.unit}</span></td>
-                <Num value={x.was} isBase pct better={def.better} /><Num value={x.now} base={x.was} pct better={def.better ?? (x.verdict === "worse" ? "lower" : "higher")} tol={0} /></tr>
+                <Num value={x.was} isBase pct better={def.better} /><Num value={x.now} base={x.was} pct better={def.better} tol={0} /></tr>
             );
           })}</tbody>
         </table></div>

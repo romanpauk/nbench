@@ -152,3 +152,13 @@ describe("sorting a table", () => {
     expect(sortRows(rows, { col: null, dir: 1, scope: "" }, key)).toBe(rows);
   });
 });
+
+describe("changes with no better way, or from 0", () => {
+  it("a metric without a direction changed; one from 0 moved", () => {
+    // entries: run 0 a, b; run 1 a, b
+    const m = small({ ns_per_op: [10, 10, 10, 10], words: [1, 1, 5, 1], instructions: [0, 0, 0, 7] });
+    const s = m.suites[0];
+    const found = changes(m, s, 0, 1, 0).map(x => [m.label(x.entry), x.key, x.verdict, x.change]);
+    expect(found).toEqual([["a", "words", "changed", 4], ["b", "instructions", "worse", null]]);
+  });
+});

@@ -233,6 +233,80 @@ class History:
             h.add(directory, document)
         return h
 
+    @classmethod
+    def of_dataset(cls, data):
+        """The history of the explorer's data (report/dataset.unpack): the
+        page's numbers, read by the same model, for checking that the page
+        computes what this does. Its entries' references are the data's
+        (older data has none: the reference's name in the entry's cell)."""
+        documents = []
+        for i, run in enumerate(data["runs"]):
+            entries = [(k, e) for k, e in enumerate(data["entries"])
+                       if e["run"] == i]
+            meta = {**{k: run.get(k) for k in (
+                "id", "date", "commit", "dirty", "branch", "machine", "cpu",
+                "kernel", "cpus", "quick", "filter", "tags", "reference",
+                "threshold", "repetitions", "min_time", "serial")},
+                "variant_order": [e["name"] for _, e in entries],
+                "variants": {e["name"]: {"base": e["dims"].get("variant",
+                                                               e["name"]),
+                                         "cell": {}, "dims": e["dims"]}
+                             for _, e in entries}}
+            suites = []
+            for s in data["suites"]:
+                width = len(s["entries"])
+                cases = {}
+                for col, k in enumerate(s["entries"]):
+                    if data["entries"][k]["run"] != i:
+                        continue
+                    name = data["entries"][k]["name"]
+                    for c, case in enumerate(s["cases"]):
+                        cell = c * width + col
+                        result = {key: v[cell] for key, v in
+                                  s["values"].items()
+                                  if not math.isnan(v[cell])}
+                        reps = {key: r["values"][r["offsets"][cell]:
+                                                 r["offsets"][cell + 1]]
+                                for key, r in s["reps"].items()
+                                if r["offsets"][cell + 1] > r["offsets"][cell]}
+                        if reps:
+                            result["reps"] = reps
+                        if result:
+                            cases.setdefault(case, {})[name] = result
+                    for c, at, message in s["errors"]:
+                        if at == col:
+                            cases.setdefault(s["cases"][c], {})[name] = \
+                                {"error": message}
+                if cases:
+                    suites.append({
+                        "name": s["name"], "title": s["title"],
+                        "description": s["description"], "kind": s["kind"],
+                        "primary": s["primary"], "metrics": s["metrics"],
+                        "cases": {c: cases[c] for c in s["cases"]
+                                  if c in cases},
+                        "params": dict(zip(s["cases"], s["params"])),
+                        "groups": dict(zip(s["cases"], s["groups"])),
+                        "threads": dict(zip(s["cases"], s["threads"]))})
+            documents.append((None, {
+                "meta": meta, "metrics": data["metrics"], "suites": suites,
+                "disagreements": [{k: v for k, v in d.items() if k != "run"}
+                                  for d in data["disagreements"]
+                                  if d["run"] == i],
+                "skipped": [{k: v for k, v in d.items() if k != "run"}
+                            for d in data["skipped"] if d["run"] == i]}))
+        h = cls.of(documents)
+        for k, e in enumerate(data["entries"]):
+            if "ref" in e:
+                h.entries[k].reference = e["ref"]
+            else:
+                run = h.runs[e["run"]]
+                suffix = e["name"][len(e["dims"].get("variant", "")):]
+                h.entries[k].reference = (
+                    h.entry_in(e["run"], run.reference) if
+                    h.entry_in(e["run"], run.reference) is not None else
+                    h.entry_in(e["run"], run.reference + suffix))
+        return h
+
     def add(self, directory, document):
         run = Run(len(self.runs), directory, document)
         self.runs.append(run)

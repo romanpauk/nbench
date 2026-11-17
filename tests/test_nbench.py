@@ -496,6 +496,16 @@ class Analysis(unittest.TestCase):
         self.assertIsNone(b.lo[0])
 
 
+class Vectors(unittest.TestCase):
+    def test_vectors_are_current(self):
+        """web/test/vectors.json is what tests/vectors.py writes from the
+        fixtures and nbench/analysis.py: the page is checked against what
+        nbench computes now."""
+        from tests import vectors
+        self.assertEqual(vectors.OUT.read_text(), vectors.build(),
+                         "run: python3 tests/vectors.py")
+
+
 class Worktree(unittest.TestCase):
     def test_commit_tree(self):
         repo = Path(tempfile.mkdtemp(prefix="nbench-repo-"))

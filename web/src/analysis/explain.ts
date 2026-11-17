@@ -6,6 +6,10 @@ export const pct = (x: number | null, sign = true) =>
   x === null || !Number.isFinite(x) ? "–" : `${sign && x > 0 ? "+" : ""}${(x * 100).toFixed(Math.abs(x) < 0.1 ? 1 : 0)}%`;
 
 export interface Explanation {
+  /** moved past its noise */
+  past: boolean;
+  /** past its noise and more than its repetitions spread */
+  real: boolean;
   /** the change and whether it is past the noise and the spread */
   lines: string[];
   /** where the change comes from: code, layout and memory, or the host */
@@ -24,11 +28,11 @@ export function explain(m: Model, s: Suite, c: number, before: number, after: nu
   const noise = tolerance(m, s, key, run);
   const spread = Math.max(s.value(c, key + "_spread", before) ?? 0, s.value(c, key + "_spread", after) ?? 0);
   const repetitions = Math.min(30, Math.max(5, Math.ceil(8 * ((spread || 0.02) / Math.max(Math.abs(moved ?? 0), 0.005)) ** 2)));
-  if (moved === null) return { lines: ["No earlier value to compare with."], cause: "none", repetitions };
-  const past = Math.abs(moved) > noise;
+  if (moved === null) return { lines: ["No earlier value to compare with."], cause: "none", repetitions, past: false, real: false };
+  const past = Math.abs(moved) > noise, real = past && !(spread && Math.abs(moved) <= spread);
   const lines = [`${def.label} ${pct(moved)}: ${past ? "past" : "within"} its noise (±${pct(noise, false)})` +
     (spread ? `; its repetitions spread ${pct(spread, false)}${Math.abs(moved) <= spread ? ", as much as it moved: not shown to be real" : ""}` : "") + "."];
-  if (!past) return { lines, cause: "none", repetitions };
+  if (!past) return { lines, cause: "none", repetitions, past, real };
   let cause: Explanation["cause"] = "unknown";
   const ins = key === "instructions" ? null : ch("instructions"), cyc = key === "cycles" ? null : ch("cycles");
   if (ins !== null && Math.abs(ins) > 0.01) {
@@ -51,5 +55,5 @@ export function explain(m: Model, s: Suite, c: number, before: number, after: nu
     cause = "host";
     lines.push(`Off CPU ${pct(offAfter, false)} of the time (was ${pct(offBefore ?? 0, false)}): the host took the CPU.`);
   }
-  return { lines, cause, repetitions };
+  return { lines, cause, repetitions, past, real };
 }

@@ -352,11 +352,15 @@ goes in its `nbench-data` slot.
 cd web && npm ci
 npm run dev        # http://localhost:5173/?fixture=nalloc: the fixtures in public/fixtures
 npm run build      # type check, build, install into nbench/report/explorer.html
-npm test           # the analysis, on the fixtures
+npm test           # the analysis, on the fixtures, against test/vectors.json
 npx playwright install chromium-headless-shell && npm run e2e   # every view in a browser; screenshots in e2e/screens
 ```
 
 A fixture is `nbench export -o web/public/fixtures/NAME.b64` of a reports
-directory. `src/data` unpacks the results into suites, cases and variants,
+directory. `python3 tests/vectors.py` writes `web/test/vectors.json`: what
+`nbench/analysis.py` computes from each fixture (changes, explanations, noise
+bands, comparisons, flags), which the page's analysis must compute too. A test
+fails when the file is not what the script writes, so a rule changed in one
+language is changed in both. `src/data` unpacks the results into suites, cases and variants,
 `src/analysis` is what is computed from them (changes, gaps, bands, comparisons),
 `src/state` the view in the address and `src/ui` the tabs.

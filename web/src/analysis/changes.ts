@@ -16,12 +16,21 @@ export interface Change {
   key: string;
   was: number;
   now: number;
-  change: number;
-  verdict: "worse" | "better";
+  /** now against was; null from 0 */
+  change: number | null;
+  /** worse or better by the metric's direction; changed when it has none */
+  verdict: "worse" | "better" | "changed";
+}
+
+/** How far now is from was, as a fraction of was: any change from 0 is a
+ *  large one (nbench/analysis.py moved). */
+export function moved(was: number, now: number): number {
+  return Math.abs(now - was) / Math.max(Math.abs(was), 1e-12);
 }
 
 /** The metrics of a case that moved past their noise from run `from` to
- *  run `to`, variant by variant (matched by name). */
+ *  run `to`, variant by variant (matched by name): nbench/analysis.py
+ *  changes, without failures (the page lists those apart). */
 export function changes(m: Model, s: Suite, c: number, to: number, from: number, keys?: string[]): Change[] {
   const out: Change[] = [];
   for (const e of m.entriesOf(s, to)) {
@@ -29,15 +38,15 @@ export function changes(m: Model, s: Suite, c: number, to: number, from: number,
     if (before === null || !s.has(before)) continue;
     for (const key of keys ?? s.shown) {
       const def = s.metric(key), was = s.value(c, key, before), now = s.value(c, key, e);
-      if (was === null || now === null || !def.better) continue;
+      if (was === null || now === null) continue;
       if (Math.abs(now - was) <= (def.abs_tol || 0)) continue;
       let noise = tolerance(m, s, key, to);
       if (key === s.primary) {
         noise = Math.max(noise, s.value(c, key + "_noise", e) ?? 0, s.value(c, key + "_noise", before) ?? 0);
       }
-      const ch = change(was, now);
-      if (ch === null || Math.abs(ch) <= noise) continue;
-      out.push({ suite: s, c, entry: e, before, key, was, now, change: ch, verdict: worseBy(now, was, def.better) > 0 ? "worse" : "better" });
+      if (moved(was, now) <= noise) continue;
+      const verdict = !def.better ? "changed" : worseBy(now, was, def.better) > 0 ? "worse" : "better";
+      out.push({ suite: s, c, entry: e, before, key, was, now, change: change(was, now), verdict });
     }
   }
   return out;
