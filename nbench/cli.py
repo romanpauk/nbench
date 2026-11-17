@@ -8,21 +8,27 @@
     nbench explore                      explorer.html: every run on one page
     nbench import PATH...               runs of another machine or CI, merged
     nbench export PATH -o FILE          the explorer's packed data (web/fixtures)
+    nbench query WHAT [--json]          runs, changes, gaps, case, trend,
+                                        compare, explain: the answers the
+                                        agent interface gives
 
 The project's nbench_conf.py (or benchmarks/nbench_conf.py) defines what
 runs; see the README.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
 from pathlib import Path
 
-from . import diff, report
+from . import present, report, store
 from .config import load
+from .query import Query, QueryError, of_documents
 from .report import explorer
 from .runner import Run
+from .store import Store
 
 
 def variant_specs(items):
@@ -108,11 +114,15 @@ def command_run(args):
     failed = has_errors(document)
     worse = False
     if baseline is not None:
-        found = diff.sort(diff.changes(report.load(baseline), document,
-                                       threshold=run.threshold))
-        print(f"against {baseline}: {diff.summary_line(found)}")
-        print("\n".join(diff.render(found, 60)))
-        worse = any(e[7] == "worse" for e in found)
+        q = of_documents([(Path(baseline), report.load(baseline)),
+                          (run.out, document)])
+        try:
+            answer = q.changes(1, 0, limit=60, threshold=run.threshold)
+        except QueryError as e:
+            sys.exit(f"nbench: {e}")
+        print(f"against {baseline}: {present.summary(answer)}")
+        print("\n".join(present.change_line(x) for x in answer["items"]))
+        worse = answer["summary"]["worse"] > 0
     if not (args.filter or args.quick or args.suite or args.out):
         link = Path(config.root) / config.reports / "latest"
         if link.is_symlink() or not link.exists():
@@ -152,7 +162,7 @@ def command_ab(args):
                     print(f"  {name:14} error: {result['error']}")
                     continue
                 cells = [f"{metrics.get(k, {}).get('label', k)} "
-                         f"{diff.fmt(result[k]):>10}"
+                         f"{present.fmt(result[k]):>10}"
                          for k in columns if k in result]
                 ratio = (f"  x{result[primary] / base:.3f}"
                          if base and primary in result and name != names[0]
@@ -215,7 +225,7 @@ def command_explore(args):
 
 def command_import(args):
     directory, project = reports_of(args)
-    made = explorer.import_runs(args.paths, directory)
+    made = Store(directory).import_runs(args.paths)
     for path in made:
         print(f"imported {path}")
     print(f"{len(made)} runs imported")
@@ -236,18 +246,71 @@ def command_export(args):
 
 def command_diff(args):
     before, after = report.load(args.base), report.load(args.new)
-    mapping = diff.parse_mapping(args.pair)
-    if not diff.pairs(before, after, mapping):
-        sys.exit("nbench: the runs share no variant name; give --pair "
-                 "OLD=NEW")
-    threshold = (args.threshold if args.threshold is not None else
-                 after["meta"].get("threshold", 0.03))
-    found = diff.sort(diff.changes(before, after, mapping, threshold))
-    print(diff.summary_line(found))
-    print("\n".join(diff.render(found, args.limit)))
-    if args.fail_on == "regression" and any(e[7] == "worse" for e in found):
+    mapping = []
+    for item in args.pair or []:
+        a, sep, b = item.partition("=")
+        if not sep:
+            sys.exit(f"nbench: --pair OLD=NEW, not {item!r}")
+        mapping.append((a, b))
+    q = of_documents([(args.base, before), (args.new, after)])
+    try:
+        answer = q.changes(1, 0, limit=args.limit, mapping=mapping,
+                           threshold=args.threshold)
+    except QueryError as e:
+        sys.exit(f"nbench: {e}")
+    print(present.summary(answer))
+    print("\n".join(present.change_line(x) for x in answer["items"]))
+    if args.fail_on == "regression" and answer["summary"]["worse"]:
         return 1
     return 0
+
+
+QUESTIONS = ["runs", "changes", "gaps", "case", "trend", "compare", "explain"]
+
+
+def command_query(args):
+    directory, _ = reports_of(args)
+    q = Query.open(directory)
+    a = args
+    asked = {
+        "runs": lambda: q.runs(a.machine, a.branch, a.last or a.limit,
+                               not a.no_quick),
+        "changes": lambda: q.changes(a.run or "latest",
+                                     a.against or "previous", a.suite,
+                                     a.verdict, a.limit, a.offset),
+        "gaps": lambda: q.gaps(a.run or "latest", a.suite, a.min_ratio,
+                               a.limit, a.offset),
+        "case": lambda: q.case(need(a, "suite"), need(a, "case"), a.run),
+        "trend": lambda: q.trend(need(a, "suite"), need(a, "case"), a.metric,
+                                 a.variant, a.last, a.machine, a.branch,
+                                 a.quick),
+        "compare": lambda: q.compare(
+            need(a, "suite"), a.metric, a.dim, a.base,
+            None if a.held is None else [x for x in a.held.split(",") if x],
+            a.mode, a.machine, a.branch, a.last, a.limit, a.offset, a.quick),
+        "explain": lambda: q.explain(need(a, "suite"), need(a, "case"),
+                                     a.run, a.against or "previous",
+                                     a.variant, a.metric),
+    }
+    try:
+        answer = asked[args.what]()
+    except QueryError as e:
+        if args.json:
+            print(json.dumps({"error": str(e)}))
+            return 2
+        sys.exit(f"nbench: {e}")
+    if args.json:
+        print(json.dumps(answer, indent=1, ensure_ascii=False))
+    else:
+        print("\n".join(present.TEXT[args.what](answer)))
+    return 0
+
+
+def need(args, name):
+    value = getattr(args, name)
+    if not value:
+        sys.exit(f"nbench: query {args.what} needs --{name}")
+    return value
 
 
 def main(argv=None):
@@ -334,6 +397,44 @@ def main(argv=None):
     compare.add_argument("--fail-on", choices=["never", "regression"],
                          default="never")
     compare.set_defaults(handler=command_diff)
+
+    query = sub.add_parser(
+        "query", help="answers from the reports directory: " +
+        ", ".join(QUESTIONS),
+        description="Answers from the runs of the reports directory, as "
+                    "text or --json (the records the agent interface "
+                    "gives). A run is latest, latest-full, previous, -N, "
+                    "an id or commit prefix, or branch:NAME / machine:NAME.")
+    common(query, variants=False)
+    query.add_argument("what", choices=QUESTIONS)
+    query.add_argument("--dir", type=Path,
+                       help="the reports directory (default: the config's)")
+    query.add_argument("--json", action="store_true")
+    query.add_argument("-r", "--run", help="the run (default: latest)")
+    query.add_argument("-a", "--against",
+                       help="the run compared with (default: previous)")
+    query.add_argument("-s", "--suite")
+    query.add_argument("-c", "--case")
+    query.add_argument("-m", "--metric",
+                       help="(default: the suite's primary)")
+    query.add_argument("--variant", help="(default: the reference)")
+    query.add_argument("--verdict", choices=["worse", "better", "changed"])
+    query.add_argument("--min-ratio", type=float)
+    query.add_argument("--dim", help="compare: the dimension")
+    query.add_argument("--base", help="compare: its baseline value")
+    query.add_argument("--held", help="compare: dimensions held equal, ',' "
+                                      "apart ('' for none)")
+    query.add_argument("--mode", choices=["base", "norm"], default="base")
+    query.add_argument("--machine")
+    query.add_argument("--branch")
+    query.add_argument("--last", type=int, help="only the last N runs")
+    query.add_argument("--quick", action="store_true",
+                       help="trend, compare: quick runs too")
+    query.add_argument("--no-quick", action="store_true",
+                       help="runs: full runs only")
+    query.add_argument("--limit", type=int, default=50)
+    query.add_argument("--offset", type=int, default=0)
+    query.set_defaults(handler=command_query)
 
     args = parser.parse_args(argv)
     return args.handler(args)

@@ -1,12 +1,11 @@
-"""The explorer's data: one run or every run of a reports directory, as the
-page reads it (web/src/data/schema.ts is the same contract).
+"""The explorer's data: model.History packed as the page reads it
+(web/src/data/schema.ts is the same contract, web/src/data/model.ts the
+same model).
 
-Every result is an entry: a variant in a run, with dimensions (the run's
-machine, branch, commit and tags; the variant's name, matrix cell and own
-dims). A suite's metric is a column of numbers, one per case and entry of
-the suite, NaN where there is none; its repetitions are offsets into one
-column of every repetition. Gaps of each run come from the same code as
-report.md, so the two reports agree.
+A suite's metric is a column of numbers, one per case and entry of the
+suite, NaN where there is none; its repetitions are offsets into one
+column of every repetition. Each entry names its reference. Gaps of each
+run come from analysis.gaps, as report.md's do.
 
 The packed form is one buffer, gzip-compressed and base64-encoded:
 
@@ -21,15 +20,12 @@ import base64
 import gzip
 import json
 import math
-import re
 import struct
 from array import array
 
-from .markdown import Reading
+from .. import analysis
 
 SCHEMA = 2
-STATISTICS = re.compile(r"_(median|worst)$")
-RUN_DIMS = ["machine", "branch", "commit"]
 
 
 class Blobs:
@@ -83,150 +79,61 @@ def number(value):
     return float(f"{value:.6g}")
 
 
-def run_entry(directory, document, href):
-    meta = document["meta"]
-    label = meta.get("date", "")
-    if meta.get("commit"):
-        label += f" {meta['commit']}{'+' if meta.get('dirty') else ''}"
-    return {
-        "id": meta.get("id") or directory.name, "label": label,
-        "date": meta.get("date", ""), "commit": meta.get("commit", ""),
-        "dirty": meta.get("dirty", False), "branch": meta.get("branch", ""),
-        "machine": meta.get("machine") or meta.get("cpu", ""),
-        "cpu": meta.get("cpu", ""), "kernel": meta.get("kernel", ""),
-        "cpus": meta.get("cpus", ""), "quick": meta.get("quick", False),
-        "filter": meta.get("filter", ""), "tags": meta.get("tags", {}),
-        "reference": meta.get("reference", ""),
-        "threshold": meta.get("threshold", 0.03),
-        "repetitions": meta.get("repetitions"),
-        "min_time": meta.get("min_time"), "serial": meta.get("serial", False),
-        "href": href,
-        "variants": {n: {"artifact": v.get("artifact", ""),
-                         "sha256": v.get("sha256", "")[:12],
-                         "package": v.get("package", ""),
-                         "values": v.get("values", {})}
-                     for n, v in meta.get("variants", {}).items()},
-        "order": meta.get("variant_order", list(meta.get("variants", {}))),
-    }
-
-
-def build(found, project="", back="", href=lambda directory: ""):
-    """The dataset of (directory, document) pairs, oldest first, packed.
-    href(directory) is where a run's directory is from the page."""
+def build(history, project="", back="", href=lambda directory: ""):
+    """The dataset of a model.History, packed. href(directory) is where a
+    run's directory is from the page."""
+    from .markdown import fmt
     blobs = Blobs()
-    runs, entries, metrics, gaps = [], [], {}, []
-    disagreements, skipped = [], []
-    suites, order = {}, []
-    for run_index, (directory, document) in enumerate(found):
-        run = run_entry(directory, document, href(directory))
-        runs.append(run)
-        metrics.update(document.get("metrics", {}))
-        meta = document["meta"]
-        index = {}
-        for name in run["order"]:
-            info = meta["variants"].get(name, {})
-            dims = {"machine": run["machine"], "branch": run["branch"],
-                    "commit": run["commit"] + ("+" if run["dirty"] else ""),
-                    **{k: str(v) for k, v in run["tags"].items()},
-                    "variant": info.get("base", name),
-                    **{k: str(v) for k, v in info.get("cell", {}).items()},
-                    **{k: str(v) for k, v in info.get("dims", {}).items()}}
-            index[name] = len(entries)
-            entries.append({"run": run_index, "name": name, "dims": dims})
-        disagreements += [{"run": run_index, **d}
-                          for d in document.get("disagreements", [])]
-        skipped += [{"run": run_index, **k} for k in document.get("skipped", [])]
-        reading = Reading(document)
-        for suite in document["suites"]:
-            for ratio, case, ref, who, ours, theirs, reasons in \
-                    reading.gaps(suite):
-                if ref in index and who in index:
-                    gaps.append({"run": run_index, "suite": suite["name"],
-                                 "case": case, "ratio": ratio,
-                                 "ref": index[ref], "who": index[who],
-                                 "ours": ours[suite["primary"]],
-                                 "theirs": theirs[suite["primary"]],
-                                 "reasons": reasons})
-            name = suite["name"]
-            if name not in suites:
-                order.append(name)
-                suites[name] = {"name": name, "cases": [], "case_index": {},
-                                "groups": {}, "threads": {}, "params": {},
-                                "metrics": {}, "results": {}}
-            entry = suites[name]
-            for field in ("title", "description", "primary", "kind"):
-                entry[field] = suite.get(field)
-            entry["metrics"].update(suite.get("metrics", {}))
-            for case, by_variant in suite["cases"].items():
-                if case not in entry["case_index"]:
-                    entry["case_index"][case] = len(entry["cases"])
-                    entry["cases"].append(case)
-                entry["groups"][case] = suite.get("groups", {}).get(case, "")
-                entry["threads"][case] = suite.get("threads", {}).get(case, 1)
-                entry["params"][case] = suite.get("params", {}).get(case, {})
-                for variant, result in by_variant.items():
-                    if variant in index:
-                        entry["results"][(case, index[variant])] = result
+    h = history
+    runs = [run.describe(href(run.directory)) for run in h.runs]
+    entries = [{"run": e.run, "name": e.name, "dims": e.dims,
+                "ref": e.reference} for e in h.entries]
+    gaps = []
+    for run in h.runs:
+        for g in analysis.gaps(h, run.index):
+            gaps.append({"run": run.index, "suite": g.suite.name,
+                         "case": g.suite.cases[g.case], "ratio": g.ratio,
+                         "ref": g.ref, "who": g.who, "ours": g.ours,
+                         "theirs": g.theirs,
+                         "reasons": [f"{k} {fmt(a)} vs {fmt(b)}"
+                                     for k, a, b in g.counters]})
     out_suites = []
-    for name in order:
-        s = suites[name]
-        columns = sorted({e for _, e in s["results"]})
+    for s in h.suites:
+        columns = sorted(s.entries)
         position = {e: i for i, e in enumerate(columns)}
-        width = len(columns)
-        keys, rep_keys, errors = [], [], []
-        for (case, e), result in s["results"].items():
-            if "error" in result:
-                errors.append([s["case_index"][case], position[e],
-                               str(result["error"])])
-                continue
-            for key in result:
-                if (key not in ("reps", "error") and
-                        not STATISTICS.search(key) and key not in keys):
-                    keys.append(key)
-            for key in result.get("reps", {}):
-                if key not in rep_keys:
-                    rep_keys.append(key)
-        size = len(s["cases"]) * width
+        width, size = len(columns), len(s.cases) * len(columns)
+        errors = [[c, position[e], s.error(c, e)]
+                  for (c, e) in s.cells if s.error(c, e) is not None]
         values = {}
-        for key in keys:
+        for key in s.keys:
             column = [math.nan] * size
-            for (case, e), result in s["results"].items():
-                if key in result:
-                    column[s["case_index"][case] * width + position[e]] = \
-                        number(result[key])
+            for (c, e), result in s.cells.items():
+                if "error" not in result and key in result:
+                    column[c * width + position[e]] = number(result[key])
             values[key] = blobs.add("d", column)
+        rep_keys = list(dict.fromkeys(
+            k for result in s.cells.values()
+            for k in result.get("reps", {})))
         reps = {}
         for key in rep_keys:
             offsets, data = [0], []
             for cell in range(size):
-                case, column_at = divmod(cell, width)
-                result = s["results"].get((s["cases"][case], columns[column_at]))
-                data += [number(v) for v in
-                         (result or {}).get("reps", {}).get(key, [])]
+                c, at = divmod(cell, width)
+                data += [number(v) for v in s.reps(c, key, columns[at]) or []]
                 offsets.append(len(data))
             reps[key] = {"offsets": blobs.add("i", offsets),
                          "values": blobs.add("d", data)}
         out_suites.append({
-            "name": name, "title": s["title"], "description": s["description"],
-            "kind": s["kind"], "primary": s["primary"], "cases": s["cases"],
-            "groups": [s["groups"][c] for c in s["cases"]],
-            "threads": [s["threads"][c] for c in s["cases"]],
-            "params": [s["params"][c] for c in s["cases"]],
-            "entries": columns, "metrics": s["metrics"], "keys": keys,
+            "name": s.name, "title": s.title, "description": s.description,
+            "kind": s.kind, "primary": s.primary, "cases": s.cases,
+            "groups": s.groups, "threads": s.threads, "params": s.params,
+            "entries": columns, "metrics": s.definitions, "keys": s.keys,
             "values": values, "reps": reps, "errors": errors})
-    names = []
-    for e in entries:
-        for k in e["dims"]:
-            if k not in names:
-                names.append(k)
-    names.sort(key=lambda k: (k in RUN_DIMS, RUN_DIMS.index(k)
-                              if k in RUN_DIMS else 0))
-    tags = {k for run in runs for k in run["tags"]}
     header = {"schema": SCHEMA, "project": project, "back": back,
-              "runs": runs, "entries": entries, "dims": names,
-              "run_dims": [d for d in names if d in RUN_DIMS or d in tags],
-              "metrics": metrics, "suites": out_suites, "gaps": gaps,
-              "disagreements": disagreements, "skipped": skipped}
+              "runs": runs, "entries": entries, "dims": h.dims,
+              "run_dims": h.run_dims, "metrics": h.metrics,
+              "suites": out_suites, "gaps": gaps,
+              "disagreements": h.disagreements, "skipped": h.skipped}
     return blobs.pack(header)
 
 

@@ -3,7 +3,8 @@ relative to the reference."""
 
 import re
 
-from ..aggregate import worse_by
+from .. import analysis
+from ..model import UNKNOWN, History
 
 STATISTICS = re.compile(r"_(median|worst|spread|noise)$")
 
@@ -15,6 +16,9 @@ def fmt(value, digits=3):
         return value
     if value == 0:
         return "0"
+    if isinstance(value, int) or (isinstance(value, float) and
+                                  value.is_integer() and abs(value) < 1e15):
+        return f"{int(value):,}" if abs(value) >= 1000 else str(int(value))
     magnitude = abs(value)
     if magnitude >= 1000:
         return f"{value:,.0f}"
@@ -46,7 +50,8 @@ def table(header, rows, text=1):
 
 
 class Reading:
-    """A results document with the questions reports ask of it."""
+    """A results document with the questions report.md asks of it; the
+    rules (references, gaps) are the model's and the analysis'."""
 
     def __init__(self, document, threshold=None):
         self.doc = document
@@ -56,15 +61,13 @@ class Reading:
         self.info = self.meta["variants"]
         self.threshold = (self.meta.get("threshold", 0.03)
                           if threshold is None else threshold)
+        self.history = History.of([(None, document)])
 
     def metric(self, key, suite=None):
         """What a key is: the suite's definition, else the run's."""
         if suite is not None and key in suite.get("metrics", {}):
             return suite["metrics"][key]
-        return self.metrics.get(key, {"label": key, "unit": "",
-                                      "better": None, "section": "other",
-                                      "noise": None, "abs_tol": 0,
-                                      "explain": None})
+        return self.metrics.get(key, dict(UNKNOWN, label=key))
 
     def label(self, key, suite=None):
         m = self.metric(key, suite)
@@ -73,20 +76,18 @@ class Reading:
     def reference_of(self, variant):
         """The variant this one is compared with: the reference of its own
         matrix cell."""
-        reference = self.meta["reference"]
-        if reference in self.variants:
-            return reference
-        cell = self.info[variant]["cell"]
-        return next((v for v in self.variants
-                     if self.info[v]["base"] == reference
-                     and self.info[v]["cell"] == cell), None)
+        h = self.history
+        e = h.entry_in(0, variant)
+        r = None if e is None else h.reference(e)
+        return None if r is None else h.label(r)
 
     def references(self):
-        return [v for v in self.variants if self.reference_of(v) == v]
+        return [self.history.label(e) for e in self.history.references(0)]
 
     def peers(self, reference):
-        return [v for v in self.variants
-                if v != reference and self.reference_of(v) == reference]
+        e = self.history.entry_in(0, reference)
+        return [] if e is None else [self.history.label(p)
+                                     for p in self.history.peers(e)]
 
     def keys(self, suite, cases=None):
         """The metric keys of a suite's cases, by section and definition."""
@@ -99,54 +100,9 @@ class Reading:
             if self.metric(k, suite)["section"] in SECTIONS_ORDER else 99,
             self.metric(k, suite).get("order", 0), k))
 
-    def gaps(self, suite):
-        """Cases where the reference is worse than the best of its peers by
-        more than the threshold, its own noise and the metric's noise:
-        (ratio, case, reference, peer, ours, theirs, reasons)."""
-        primary = suite["primary"]
-        if not primary or self.metric(primary, suite)["better"] is None:
-            return []
-        better = self.metric(primary, suite)["better"]
-        floor = self.metric(primary, suite)["noise"] or 0
-        found = []
-        for case, by_variant in suite["cases"].items():
-            for reference in self.references():
-                ours = by_variant.get(reference, {})
-                if primary not in ours:
-                    continue
-                rivals = [(by_variant[v][primary], v)
-                          for v in self.peers(reference)
-                          if primary in by_variant.get(v, {})]
-                if not rivals:
-                    continue
-                value, who = (min(rivals) if better == "lower"
-                              else max(rivals))
-                theirs = by_variant[who]
-                if abs(ours[primary] - value) <= (
-                        self.metric(primary, suite)["abs_tol"] or 0):
-                    continue  # less than the metric resolves
-                worse = worse_by(ours[primary], value, better)
-                noise = max(self.threshold, floor,
-                            ours.get(primary + "_noise", 0))
-                if worse <= noise:
-                    continue
-                found.append((1 + worse, case, reference, who, ours, theirs,
-                              self.reasons(ours, theirs, primary, suite)))
-        return sorted(found, key=lambda g: g[0], reverse=True)
-
-    def reasons(self, ours, theirs, primary, suite=None):
-        reasons = []
-        for key in sorted(ours):
-            m = self.metric(key, suite)
-            if key == primary or m["explain"] is None or not m["better"]:
-                continue
-            a, b = ours.get(key), theirs.get(key)
-            if a is None or b is None:
-                continue
-            more = a - b if m["better"] == "lower" else b - a
-            if more > m["explain"] and worse_by(a, b, m["better"]) > 0.1:
-                reasons.append(f"{key} {fmt(a)} vs {fmt(b)}")
-        return reasons
+    def gaps(self):
+        """analysis.gaps of the run, at this reading's threshold."""
+        return analysis.gaps(self.history, 0, threshold=self.threshold)
 
 
 SECTIONS_ORDER = ["time", "cpu", "cache", "memory", "process", "other", "run"]
@@ -210,7 +166,7 @@ def render(document, threshold=None):
         lines.append("\n".join(summary) + "\n")
 
     if not single:
-        all_gaps = [(suite, gap) for suite in suites for gap in r.gaps(suite)]
+        all_gaps = r.gaps()
         lines.append(f"## Gaps: {len(all_gaps)} cases where the reference "
                      "is behind\n")
         lines.append(
@@ -222,11 +178,14 @@ def render(document, threshold=None):
             lines.append(table(
                 ["suite", "case", "reference", "value", "best other",
                  "value", "ratio", "where the reference spends more"],
-                [[suite["name"], f"`{case}`", ref, fmt(ours[suite['primary']]),
-                  who, fmt(theirs[suite["primary"]]), f"{ratio:.2f}",
-                  "; ".join(reasons) or "no counter stands out"]
-                 for suite, (ratio, case, ref, who, ours, theirs, reasons)
-                 in all_gaps], text=3))
+                [[g.suite.name, f"`{g.suite.cases[g.case]}`",
+                  r.history.label(g.ref), fmt(g.ours),
+                  r.history.label(g.who), fmt(g.theirs),
+                  "∞" if g.ratio == float("inf") else f"{g.ratio:.2f}",
+                  "; ".join(f"{k} {fmt(a)} vs {fmt(b)}"
+                            for k, a, b in g.counters)
+                  or "no counter stands out"]
+                 for g in all_gaps], text=3))
 
     for suite in suites:
         lines += suite_section(r, suite)

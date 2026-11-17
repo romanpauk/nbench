@@ -1,0 +1,360 @@
+"""The results of runs as every reader sees them: report.md, nbench diff,
+queries, the agent interface and the explorer (whose web/src/data/model.ts
+reads the same model, packed by report/dataset.py).
+
+    History   runs, oldest first, and their suites
+    Run       one nbench run: when, which commit, which machine
+    Entry     a variant in a run, with its dimensions (the run's machine,
+              branch, commit and tags; the variant's name, matrix cell and
+              own dims) and the entry it is compared with (its reference)
+    Suite     cases, named by parameters, and their results under entries
+    Metric    what a key is: label, unit, which way is better, its noise
+
+A case is identified by suite and name, an entry by run id and variant
+name; a series (what a trend follows) by suite, case, variant name and
+metric. A metric's definition is the latest run's that defines it, for
+every run: older runs are read by today's noise and tolerances."""
+
+import math
+import re
+
+SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"]
+# statistics of another metric, not metrics of their own
+STATISTIC = re.compile(r"_(median|worst|spread|noise)$")
+UNKNOWN = {"label": "", "unit": "", "better": None, "section": "other",
+           "noise": None, "abs_tol": 0, "explain": None}
+RUN_DIMS = ["machine", "branch", "commit"]
+
+
+class Run:
+    """One nbench run."""
+
+    def __init__(self, index, directory, document):
+        meta = document["meta"]
+        self.index = index
+        self.directory = directory
+        self.document = document
+        self.id = meta.get("id") or (directory.name if directory else
+                                     f"run{index}")
+        self.date = meta.get("date", "")
+        self.commit = meta.get("commit", "")
+        self.dirty = meta.get("dirty", False)
+        self.label = self.date + (f" {self.commit}{'+' if self.dirty else ''}"
+                                  if self.commit else "")
+        self.branch = meta.get("branch", "")
+        self.machine = meta.get("machine") or meta.get("cpu", "")
+        self.quick = meta.get("quick", False)
+        self.reference = meta.get("reference", "")
+        self.threshold = meta.get("threshold", 0.03)
+        self.repetitions = meta.get("repetitions")
+        self.tags = meta.get("tags", {})
+        self.order = meta.get("variant_order", list(meta.get("variants", {})))
+        self.meta = meta
+
+    def describe(self, href=""):
+        """The run as the explorer's data has it (web/src/data/schema.ts)."""
+        meta = self.meta
+        return {
+            "id": self.id, "label": self.label, "date": self.date,
+            "commit": self.commit, "dirty": self.dirty, "branch": self.branch,
+            "machine": self.machine, "cpu": meta.get("cpu", ""),
+            "kernel": meta.get("kernel", ""), "cpus": meta.get("cpus", ""),
+            "quick": self.quick, "filter": meta.get("filter", ""),
+            "tags": self.tags, "reference": self.reference,
+            "threshold": self.threshold, "repetitions": self.repetitions,
+            "min_time": meta.get("min_time"),
+            "serial": meta.get("serial", False), "href": href,
+            "variants": {n: {"artifact": v.get("artifact", ""),
+                             "sha256": v.get("sha256", "")[:12],
+                             "package": v.get("package", ""),
+                             "values": v.get("values", {})}
+                         for n, v in meta.get("variants", {}).items()},
+            "order": self.order}
+
+
+class Entry:
+    """A variant in a run."""
+
+    def __init__(self, index, run, name, dims, base, cell):
+        self.index = index
+        self.run = run          # the run's index
+        self.name = name
+        self.dims = dims
+        self.base = base        # the variant's name without its matrix cell
+        self.cell = cell        # its matrix cell: {"compiler": "g++"}
+        self.reference = None   # the entry it is compared with
+
+
+class Suite:
+    """A suite over every run it ran in: its cases (in the order first
+    seen) and each case's result under each entry."""
+
+    def __init__(self, name, history):
+        self.name = name
+        self.history = history
+        self.title = name
+        self.description = ""
+        self.kind = ""
+        self.primary = None
+        self.cases = []
+        self.params = []
+        self.groups = []
+        self.threads = []
+        self.definitions = {}
+        self.cells = {}          # (case index, entry) -> result
+        self.entries = []        # the entries of its results, in order
+        self._case_index = {}
+        self._has = set()
+        self._keys = None
+
+    def add_case(self, name):
+        c = self._case_index.get(name)
+        if c is None:
+            c = self._case_index[name] = len(self.cases)
+            self.cases.append(name)
+            self.params.append({})
+            self.groups.append("")
+            self.threads.append(1)
+        return c
+
+    def add_result(self, c, entry, result):
+        self.cells[(c, entry)] = result
+        self._keys = None
+        if entry not in self._has:
+            self._has.add(entry)
+            self.entries.append(entry)
+
+    def metric(self, key):
+        """What a key is in this suite: the suite's definition, else the
+        runs'."""
+        return (self.definitions.get(key) or self.history.metrics.get(key)
+                or dict(UNKNOWN, label=key))
+
+    @property
+    def keys(self):
+        """Every metric of its results, by section and definition."""
+        if self._keys is None:
+            self._keys = self._sorted_keys()
+        return self._keys
+
+    def _sorted_keys(self):
+        found = {k for result in self.cells.values() if "error" not in result
+                 for k, v in result.items() if k not in ("error", "reps")
+                 and number(v) is not None
+                 and not re.search(r"_(median|worst)$", k)}
+
+        def order(k):
+            section = self.metric(k)["section"]
+            return (SECTIONS.index(section) if section in SECTIONS else 99,
+                    self.metric(k).get("order", 0) or 0, k)
+        return sorted(found, key=order)
+
+    @property
+    def shown(self):
+        """The metrics a reader looks at: not bookkeeping, not statistics
+        of another."""
+        return [k for k in self.keys if self.metric(k)["section"] != "run"
+                and not STATISTIC.search(k)]
+
+    def index(self, name):
+        return self._case_index.get(name, -1)
+
+    def has(self, entry):
+        return entry in self._has
+
+    def result(self, c, entry):
+        return self.cells.get((c, entry))
+
+    def value(self, c, key, entry):
+        """A metric of a case under an entry; None for none (or an
+        error)."""
+        if entry is None or c < 0:
+            return None
+        result = self.cells.get((c, entry))
+        if not result or "error" in result:
+            return None
+        return number(result.get(key))
+
+    def reps(self, c, key, entry):
+        """Every repetition of a value; None when only the best was kept."""
+        if entry is None or c < 0:
+            return None
+        found = (self.cells.get((c, entry)) or {}).get("reps", {}).get(key)
+        return list(found) if found else None
+
+    def error(self, c, entry):
+        result = self.cells.get((c, entry))
+        return str(result["error"]) if result and "error" in result else None
+
+    def ran(self, c, entries):
+        """Whether the case has anything (a value or an error) under one of
+        the entries."""
+        shown = self.shown
+        return any(self.error(c, e) is not None or
+                   any(self.value(c, k, e) is not None for k in shown)
+                   for e in entries)
+
+    @property
+    def varying(self):
+        """The parameters that vary among the cases."""
+        seen = {}
+        for p in self.params:
+            for k, v in p.items():
+                seen.setdefault(k, set()).add(v)
+        return [k for k, v in seen.items() if len(v) > 1]
+
+
+def number(value):
+    """A finite number, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(value) else None
+
+
+class History:
+    """Runs, oldest first, with their entries and suites."""
+
+    def __init__(self):
+        self.runs = []
+        self.entries = []
+        self.by_run = []
+        self.metrics = {}
+        self.suites = []
+        self.disagreements = []
+        self.skipped = []
+        self._suite = {}
+
+    @classmethod
+    def of(cls, found):
+        """The history of (directory, document) pairs, oldest first; a
+        directory may be None (a document from elsewhere)."""
+        h = cls()
+        for directory, document in found:
+            h.add(directory, document)
+        return h
+
+    def add(self, directory, document):
+        run = Run(len(self.runs), directory, document)
+        self.runs.append(run)
+        self.by_run.append([])
+        self.metrics.update(document.get("metrics", {}))
+        meta = document["meta"]
+        index = {}
+        for name in run.order:
+            info = meta.get("variants", {}).get(name, {})
+            dims = {"machine": run.machine, "branch": run.branch,
+                    "commit": run.commit + ("+" if run.dirty else ""),
+                    **{k: str(v) for k, v in run.tags.items()},
+                    "variant": info.get("base", name),
+                    **{k: str(v) for k, v in info.get("cell", {}).items()},
+                    **{k: str(v) for k, v in info.get("dims", {}).items()}}
+            entry = Entry(len(self.entries), run.index, name, dims,
+                          info.get("base", name), info.get("cell", {}))
+            index[name] = entry.index
+            self.entries.append(entry)
+            self.by_run[run.index].append(entry.index)
+        for e in self.by_run[run.index]:
+            self.entries[e].reference = self._reference_of(run, e, index)
+        self.disagreements += [dict(d, run=run.index)
+                               for d in document.get("disagreements", [])]
+        self.skipped += [dict(k, run=run.index)
+                         for k in document.get("skipped", [])]
+        for raw in document.get("suites", []):
+            suite = self._suite.get(raw["name"])
+            if suite is None:
+                suite = self._suite[raw["name"]] = Suite(raw["name"], self)
+                self.suites.append(suite)
+            suite.title = raw.get("title") or raw["name"]
+            suite.description = raw.get("description") or ""
+            suite.kind = raw.get("kind") or ""
+            suite.primary = raw.get("primary")
+            suite.definitions.update(raw.get("metrics", {}))
+            for case, by_variant in raw.get("cases", {}).items():
+                c = suite.add_case(case)
+                suite.groups[c] = raw.get("groups", {}).get(case, "")
+                suite.threads[c] = raw.get("threads", {}).get(case, 1)
+                suite.params[c] = raw.get("params", {}).get(case, {})
+                for name, result in by_variant.items():
+                    if name in index:
+                        suite.add_result(c, index[name], result)
+        return run
+
+    def _reference_of(self, run, e, index):
+        """The reference of an entry: the run's reference, or the variant
+        of that name in the entry's own matrix cell."""
+        if run.reference in index:
+            return index[run.reference]
+        mine = self.entries[e]
+        return next((index[n] for n in run.order
+                     if self.entries[index[n]].base == run.reference
+                     and self.entries[index[n]].cell == mine.cell), None)
+
+    @property
+    def dims(self):
+        """Every dimension of the entries, the run's last."""
+        names = []
+        for e in self.entries:
+            names += [k for k in e.dims if k not in names]
+        return sorted(names, key=lambda k: (k in RUN_DIMS, RUN_DIMS.index(k)
+                                            if k in RUN_DIMS else 0))
+
+    @property
+    def run_dims(self):
+        """The dimensions of the run, not of the variant."""
+        tags = {k for run in self.runs for k in run.tags}
+        return [d for d in self.dims if d in RUN_DIMS or d in tags]
+
+    def suite(self, name):
+        return self._suite.get(name)
+
+    def label(self, entry):
+        return self.entries[entry].name
+
+    def entry_in(self, run, name):
+        """The entry of a variant's name in a run."""
+        return next((e for e in self.by_run[run]
+                     if self.entries[e].name == name), None)
+
+    def entries_of(self, suite, run):
+        """A suite's entries in a run."""
+        return [e for e in self.by_run[run] if suite.has(e)]
+
+    def reference(self, entry):
+        return self.entries[entry].reference
+
+    def references(self, run):
+        """The entries of a run that others are compared with."""
+        return [e for e in self.by_run[run] if self.reference(e) == e]
+
+    def peers(self, entry):
+        """The entries compared with a reference entry."""
+        return [e for e in self.by_run[self.entries[entry].run]
+                if e != entry and self.reference(e) == entry]
+
+    def dim(self, entry, d):
+        if d == "run":
+            return self.runs[self.entries[entry].run].label
+        return self.entries[entry].dims.get(d, "")
+
+    def previous(self, run):
+        """The run a run is compared with by default: the latest earlier one
+        on the same machine (and branch) that shares a suite, full runs
+        before quick."""
+        r = self.runs[run]
+        for p in range(run - 1, -1, -1):
+            q = self.runs[p]
+            if (q.machine != r.machine or (r.branch and q.branch and
+                                           q.branch != r.branch)
+                    or (q.quick and not r.quick)):
+                continue
+            if any(self.entries_of(s, p) and self.entries_of(s, run)
+                   for s in self.suites):
+                return p
+        return None
+
+    def latest(self, quick=True):
+        """The latest run (full ones only unless quick), else the latest."""
+        for run in reversed(self.runs):
+            if quick or not run.quick:
+                return run.index
+        return len(self.runs) - 1 if self.runs else None

@@ -47,6 +47,9 @@ export interface Entry {
   run: number;
   name: string;
   dims: Record<string, string>;
+  /** the entry it is compared with (nbench/model.py decides); absent in
+   *  data packed before it was given */
+  ref?: number | null;
 }
 
 export interface Blob {

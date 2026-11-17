@@ -1,9 +1,9 @@
 """report.md and report.html of a run, and the explorer of a reports
 directory."""
 
-import json
 from pathlib import Path
 
+from .. import store
 from . import explorer, markdown
 
 
@@ -16,7 +16,7 @@ def write(out, document, threshold=None):
 
 def load(path):
     """A results document from results.json or the report directory."""
-    path = Path(path)
-    if path.is_dir():
-        path = path / "results.json"
-    return json.loads(path.read_text())
+    document = store.load(path)
+    if document is None:
+        raise SystemExit(f"nbench: no results in {path}")
+    return document

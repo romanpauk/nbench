@@ -15,7 +15,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from nbench import cli, diff, parsers
+from nbench import analysis, cli, parsers
 from nbench.aggregate import aggregate, disagreements
 from nbench.derive import Expression, difference, steady_state
 from nbench.metrics import Metrics
@@ -175,10 +175,12 @@ class Gaps(unittest.TestCase):
                       "a": {"ns_per_op": 10}},
             "fine": {"ref": {"ns_per_op": 10}, "a": {"ns_per_op": 10.2}}}
         r = Reading(document(["ref", "a", "b"], cases, "ref"))
-        gaps = r.gaps(r.doc["suites"][0])
-        self.assertEqual([(g[1], g[3]) for g in gaps], [("slow", "a")])
-        self.assertAlmostEqual(gaps[0][0], 1.2)
-        self.assertEqual(gaps[0][6], ["instructions 30.0 vs 20.0"])
+        gaps = r.gaps()
+        h = r.history
+        self.assertEqual([(g.suite.cases[g.case], h.label(g.who))
+                          for g in gaps], [("slow", "a")])
+        self.assertAlmostEqual(gaps[0].ratio, 1.2)
+        self.assertEqual(gaps[0].counters, [("instructions", 30, 20)])
 
     def test_matrix_references(self):
         from nbench.report.markdown import Reading
@@ -340,10 +342,14 @@ class EndToEnd(unittest.TestCase):
         before = json.loads((self.dir / "r1" / "results.json").read_text())
         after = json.loads((self.dir / "r2" / "results.json").read_text())
         after["suites"][0]["cases"]["n3"]["one"]["work"] = 4
-        found = diff.changes(before, after)
-        self.assertEqual([(e[1], e[4], e[7]) for e in found],
-                         [("n3", "work", "worse")])
-        self.assertEqual(diff.pairs(before, after, [("one", "two")]),
+        from nbench.query import of_documents
+        q = of_documents([(None, before), (None, after)])
+        found = q.changes(1, 0)["items"]
+        self.assertEqual([(x["case"], x["metric"], x["verdict"])
+                          for x in found], [("n3", "work", "worse")])
+        h = q.h
+        self.assertEqual([(h.label(a), h.label(b)) for a, b in
+                          analysis.pairs(h, 0, 1, [("one", "two")])],
                          [("one", "two")])
 
         # both runs on one page, merged into a reports directory
@@ -378,6 +384,39 @@ class EndToEnd(unittest.TestCase):
                                         reps["offsets"][n3 * 4 + 1]], [3, 3])
         compile_ = next(s for s in data["suites"] if s["name"] == "compile")
         self.assertNotIn("object/code_median", compile_["keys"])
+        # every entry names its reference
+        self.assertEqual([e["ref"] for e in data["entries"]], [0, 0, 2, 2])
+
+        # the same runs answered as JSON: what the agent interface gives
+        def ask(*args):
+            code, out, err = self.nbench("query", *args, "--dir",
+                                         str(reports), "--json")
+            return code, json.loads(out)
+        code, runs = ask("runs")
+        self.assertEqual(code, 0)
+        self.assertEqual([r["machine"] for r in runs["runs"]][0], "other")
+        self.assertEqual(runs["runs"][0]["variants"], ["one", "two"])
+        code, answer = ask("changes", "--against", "-2")
+        self.assertEqual(answer["summary"]["worse"], 0)
+        self.assertTrue(answer["view"].endswith(
+            f"#run={runs['runs'][0]['id']}&vs={runs['runs'][1]['id']}"))
+        code, answer = ask("case", "-s", "work", "-c", "n3")
+        self.assertEqual(answer["variants"],
+                         [{"name": "one", "reference": "one"},
+                          {"name": "two", "reference": "one"}])
+        work_metric = next(m for m in answer["metrics"]
+                           if m["metric"] == "work")
+        self.assertEqual(work_metric["values"]["two"]["ratio"], 2)
+        self.assertEqual(work_metric["values"]["one"]["reps"], [3, 3])
+        code, answer = ask("trend", "-s", "work", "-c", "n3", "-m", "work",
+                           "--quick")
+        self.assertEqual([p["value"] for p in answer["points"]], [3, 3])
+        code, answer = ask("compare", "-s", "work", "-m", "work",
+                           "--dim", "variant")
+        self.assertEqual(answer["base"], "one")
+        code, answer = ask("case", "-s", "work", "-c", "nope")
+        self.assertEqual(code, 2)
+        self.assertIn("no case 'nope' in work", answer["error"])
 
     def test_verify_and_variants(self):
         code, out, err = self.nbench("list", "-C", str(self.config),
@@ -393,6 +432,68 @@ class EndToEnd(unittest.TestCase):
             doc = json.loads((self.dir / "r" / "results.json").read_text())
             self.assertEqual(doc["suites"][0]["cases"]["hash"]["one"],
                              {"error": "not ok"})
+
+
+def two_runs(before, after, **meta):
+    """A history of two runs of one suite (cases: {case: {variant:
+    result}}), the second on the same machine."""
+    from nbench.model import History
+    docs = []
+    for i, cases in enumerate((before, after)):
+        names = list(dict.fromkeys(n for c in cases.values() for n in c))
+        doc = document(names, cases, names[0])
+        doc["meta"].update({"id": f"r{i}", "machine": "box",
+                            "date": f"2026-01-0{i + 1}", **meta})
+        docs.append((None, doc))
+    return History.of(docs)
+
+
+class Analysis(unittest.TestCase):
+    def test_changes_past_noise_from_zero_and_failures(self):
+        from nbench.query import Query
+        h = two_runs({"a": {"x": {"ns_per_op": 10, "instructions": 0}},
+                      "b": {"x": {"ns_per_op": 10}},
+                      "c": {"x": {"ns_per_op": 10}}},
+                     {"a": {"x": {"ns_per_op": 10.1, "instructions": 5}},
+                      "b": {"x": {"ns_per_op": 13}},
+                      "c": {"x": {"error": "crashed"}}})
+        found = analysis.changes(h, 1, 0)
+        got = [(h.runs[0].document["suites"][0]["name"],
+                x.suite.cases[x.case], x.key, x.verdict) for x in found]
+        # within 3% is no change; from 0 is; a new failure is worse
+        self.assertEqual(sorted(got), sorted([
+            ("s", "a", "instructions", "worse"),
+            ("s", "b", "ns_per_op", "worse"),
+            ("s", "c", "error", "worse")]))
+        q = Query(h)
+        self.assertEqual(q.run("previous", relative_to=1), 0)
+        self.assertEqual(q.run("latest"), 1)
+        self.assertEqual(q.run("-2"), 0)
+        self.assertEqual(q.run("r0"), 0)
+        self.assertEqual(q.run("machine:box"), 1)
+        with self.assertRaises(Exception):
+            q.run("r9")
+
+    def test_explain_the_host_and_the_code(self):
+        from nbench.query import Query
+        before = {"ns_per_op": 10, "instructions": 100, "cycles": 40}
+        h = two_runs({"host": {"v": before}, "code": {"v": before}},
+                     {"host": {"v": dict(before, ns_per_op=13)},
+                      "code": {"v": dict(before, ns_per_op=13,
+                                         instructions=130, cycles=52)}})
+        q = Query(h)
+        host = q.explain("s", "host", run="latest")
+        code = q.explain("s", "code", run="latest")
+        self.assertEqual((host["cause"], code["cause"]), ("host", "code"))
+        self.assertTrue(code["past_noise"] and code["real"])
+        self.assertIn("nbench ab -s s -c 'code'", code["confirm"])
+
+    def test_band_steps(self):
+        b = analysis.band([10, 10.1, 9.9, 10, 13, 13.1], [None] * 6, 0.03, 0,
+                          "lower")
+        self.assertEqual([(s["at"], s["dir"], s["worse"]) for s in b.steps],
+                         [(4, "up", True), (5, "up", True)])
+        self.assertIsNone(b.lo[0])
 
 
 class Worktree(unittest.TestCase):

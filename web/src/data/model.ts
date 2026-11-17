@@ -133,6 +133,7 @@ export class Model {
   /** The reference of an entry: its run's reference, in the entry's matrix cell. */
   reference(entry: number): number | null {
     const en = this.entries[entry], run = this.runs[en.run];
+    if (en.ref !== undefined) return en.ref;
     const exact = this.entryIn(en.run, run.reference);
     if (exact !== null) return exact;
     return this.entryIn(en.run, run.reference + en.name.slice((en.dims.variant || "").length));

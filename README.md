@@ -12,7 +12,8 @@ a different runner of the same programs, or a compiler.
 Two parts:
 
 - `nbench` (Python 3.10+, standard library only): the runner, `nbench run`,
-  `ab`, `list`, `report` and `diff`.
+  `ab`, `list`, `report`, `diff`, and `query`: answers from the results, as text
+  or JSON, for people, scripts and agents.
 - `include/nbench/bench.hpp` (C++17, header-only): a harness for cases, with no
   heap, exceptions, RTTI or C++ library code out of line. nbench also runs
   Google Benchmark programs, shell commands, and Python functions.
@@ -27,6 +28,8 @@ nbench ab -v old=/tmp/old.so -v new=build/libx.so -c 'case/a;case/b' -r 5
 nbench diff build/nbench/reports/latest build/nbench/reports/2026-11-16-1200-abc1234
 nbench run --machine zen5 --tag governor=performance
 nbench import ../ci-artifacts/reports      # runs of other machines, on one page
+nbench query changes                # what moved past its noise since the previous run
+nbench query explain -s alloc -c 'larson/threads:4' --json
 ```
 
 ## A config
@@ -207,6 +210,26 @@ explorer.
 each metric's noise since then; `--fail-on error|regression` sets the exit status
 for CI. `nbench diff A B [--pair OLD=NEW]` does the same for two reports.
 
+### Questions
+
+`nbench query WHAT` answers from the runs of the reports directory, as text or
+`--json`: the same records an agent gets.
+
+| WHAT | answers |
+|---|---|
+| `runs` | what has been measured: each run's id, date, commit, branch, machine, tags, variants, suites |
+| `changes` | what moved past its noise from `--against` (default: the previous run on the machine) to `--run`: worse, better, or changed (no better way), and cases that newly failed |
+| `gaps` | where a reference is behind the best variant compared with it, with the counters where it spends more |
+| `case -s S -c C` | every metric of a case under every variant, against the reference, with repetitions and what stands out |
+| `trend -s S -c C [-m M]` | a metric of a case over the runs, each with the range of its repetitions and the noise band of the runs before; steps out of it marked |
+| `compare -s S [--dim D]` | a metric along a dimension against a baseline value, the others held equal |
+| `explain -s S -c C` | why a metric moved: past its noise and its repetitions' spread or not; the code (instructions), layout or memory (cycles), or the host; and the `nbench ab` command that confirms it |
+
+A run is named the same way everywhere: `latest`, `latest-full`, `previous`,
+`-1`, `-2`... from the latest, an id or commit prefix, or `branch:NAME`,
+`machine:NAME`. Every answer has `view`, the explorer page showing it, and lists
+are limited (`--limit`, `--offset`) with their total.
+
 ## The harness
 
 ```cpp
@@ -301,6 +324,22 @@ python3 -m unittest discover -s tests -t .
 strict warnings, checks its undefined symbols and counts its allocations;
 `python` runs the runner end to end on commands, a Python suite and the example,
 and checks the results packed in its pages.
+
+## Inside
+
+One reading of results, several front ends:
+
+| module | |
+|---|---|
+| `store.py` | the reports directory: finding, loading (and upgrading) and importing runs |
+| `model.py` | the runs as one model: runs, entries (a variant in a run, with its dimensions and reference), suites of cases, metric definitions |
+| `analysis.py` | what is computed from it: noise, changes, gaps, explanations, noise bands, comparisons |
+| `query.py` | the questions, answered as plain records; naming runs, `view` links |
+| `cli.py`, `present.py` | `nbench query`, `diff`, `run --baseline` as text or JSON |
+| `report/` | report.md, and the explorer's data: the model packed (`dataset.py`) |
+| `web/` | the explorer: `src/data/model.ts` reads the packed model, `src/analysis` holds the page's copy of the analysis' rules |
+
+A metric's definition is the latest run's that defines it, for every run.
 
 ## The explorer's source
 
