@@ -185,6 +185,19 @@ with `min_events=10`. A definition of a key defined already changes only what
 it gives: `Metric("minor_faults", min_events=100)` keeps the rest (one of
 another unit keeps neither `abs_tol` nor `explain`, which are in the unit).
 
+The unit is the one the values are recorded in; they are shown in one of
+their size. Bytes (`B`, `KiB`.., or `kB`..) go up to TiB, times (`ns`, `us`,
+`ms`, `s`) from ns to s, and every other unit, or none, counts with k, M, G,
+T (`/op` becomes `M/op`, `M guest instructions/s` can become
+`G guest instructions/s`); whatever follows a `/` or a space is kept
+(`ns/op`). Numbers shown side by side share one scale: a column, a chart, a
+metric's row, the rows of one metric in a list. It puts their median between
+1 and 1000 and gives every number the decimals that show the median to three
+digits, so `1,206 MiB` sits beside `793 MiB`, not beside `1.18 GiB`. The page,
+the Markdown report and the terminal answers write numbers alike
+(`nbench/scale.py`); the JSON and the agent interface keep them raw, in the
+recorded unit.
+
 A metric renamed is `Config(renamed={"faults": "minor_faults"})`: every run,
 older ones too, is read by the new name, so its trend goes on. Runs record
 the renames, and the latest run's apply to every run, so readers without the

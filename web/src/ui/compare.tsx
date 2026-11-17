@@ -5,6 +5,7 @@ import { navigate } from "../state/route";
 import type { View } from "../state/view";
 import { openCase } from "./overview";
 import type { ComponentChildren } from "preact";
+import { scaleOf } from "./format";
 import { Commit, Num, Panel, RunLabel, Seg, Select, SortHead, sortRows, Unit, useSort } from "./parts";
 
 const MODES: [CompareMode, string][] = [["base", "As measured"], ["norm", "Each relative to its run's reference"]];
@@ -35,13 +36,14 @@ function ByParameter({ v, param }: { v: View; param: string }) {
     if (cells.some(x => x !== null)) out.push({ rest, e, c: byValue.get(base) ?? [...byValue.values()][0], cells, ratios: cells.map(x => ratio(x, b)) });
   }
   const sort = useSort(`${s.name}\u0000${k}\u0000${param}\u0000${base}`);
+  const sc = scaleOf(def.unit, out.flatMap(o => o.cells));
   const sorted = sortRows(out, sort[0], (o, col) => col === -1 ? `${o.rest} ${m.label(o.e)}` : values[col] === base ? o.cells[col] : o.ratios[col]);
   return (
     <>
       <div class="controls">
         <Select label="Baseline" id="base" value={base} options={values.map(x => [x, x])} onChange={x => navigate({ base: x })} />
       </div>
-      <p class="note">{def.label} in <RunLabel run={m.runs[run]} />. Each column is one {param}, {param}={base} the baseline; each row is a variant on the cases that differ only in {param}. Click a row for the case.</p>
+      <p class="note">{def.label}<Unit unit={sc.unit} /> in <RunLabel run={m.runs[run]} />. Each column is one {param}, {param}={base} the baseline; each row is a variant on the cases that differ only in {param}. Click a row for the case.</p>
       {out.length ? (
         <div class="scroll"><table class="metrics" style={tableWidth(out.map(o => `${o.rest} · ${m.label(o.e)}`), values.length)}>
           <Columns labels={out.map(o => `${o.rest} · ${m.label(o.e)}`)} count={values.length} />
@@ -50,12 +52,12 @@ function ByParameter({ v, param }: { v: View; param: string }) {
           ))}</tr></thead>
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({out.length} rows)</span></td>{values.map((x, i) => (
-              <Num key={x} value={gmean(out.map(o => o.cells[i]))} ratio={x === base ? undefined : gmean(out.map(o => o.ratios[i]))} isBase={x === base} better={def.better} tol={tol} />
+              <Num key={x} value={gmean(out.map(o => o.cells[i]))} ratio={x === base ? undefined : gmean(out.map(o => o.ratios[i]))} isBase={x === base} better={def.better} tol={tol} scale={sc} />
             ))}</tr>
             {sorted.slice(0, 600).map((o, i) => (
               <tr key={i} class="click" onClick={() => openCase(s, s.cases[o.c])}>
                 <td>{o.rest || s.title} <span class="muted">· {m.label(o.e)}</span></td>
-                {o.cells.map((x, j) => <Num key={j} value={x} ratio={values[j] === base ? undefined : o.ratios[j]} isBase={values[j] === base} better={def.better} tol={tol} />)}
+                {o.cells.map((x, j) => <Num key={j} value={x} ratio={values[j] === base ? undefined : o.ratios[j]} isBase={values[j] === base} better={def.better} tol={tol} scale={sc} />)}
               </tr>
             ))}
           </tbody>
@@ -77,7 +79,7 @@ export function Compare({ v }: { v: View }) {
   const head = (
     <div class="controls">
       <Select label="Suite" id="csuite" value={s.name} options={m.suites.map(x => [x.name, x.title])} onChange={x => navigate({ suite: x, case: "", dim: "", base: "", held: "" })} />
-      <Select label="Metric" id="metric" value={k} options={s.shown.map(x => [x, `${s.metric(x).label}${s.metric(x).unit ? ` (${s.metric(x).unit})` : ""}`])} onChange={x => navigate({ metric: x })} />
+      <Select label="Metric" id="metric" value={k} options={s.shown.map(x => [x, s.metric(x).label])} onChange={x => navigate({ metric: x })} />
       {dims.length ? <Select label="Columns by" id="dim" value={dims.includes(r.dim) ? r.dim : dims[0]} options={dims.map(d => [d, d])} onChange={x => navigate({ dim: x, base: "", held: "" })} /> : null}
     </div>
   );
@@ -92,11 +94,13 @@ export function Compare({ v }: { v: View }) {
   const rows = sortRows(p.rows, sort[0], (row, col) => col === -1 ? `${s.cases[row.c]} ${row.group}`
     : p.values[col] === p.base ? row.cells[col]?.value ?? null : row.cells[col]?.ratio ?? null);
   const several = p.runs > 1 || p.machines > 1;
+  const norm = several && r.cmode === "norm";
+  const sc = scaleOf(def.unit, p.rows.flatMap(row => row.cells.map(x => x?.value ?? null)));
   const heldText = held.size ? ` with the same ${[...held].join(", ")}` : "";
   const warn = p.machines > 1 && r.cmode === "base" ? `The values come from ${p.machines} machines: times compare only each against its run's reference first; counts compare as long as the binaries are the same.`
     : p.runs > 1 && r.cmode === "base" ? `The values come from ${p.runs} runs: times drift between sessions, so compare them each against its run's reference first; counts and sizes compare as they are.` : "";
   return (
-    <Panel title={`${def.label} by ${dim}`}>
+    <Panel title={<>{def.label}<Unit unit={sc.unit} /> by {dim}</>}>
       {head}
       <div class="controls">
         <Select label="Baseline" id="base" value={p.base} options={p.values.map(x => [x, x])} onChange={x => navigate({ base: x })} />
@@ -105,7 +109,7 @@ export function Compare({ v }: { v: View }) {
       {others.length ? <div class="controls"><span class="lab" title="What is the same across a row: a row compares only results that differ in the columns' dimension">Same in a row</span><div class="chips">{others.map(d => (
         <button key={d} class="chip" aria-pressed={held.has(d)} onClick={() => toggle(d)}>{d}</button>
       ))}</div></div> : null}
-      <p class="note">{def.label}<Unit unit={def.unit} />. Each column is one {dim}, {p.base} the baseline (1×); each row is a case{heldText}, so across a row only the {dim} differs; each value is the latest run's{several && r.cmode === "norm" ? ", first divided by its run's reference variant (which cancels the drift between runs and machines)" : ""}. Click a row for the case.</p>
+      <p class="note">Each column is one {dim}, {p.base} the baseline (1×); each row is a case{heldText}, so across a row only the {dim} differs; each value is the latest run's{norm ? ", first divided by its run's reference variant (which cancels the drift between runs and machines)" : ""}. Click a row for the case.</p>
       {warn ? <p class="warn">{warn}</p> : null}
       {p.rows.length ? (
         <div class="scroll"><table class="metrics" style={tableWidth(p.rows.map(row => `${s.cases[row.c]} · ${row.group}`), p.values.length)}>
@@ -116,13 +120,13 @@ export function Compare({ v }: { v: View }) {
           <tbody>
             <tr class="gm"><td>geometric mean <span class="muted">({p.rows.length} rows)</span></td>{p.values.map((x, i) => (
               <Num key={x} value={gmean(p.rows.map(row => row.cells[i]?.value ?? null))} ratio={x === p.base ? undefined : gmean(p.rows.map(row => row.cells[i]?.ratio ?? null))}
-                isBase={x === p.base} better={def.better} tol={tol} />
+                isBase={x === p.base} better={def.better} tol={tol} scale={sc} />
             ))}</tr>
             {rows.slice(0, 600).map((row, i) => (
               <tr key={i} class="click" onClick={() => openCase(s, s.cases[row.c])}>
                 <td class="name" title={s.cases[row.c]}>{s.cases[row.c]}{row.group ? <span class="muted"> · {row.group}</span> : null}</td>
                 {row.cells.map((x, j) => !x ? <td key={j} class="num muted">–</td>
-                  : <Num key={j} value={x.value} ratio={p.values[j] === p.base ? undefined : x.ratio} isBase={p.values[j] === p.base} better={def.better} tol={tol}
+                  : <Num key={j} value={x.value} ratio={p.values[j] === p.base ? undefined : x.ratio} isBase={p.values[j] === p.base} better={def.better} tol={tol} scale={sc}
                       title={`${m.runs[m.entries[x.entry].run].label} · ${m.label(x.entry)}`} />)}
               </tr>
             ))}

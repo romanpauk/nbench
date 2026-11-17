@@ -2,7 +2,18 @@ import * as Plot from "@observablehq/plot";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Band } from "../analysis/noise";
 import { median } from "../analysis/stats";
-import { sig } from "./format";
+import { num, scaleOf, sig, tick, withUnit, type Scale } from "./format";
+
+/** A chart's numbers: ratios with ×, else on the scale of all it draws. */
+function numbers(series: Series[], rel: boolean | undefined, unit: string | undefined) {
+  const sc: Scale | null = rel ? null : scaleOf(unit ?? "", series.flatMap(s => [...s.points, ...(s.ranges ?? []).flatMap(r => r ?? [])]), 4);
+  return {
+    // the axis in the scale's unit, so its ticks are round in it
+    y: { label: sc ? sc.unit || null : null, transform: (v: number) => v / (sc?.factor ?? 1), tickFormat: (v: number) => tick(v) + (sc ? "" : "×") },
+    text: (v: number | null) => (sc ? withUnit(v, sc) : v === null ? "–" : sig(v, 4) + "×"),
+    plain: (v: number) => (sc ? num(v, sc) : sig(v)),
+  };
+}
 
 export interface Series {
   key: string;
@@ -82,17 +93,18 @@ export function TrendChart(props: {
         }
       }
     }
+    const fmt = numbers(props.series, props.rel, props.unit);
     const tipRows = props.labels.map((_, j) => ({ x: j, y: props.series.map(s => s.points[j]).find(v => v !== null) ?? NaN, j }));
     marks.push(Plot.tip(tipRows, Plot.pointerX({ x: "x", y: "y", title: d => props.tip(d.j) + "\n" + props.series.map(s => {
       const r = s.ranges?.[d.j];
-      return `${s.key}: ${sig(s.points[d.j], 4)}${props.rel && s.points[d.j] !== null ? "×" : ""}${r ? ` (${sig(r[0])}–${sig(r[1])})` : ""}`;
+      return `${s.key}: ${fmt.text(s.points[d.j])}${r ? ` (${fmt.plain(r[0])}–${fmt.plain(r[1])})` : ""}`;
     }).join("\n") })));
     const every = Math.max(1, Math.ceil(props.labels.length / Math.max(2, Math.floor(width / 96))));
     const ticks = props.labels.map((_, j) => j).filter(j => j % every === 0 || j === props.labels.length - 1);
     const plot = Plot.plot({
       width, height: 270, marginLeft: 64, marginRight: 20, marginTop: 16, style: STYLE,
       x: { domain: [-0.5, props.labels.length - 0.5], ticks, tickFormat: (j: number) => props.labels[j] ?? "", label: null },
-      y: { grid: true, label: props.unit || null, zero: false, tickFormat: (v: number) => sig(v) + (props.rel ? "×" : "") },
+      y: { grid: true, zero: false, ...fmt.y },
       marks,
     });
     el.replaceChildren(plot);
@@ -110,7 +122,7 @@ export function TrendChart(props: {
     };
     el.addEventListener("click", onClick, { capture: true });
     return () => el.removeEventListener("click", onClick, { capture: true });
-  }, [width, props.labels, props.series, props.band, props.focus, props.picked, props.rel]);
+  }, [width, props.labels, props.series, props.band, props.focus, props.picked, props.rel, props.unit]);
   return (
     <div>
       <Legend series={props.series} />
@@ -127,18 +139,19 @@ export function CurveChart(props: { values: string[]; series: Series[]; rel?: bo
     const el = ref.current;
     if (!el || !width) return;
     const marks: Plot.Markish[] = [Plot.ruleY(props.rel ? [1] : [], { stroke: "var(--line)" })];
+    const fmt = numbers(props.series, props.rel, props.unit);
     for (const s of props.series) {
       const rows = s.points.map((y, j) => ({ x: props.values[j], y: y ?? NaN }));
       marks.push(Plot.line(rows, { x: "x", y: "y", stroke: s.color, strokeWidth: 2 }));
-      marks.push(Plot.dot(rows.filter(d => !Number.isNaN(d.y)), { x: "x", y: "y", fill: s.color, r: 4, stroke: "var(--surface)", strokeWidth: 2, tip: true, title: d => `${s.key}\n${props.param}=${d.x}: ${sig(d.y, 4)}${props.rel ? "×" : ""}` }));
+      marks.push(Plot.dot(rows.filter(d => !Number.isNaN(d.y)), { x: "x", y: "y", fill: s.color, r: 4, stroke: "var(--surface)", strokeWidth: 2, tip: true, title: d => `${s.key}\n${props.param}=${d.x}: ${fmt.text(d.y)}` }));
     }
     el.replaceChildren(Plot.plot({
       width, height: 240, marginLeft: 64, marginRight: 20, marginTop: 16, style: STYLE,
       x: { type: "point", domain: props.values, label: props.param, labelAnchor: "right" },
-      y: { grid: true, label: props.unit || null, zero: false, tickFormat: (v: number) => sig(v) + (props.rel ? "×" : "") },
+      y: { grid: true, zero: false, ...fmt.y },
       marks,
     }));
-  }, [width, props.values, props.series, props.rel]);
+  }, [width, props.values, props.series, props.rel, props.unit]);
   return (
     <div>
       <Legend series={props.series} />

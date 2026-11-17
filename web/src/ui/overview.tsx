@@ -4,6 +4,18 @@ import { gmean, ratio } from "../analysis/stats";
 import type { Suite } from "../data/model";
 import { navigate } from "../state/route";
 import type { View } from "../state/view";
+import { scaleOf, type Scale } from "./format";
+
+/** The scale of the rows of one kind (one metric) among those shown: a
+ *  metric's numbers compare down the table. */
+const scales = new WeakMap<object, Map<string, Scale>>();
+function scaleBy<T>(rows: T[], kind: (x: T) => string, values: (x: T) => (number | null)[], unit: string, of: string): Scale {
+  let byKind = scales.get(rows);
+  if (!byKind) scales.set(rows, byKind = new Map());
+  let sc = byKind.get(of);
+  if (!sc) byKind.set(of, sc = scaleOf(unit, rows.filter(x => kind(x) === of).flatMap(values)));
+  return sc;
+}
 import { FlagMarks, Icon, Num, paged, Pager, Panel, RunLabel, Seg, Select } from "./parts";
 
 export const openCase = (s: Suite, name: string) => navigate({ tab: "cases", suite: s.name, case: name, point: "" });
@@ -67,12 +79,13 @@ function Gaps({ v }: { v: View }) {
       {gaps.length ? (
         <div class="scroll"><table>
           <thead><tr><th>case</th><th>suite</th><th>best other</th><th>value</th><th>reference</th><th>value</th><th class="plain">where the reference spends more</th></tr></thead>
-          <tbody>{paged(gaps, r.gapPage).map((g, i) => {
+          <tbody>{paged(gaps, r.gapPage).map((g, i, page) => {
             const s = m.suite(g.suite)!, def = s.primary ? s.metric(s.primary) : null;
+            const sc = scaleBy(page, x => x.suite, x => [x.theirs, x.ours], def?.unit ?? "", g.suite);
             return (
               <tr key={i}><td class="name"><CaseLink s={s} name={g.case} /></td><td>{s.title}</td>
-                <td>{m.label(g.who)}</td><Num value={g.theirs} isBase better={def?.better ?? null} />
-                <td>{m.label(g.ref)}</td><Num value={g.ours} base={g.theirs} better={def?.better ?? null} tol={0} />
+                <td>{m.label(g.who)}</td><Num value={g.theirs} isBase better={def?.better ?? null} scale={sc} unit />
+                <td>{m.label(g.ref)}</td><Num value={g.ours} base={g.theirs} better={def?.better ?? null} tol={0} scale={sc} unit />
                 <td class="text">{g.reasons.join("; ") || "no counter stands out"}</td></tr>
             );
           })}</tbody>
@@ -107,12 +120,13 @@ function Changes({ v }: { v: View }) {
       {shown.length ? (
         <div class="scroll"><table>
           <thead><tr><th>case</th><th>variant</th><th class="plain">metric</th><th>was</th><th>now</th></tr></thead>
-          <tbody>{paged(shown, r.chPage).map((x, i) => {
-            const def = x.suite.metric(x.key);
+          <tbody>{paged(shown, r.chPage).map((x, i, page) => {
+            const def = x.suite.metric(x.key), kind = (y: Change) => `${y.suite.metric(y.key).label}\u0000${y.suite.metric(y.key).unit}`;
+            const sc = scaleBy(page, kind, y => [y.was, y.now], def.unit, kind(x));
             return (
               <tr key={i}><td class="name"><CaseLink s={x.suite} name={x.suite.cases[x.c]} text={`${x.suite.name} · ${x.suite.cases[x.c]}`} /></td>
-                <td>{m.label(x.entry)}</td><td class="text">{def.label}<span class="muted"> {def.unit}</span></td>
-                <Num value={x.was} isBase pct better={def.better} /><Num value={x.now} base={x.was} pct better={def.better} tol={0} /></tr>
+                <td>{m.label(x.entry)}</td><td class="text">{def.label}<span class="muted"> {sc.unit}</span></td>
+                <Num value={x.was} isBase pct better={def.better} scale={sc} /><Num value={x.now} base={x.was} pct better={def.better} tol={0} scale={sc} /></tr>
             );
           })}</tbody>
         </table></div>

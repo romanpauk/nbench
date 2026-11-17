@@ -2,7 +2,7 @@
 JSON and the agent interface give, for a person to read."""
 
 from .analysis import pct
-from .report.markdown import fmt
+from .scale import scale
 
 
 def unit(x):
@@ -20,10 +20,11 @@ def change_line(x):
             f"  {x['verdict']:7} {x['suite']}/{x['case']} [{names}] error: {x['now']}"
         )
     moved = f" ({pct(x['change'])})" if x["change"] is not None else ""
+    s = scale(x["unit"], [x["was"], x["now"]])
     return (
         f"  {x['verdict']:7} {x['suite']}/{x['case']} [{names}] "
-        f"{x['metric']}: {fmt(x['was'])} -> {fmt(x['now'])}"
-        f"{unit(x['unit'])}{moved}"
+        f"{x['metric']}: {s.text(x['was'])} -> {s.text(x['now'])}"
+        f"{unit(s.unit)}{moved}"
     )
 
 
@@ -69,18 +70,23 @@ def changes(a):
     return lines + more(a, len(a["items"])) + [a["view"]]
 
 
+def counter(c):
+    s = scale(c.get("unit", ""), [c["reference"], c["other"]])
+    return (
+        f"{c['metric']} {s.text(c['reference'])} vs {s.text(c['other'])}{unit(s.unit)}"
+    )
+
+
 def gaps(a):
     lines = [f"{run_name(a, a['run'])}: {a['total']} gaps"]
     for g in a["items"]:
         ratio = "∞" if g["ratio"] is None else f"{g['ratio']:.2f}x"
-        why = "; ".join(
-            f"{c['metric']} {fmt(c['reference'])} vs {fmt(c['other'])}"
-            for c in g["counters"]
-        )
+        why = "; ".join(counter(c) for c in g["counters"])
+        s = scale(g["unit"], [g["value"], g["other_value"]])
         lines.append(
             f"  {ratio:>7}  {g['suite']}/{g['case']}: "
-            f"{g['reference']} {fmt(g['value'])} vs {g['best_other']} "
-            f"{fmt(g['other_value'])}{unit(g['unit'])}" + (f"  ({why})" if why else "")
+            f"{g['reference']} {s.text(g['value'])} vs {g['best_other']} "
+            f"{s.text(g['other_value'])}{unit(s.unit)}" + (f"  ({why})" if why else "")
         )
     return lines + more(a, len(a["items"])) + [a["view"]]
 
@@ -96,9 +102,19 @@ def case(a):
     lines += [
         f"  {v['name']}: error: {v['error']}" for v in a["variants"] if "error" in v
     ]
-    width = max([len(m["label"]) + len(unit(m["unit"])) for m in a["metrics"]] + [6])
+    scales = [
+        scale(m["unit"], [v["value"] for v in m["values"].values() if v])
+        for m in a["metrics"]
+    ]
+    width = max(
+        [
+            len(m["label"]) + len(unit(s.unit))
+            for m, s in zip(a["metrics"], scales, strict=True)
+        ]
+        + [6]
+    )
     lines.append("  " + " " * width + "".join(f"{n:>22}" for n in names))
-    for m in a["metrics"]:
+    for m, s in zip(a["metrics"], scales, strict=True):
         cells = []
         for n in names:
             v = m["values"].get(n)
@@ -112,20 +128,26 @@ def case(a):
                 if "ratio" in v
                 else ""
             )
-            cells.append(f"{fmt(v['value']) + r:>22}")
-        lines.append(f"  {(m['label'] + unit(m['unit'])):<{width}}" + "".join(cells))
+            cells.append(f"{s.text(v['value']) + r:>22}")
+        lines.append(f"  {(m['label'] + unit(s.unit)):<{width}}" + "".join(cells))
     return [*lines, a["view"]]
 
 
 def trend(a):
+    s = scale(
+        a["unit"],
+        [p[k] for p in a["points"] for k in ("value", "low", "high") if k in p]
+        + [b for p in a["points"] if p["band"] for b in p["band"]],
+    )
+    text = s.text
     lines = [
-        f"{a['suite']}/{a['case']} {a['label']}{unit(a['unit'])} of "
+        f"{a['suite']}/{a['case']} {a['label']}{unit(s.unit)} of "
         f"{a['variant']} over {len(a['points'])} runs (noise "
         f"{pct(a['noise'], False)}, {a['steps']} steps)"
     ]
     for p in a["points"]:
-        band = f"  band {fmt(p['band'][0])}..{fmt(p['band'][1])}" if p["band"] else ""
-        reps = f"  reps {fmt(p['low'])}..{fmt(p['high'])}" if "low" in p else ""
+        band = f"  band {text(p['band'][0])}..{text(p['band'][1])}" if p["band"] else ""
+        reps = f"  reps {text(p['low'])}..{text(p['high'])}" if "low" in p else ""
         step = (
             (
                 f"  STEP {p['step']}"
@@ -143,15 +165,19 @@ def trend(a):
         r = a["runs"][p["run"]]
         lines.append(
             f"  {r['date']} {r['commit']:<9} {r['machine'][:12]:<12}"
-            f" {fmt(p['value']):>10}"
+            f" {text(p['value']):>10}"
             f"{reps}{band}{step}"
         )
     return [*lines, a["view"]]
 
 
 def compare(a):
+    s = scale(
+        a["unit"],
+        [c["value"] for row in a["rows"] for c in row["cells"].values() if c],
+    )
     lines = [
-        f"{a['suite']} {a['label']}{unit(a['unit'])} by {a['dim']} "
+        f"{a['suite']} {a['label']}{unit(s.unit)} by {a['dim']} "
         f"against {a['base']}"
         + (f", holding {', '.join(a['held'])} equal" if a["held"] else "")
         + (" (each against its run's reference first)" if a["mode"] == "norm" else "")
@@ -175,7 +201,7 @@ def compare(a):
             if not cell:
                 cells.append(f"{'–':>14}")
             elif cell.get("base"):
-                cells.append(f"{fmt(cell['value']):>14}")
+                cells.append(f"{s.text(cell['value']):>14}")
             elif cell["ratio"] is None:
                 cells.append(f"{'–':>14}")
             else:
@@ -185,9 +211,10 @@ def compare(a):
 
 
 def explain(a):
+    s = scale(a["unit"], [a["was"], a["now"]])
     lines = [
         f"{a['suite']}/{a['case']} {a['label']} of {a['variant']}: "
-        f"{fmt(a['was'])} -> {fmt(a['now'])}{unit(a['unit'])}, "
+        f"{s.text(a['was'])} -> {s.text(a['now'])}{unit(s.unit)}, "
         f"{run_name(a, a['against'])} -> {run_name(a, a['run'])}"
     ]
     lines += [f"  {x}" for x in a["lines"]]

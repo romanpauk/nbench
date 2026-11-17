@@ -9,7 +9,7 @@ import type { Model, Suite } from "../data/model";
 import { navigate } from "../state/route";
 import { metricOf, type View } from "../state/view";
 import { CurveChart, RepStrip, TrendChart, type Series } from "./charts";
-import { PALETTE, sig } from "./format";
+import { num, PALETTE, scaleOf, withUnit } from "./format";
 import { FlagMarks, Icon, Num, Panel, RunLabel, Select, SortHead, sortRows, Unit, useSort } from "./parts";
 
 /** Suites unfolded in the list; the selected one always is. */
@@ -79,7 +79,7 @@ function CaseList({ v }: { v: View }) {
 }
 
 function MetricSelect({ s, value }: { s: Suite; value: string }) {
-  return <Select label="Metric" id="metric" value={value} options={s.shown.map(k => [k, `${s.metric(k).label}${s.metric(k).unit ? ` (${s.metric(k).unit})` : ""}`])}
+  return <Select label="Metric" id="metric" value={value} options={s.shown.map(k => [k, s.metric(k).label])}
     onChange={k => navigate({ metric: k })} />;
 }
 
@@ -117,6 +117,7 @@ function SuiteView({ v }: { v: View }) {
   // a variant's column sorts by its ratio to the reference; the reference's, and every one with none, by value
   const rows = sortRows(cases.map(c => ({ c, vals: entries.map(e => s.value(c, k, e)) })), sort[0],
     (x, col) => col === -1 ? s.cases[x.c] : compared && col !== ri ? ratio(x.vals[col], x.vals[ri]) : x.vals[col]);
+  const sc = scaleOf(def.unit, rows.flatMap(x => x.vals));
   const head = (col: number, text: string) => (
     <SortHead sort={sort} col={col} title={col >= 0 && compared && col !== ri ? "Sort by the ratio to the reference" : undefined}>{text}</SortHead>
   );
@@ -128,13 +129,13 @@ function SuiteView({ v }: { v: View }) {
         </div>
         {curve}
       </Panel>
-      <Panel title={<>{def.label}<Unit unit={def.unit} /></>}>
+      <Panel title={<>{def.label}<Unit unit={sc.unit} /></>}>
         <div class="scroll"><table>
           <thead><tr>{head(-1, "case")}{entries.map((e, i) => head(i, m.label(e)))}</tr></thead>
           <tbody>
             {compared ? <tr class="gm"><td>geometric mean</td>{entries.map((_, i) => (
               <Num key={i} value={gmean(rows.map(x => x.vals[i]))} ratio={i === ri ? undefined : gmean(rows.map(x => ratio(x.vals[i], x.vals[ri])))}
-                isBase={i === ri} better={def.better} tol={tol} />
+                isBase={i === ri} better={def.better} tol={tol} scale={sc} />
             ))}</tr> : null}
             {rows.map(x => {
               const finite = x.vals.filter((y): y is number => y !== null);
@@ -146,7 +147,7 @@ function SuiteView({ v }: { v: View }) {
                     const err = y === null ? s.error(x.c, entries[i]) : null;
                     if (err) return <td key={i} class="num muted" title={err}>error</td>;
                     return <Num key={i} value={y} base={compared && i !== ri ? x.vals[ri] : undefined} isBase={compared && i === ri}
-                      better={def.better} tol={tol} strong={y !== null && y === best && finite.length > 1} />;
+                      better={def.better} tol={tol} strong={y !== null && y === best && finite.length > 1} scale={sc} />;
                   })}
                 </tr>
               );
@@ -173,7 +174,7 @@ function MetricTable({ v, c }: { v: View; c: number }) {
       <thead><tr><th>metric</th>{entries.map(e => <th key={e} class="plain variant">{m.label(e)}{isRef(e) && entries.length > 1 ? <span class="muted"> (reference)</span> : null}</th>)}</tr></thead>
       <tbody>{keys.flatMap(k => {
         const def = s.metric(k), vals = entries.map(e => s.value(c, k, e)), tol = tolerance(m, s, k, run);
-        const present = vals.filter((x): x is number => x !== null);
+        const present = vals.filter((x): x is number => x !== null), sc = scaleOf(def.unit, present);
         // the best only when it is ahead of every other by more than the metric's noise
         const sorted = [...present].sort((a, b) => def.better === "lower" ? a - b : b - a);
         const ahead = sorted.length > 1 && Math.abs(sorted[1] - sorted[0]) > Math.max(floor(s, c, k, ...entries), tol * Math.abs(sorted[0]), 1e-12);
@@ -185,11 +186,11 @@ function MetricTable({ v, c }: { v: View; c: number }) {
         section = def.section;
         rows.push(
           <tr key={k} class={`click${k === chosen ? " on" : ""}`} onClick={() => navigate({ metric: k })} title="Follow it over the runs">
-            <td>{def.label}<Unit unit={def.unit} /></td>
+            <td>{def.label}<Unit unit={sc.unit} /></td>
             {entries.map((e, i) => {
               const reps = s.reps(c, k, e), spread = reps && reps.length > 1 ? Math.max(...reps) / Math.min(...reps) - 1 : null;
               return <Num key={e} value={vals[i]} base={isRef(e) ? undefined : s.value(c, k, m.reference(e))} isBase={isRef(e) && entries.length > 1}
-                better={def.better} tol={tol} strong={vals[i] !== null && vals[i] === best}
+                better={def.better} tol={tol} strong={vals[i] !== null && vals[i] === best} scale={sc}
                 title={spread === null ? undefined : `${reps!.length} repetitions, spread ${pct(spread, false)}`} />;
             })}
           </tr>);
@@ -211,15 +212,15 @@ function Repetitions({ v, c }: { v: View; c: number }) {
   if (!entries.length) return null;
   const def = s.metric(k);
   const all = entries.flatMap(e => Array.from(s.reps(c, k, e)!));
-  const lo = Math.min(...all), hi = Math.max(...all);
+  const lo = Math.min(...all), hi = Math.max(...all), sc = scaleOf(def.unit, all, 4);
   return (
     <>
-      <h3 class="sub">Repetitions of {def.label}<Unit unit={def.unit} /> <span class="count">each a dot, the median a tick, the best filled</span></h3>
+      <h3 class="sub">Repetitions of {def.label}<Unit unit={sc.unit} /> <span class="count">each a dot, the median a tick, the best filled</span></h3>
       <table class="reps"><tbody>{entries.map(e => {
         const reps = s.reps(c, k, e)!, spread = Math.max(...reps) / Math.min(...reps) - 1;
         return (
           <tr key={e}><td>{m.label(e)}</td><td class="strip"><RepStrip reps={reps} lo={lo} hi={hi} best={s.value(c, k, e)} width={360} /></td>
-            <td class="num muted">{sig(Math.min(...reps))} – {sig(Math.max(...reps))}</td><td class="num muted">{reps.length} repetitions, spread {pct(spread, false)}</td></tr>
+            <td class="num muted">{num(Math.min(...reps), sc)} – {num(Math.max(...reps), sc)}</td><td class="num muted">{reps.length} repetitions, spread {pct(spread, false)}</td></tr>
         );
       })}</tbody></table>
     </>
@@ -249,7 +250,8 @@ function Trend({ v, c }: { v: View; c: number }) {
   const picked = runs.findIndex(R => m.runs[R].id === r.point);
   return (
     <>
-      <Panel title={<>{def.label}<Unit unit={def.unit} /> over {runs.length} runs</>}>
+      {/* the unit is the chart's, on its axis */}
+      <Panel title={<>{def.label} over {runs.length} runs</>}>
         <div class="controls">
           <Select label="Band of" id="line" value={focus.key} options={lines.map(l => [l.key, l.key])} onChange={x => navigate({ line: x })} />
           <span class="count">Each run: its best (a dot), the range of its repetitions and their median. The band: {focus.key}'s earlier runs, give or take the larger of the metric's noise and their spread; <Icon name="up" /> <Icon name="down" /> mark a step out of it. Click a run for its detail.</span>
@@ -271,7 +273,8 @@ function Point({ v, c, runs, at, entryOf, line }: { v: View; c: number; runs: nu
   if (e === null) return <Panel note={`${line} did not run this case in ${run.label}.`} />;
   const reps = s.reps(c, k, e);
   const prevR = runs.slice(0, at).reverse().find(x => s.value(c, k, entryOf(x)) !== null);
-  const off = s.value(c, "off_cpu", e);
+  const off = s.value(c, "off_cpu", e), best = s.value(c, k, e);
+  const sc = scaleOf(def.unit, [best, ...(reps ?? [])], 4);
   let against = null;
   if (prevR !== undefined) {
     const p = entryOf(prevR)!, prun = m.runs[prevR];
@@ -288,10 +291,10 @@ function Point({ v, c, runs, at, entryOf, line }: { v: View; c: number; runs: nu
           <tbody>{s.shown.map(key => {
             const a = s.value(c, key, p), b = s.value(c, key, e);
             if (a === null && b === null) return null;
-            const d = s.metric(key);
+            const d = s.metric(key), sc = scaleOf(d.unit, [a, b], 4);
             const past = Math.abs((b ?? 0) - (a ?? 0)) > floor(s, c, key, p, e);
-            return <tr key={key}><td>{d.label}<Unit unit={d.unit} /></td><Num value={a} isBase pct better={d.better} digits={4} />
-              <Num value={b} base={a} pct better={past ? d.better : null} tol={tolerance(m, s, key, R)} digits={4} /></tr>;
+            return <tr key={key}><td>{d.label}<Unit unit={sc.unit} /></td><Num value={a} isBase pct better={d.better} scale={sc} />
+              <Num value={b} base={a} pct better={past ? d.better : null} tol={tolerance(m, s, key, R)} scale={sc} /></tr>;
           })}</tbody>
         </table></div>
         <p class="note gap-above">{same ? "Same commit: the difference is the session. " : ""}To confirm, interleaved in one session{same ? "" : ", the two commits"}:</p>
@@ -303,7 +306,7 @@ function Point({ v, c, runs, at, entryOf, line }: { v: View; c: number; runs: nu
     <Panel title={<>{line} in <RunLabel run={run} /> <span class="count">{run.machine}</span></>}>
       <dl class="meta">
         <dt>{def.label}</dt>
-        <dd>{sig(s.value(c, k, e), 4)} {def.unit}{reps && reps.length > 1 ? ` · best of ${reps.length}: ${Array.from(reps).map(x => sig(x, 4)).join(", ")}; median ${sig(median(reps), 4)}, spread ${pct(Math.max(...reps) / Math.min(...reps) - 1, false)}` : ""}</dd>
+        <dd>{withUnit(best, sc)}{reps && reps.length > 1 ? ` · best of ${reps.length}: ${Array.from(reps).map(x => num(x, sc)).join(", ")}; median ${withUnit(median(reps), sc)}, spread ${pct(Math.max(...reps) / Math.min(...reps) - 1, false)}` : ""}</dd>
         {off !== null ? <><dt>off CPU</dt><dd>{pct(off, false)} of the wall time</dd></> : null}
       </dl>
       {against ?? <p class="note gap-above">The first run of this case in scope.</p>}

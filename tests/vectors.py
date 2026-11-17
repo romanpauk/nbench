@@ -2,7 +2,9 @@
 fixture's data (web/public/fixtures), which web/test/analysis.test.ts
 requires the page's own analysis (web/src/analysis) to compute too.
 
-    python3 tests/vectors.py        writes web/test/vectors.json
+    python3 tests/vectors.py        writes web/test/vectors.json, and
+                                    web/test/scales.json: how
+                                    nbench/scale.py writes numbers
 
 tests/test_analysis.py checks that the file is what this writes, so a rule
 changed on one side and not the other fails a test."""
@@ -18,9 +20,12 @@ sys.path.insert(0, str(ROOT))
 from nbench import analysis  # noqa: E402
 from nbench.model import History  # noqa: E402
 from nbench.report import dataset  # noqa: E402
+from nbench.scale import scale  # noqa: E402
 
 FIXTURES = ROOT / "web" / "public" / "fixtures"
 OUT = ROOT / "web" / "test" / "vectors.json"
+SCALES = ROOT / "web" / "test" / "scales.json"
+COLUMN = 12  # the first values of each metric of each fixture's suites
 EXPLAINED = 40  # explanations of the first changes of each fixture
 TRENDS = 4  # cases of each suite followed over the runs
 PIVOTS = 3  # suites compared along their first dimension
@@ -181,11 +186,7 @@ def of(h, data):
     return out
 
 
-def build():
-    found = {}
-    for path in sorted(FIXTURES.glob("*.b64")):
-        data = dataset.unpack(path.read_text())
-        found[path.stem] = of(History.of_dataset(data), data)
+def text(found):
     return (
         json.dumps(
             found,
@@ -198,6 +199,86 @@ def build():
     )
 
 
+def histories():
+    for path in sorted(FIXTURES.glob("*.b64")):
+        data = dataset.unpack(path.read_text())
+        yield path.stem, History.of_dataset(data), data
+
+
+def build():
+    return text({name: of(h, data) for name, h, data in histories()})
+
+
+# units and numbers that the fixtures do not have
+SAMPLES: list[tuple[str, list[float | None]]] = [
+    ("KiB", [812345, 1234567, 987654]),
+    ("KiB", [1023, 1024, 1536]),
+    ("ns/op", [12.3, 4567, 0.5]),
+    ("ns", [0.004, 0.0002]),
+    ("us", [999.6, 1500.25]),
+    ("s", [0.002, 0.0031, None]),
+    ("s", [3600, 7200.5]),
+    ("MB", [12, 1500]),
+    ("B", [1 << 40, 3 << 30]),
+    ("", [1.2e9, 3.4e9, -2.5e9]),
+    ("", [3, 0, 5]),
+    ("", [12345678, 0.3]),
+    ("/op", [0.5, 0.25, 1e-7]),
+    ("per run", [1500, 2500]),
+    ("share of wall time", [0.25, 0.031]),
+    ("%", [1500.5, 3]),
+    ("cycles/op", [2.5e6, 3.1e6]),
+    ("ms", []),
+    ("M guest instructions/s", [1500, 2200]),
+    ("M guest instructions/s", [0.5, 0.2]),
+    ("k", [0.25, 12]),
+    ("ns per element", [1500, 2500]),
+]
+
+
+def scales():
+    """How nbench/scale.py writes the samples, and every metric's numbers
+    in the fixtures, each a column and each alone."""
+    columns: list[tuple[str, list, int]] = [(u, xs, 3) for u, xs in SAMPLES] + [
+        (u, xs, 4) for u, xs in SAMPLES
+    ]
+    for _, h, _ in histories():
+        for s in h.suites:
+            for k in s.shown:
+                xs = [
+                    s.value(c, k, e.index)
+                    for c in range(len(s.cases))
+                    for e in h.entries
+                    if s.has(e.index)
+                ]
+                xs = [x for x in xs if x is not None][:COLUMN]
+                if xs:
+                    columns.append((s.metric(k)["unit"], xs, 3))
+    out, seen = [], set()
+    for unit, given, digits in columns:
+        xs = [num(x) for x in given]  # as the page reads them
+        if (unit, tuple(xs), digits) in seen:
+            continue
+        seen.add((unit, tuple(xs), digits))
+        sc = scale(unit, xs, digits)
+        out.append(
+            {
+                "unit": unit,
+                "digits": digits,
+                "values": xs,
+                "scale": [sc.unit, num(sc.factor), sc.decimals],
+                "texts": [sc.text(x) for x in xs],
+                "alone": [scale(unit, [x], digits).quantity(x) for x in xs],
+            }
+        )
+    return text(out)
+
+
+def files():
+    return {OUT: build(), SCALES: scales()}
+
+
 if __name__ == "__main__":
-    OUT.write_text(build())
-    print(f"{OUT}: {OUT.stat().st_size} bytes")
+    for path, written in files().items():
+        path.write_text(written)
+        print(f"{path}: {path.stat().st_size} bytes")

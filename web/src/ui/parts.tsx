@@ -4,7 +4,7 @@ import { pct } from "../analysis/explain";
 import { ratio } from "../analysis/stats";
 import type { Run } from "../data/schema";
 import { navigate, route, type Show } from "../state/route";
-import { heat, ratioText, sig } from "./format";
+import { heat, num, ratioText, sig, withUnit, type Scale } from "./format";
 
 export function Select<T extends string | number>(props: {
   label: string; value: T; options: [T, string][]; onChange: (v: T) => void; id?: string; hidden?: boolean;
@@ -117,6 +117,9 @@ export function Unit(props: { unit: string }) {
 export function Num(props: {
   value: number | null; base?: number | null; ratio?: number | null; better: "lower" | "higher" | null;
   isBase?: boolean; pct?: boolean; tol?: number; strong?: boolean; digits?: number; as?: "td" | "span"; title?: string;
+  /** the scale of the numbers shown with it (scaleOf), and whether the
+   *  value carries its unit (where no header names it) */
+  scale?: Scale; unit?: boolean;
   /** a ratio alone, with no value to show (a geometric mean of ratios) */
   forceRel?: boolean;
 }) {
@@ -124,7 +127,7 @@ export function Num(props: {
   const r = props.ratio !== undefined ? props.ratio
     : props.base === undefined ? undefined
     : props.base === 0 && props.value !== null && props.value !== 0 ? Infinity : ratio(props.value, props.base);
-  const value = sig(props.value, props.digits);
+  const value = !props.scale ? sig(props.value, props.digits) : props.unit ? withUnit(props.value, props.scale) : num(props.value, props.scale);
   const rel = r === undefined ? null : props.pct ? (r === Infinity ? "∞" : pct(r === null ? null : r - 1)) : ratioText(r);
   const h = props.isBase || r === undefined ? { class: "num" } : heat(r, props.better, props.tol);
   let body;
@@ -138,7 +141,7 @@ export function Num(props: {
   else if (show === "rel") body = rel;
   else body = <><span class="v">{value}</span><span class="r">{rel}</span></>;
   const cls = `${h.class}${show === "both" && (rel !== null || one) ? " both" : ""}${props.isBase ? " ref" : ""}${props.strong ? " best" : ""}`;
-  const title = props.title ?? (show === "rel" ? value : show === "abs" && rel !== null && !props.isBase ? rel : undefined);
+  const title = props.title ?? (show === "rel" ? (props.scale ? withUnit(props.value, props.scale) : value) : show === "abs" && rel !== null && !props.isBase ? rel : undefined);
   const Tag = props.as ?? "td";
   return <Tag class={cls} style={h.style} title={title}>{body}</Tag>;
 }

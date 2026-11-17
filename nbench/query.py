@@ -415,7 +415,12 @@ class Query:
                     "other_value": rounded(g.theirs),
                     "ratio": rounded(g.ratio, 4),
                     "counters": [
-                        {"metric": k, "reference": rounded(a), "other": rounded(b)}
+                        {
+                            "metric": k,
+                            "unit": s.metric(k)["unit"],
+                            "reference": rounded(a),
+                            "other": rounded(b),
+                        }
                         for k, a, b in g.counters
                     ],
                     "view": self.view(

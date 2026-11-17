@@ -6,6 +6,7 @@ from typing import Any
 
 from .. import analysis
 from ..model import UNKNOWN, History
+from ..scale import scale
 
 STATISTICS = re.compile(r"_(median|worst|spread|noise)$")
 
@@ -73,9 +74,24 @@ class Reading:
             return suite["metrics"][key]
         return self.metrics.get(key, dict(UNKNOWN, label=key))
 
-    def label(self, key, suite=None):
+    def label(self, key, suite=None, unit=None):
+        """A metric's name, with the unit it is shown in (its own unless
+        given)."""
         m = self.metric(key, suite)
-        return m["label"] + (f" ({m['unit']})" if m["unit"] else "")
+        shown = m["unit"] if unit is None else unit
+        return m["label"] + (f" ({shown})" if shown else "")
+
+    def scale(self, key, suite, members, names):
+        """The scale of a metric's values in a table of these cases and
+        variants."""
+        return scale(
+            self.metric(key, suite)["unit"],
+            [
+                suite["cases"][case].get(n, {}).get(key)
+                for case in members
+                for n in names
+            ],
+        )
 
     def reference_of(self, variant):
         """The variant this one is compared with: the reference of its own
@@ -214,6 +230,22 @@ def render(document, threshold=None):
             "the reference spends noticeably more per operation.\n"
         )
         if all_gaps:
+            # one scale for a suite's gaps: its numbers compare down the table
+            by_suite: dict[Any, list[float]] = {}
+            for g in all_gaps:
+                by_suite.setdefault(g.suite, []).extend([g.ours, g.theirs])
+            scales = {
+                s: scale(s.metric(s.primary)["unit"] if s.primary else "", values)
+                for s, values in by_suite.items()
+            }
+
+            def sc(g):
+                return scales[g.suite]
+
+            def spent(g, k, a, b):
+                s = scale(g.suite.metric(k)["unit"], [a, b])
+                return f"{s.text(a)} vs {s.quantity(b)}"
+
             lines.append(
                 table(
                     [
@@ -231,12 +263,12 @@ def render(document, threshold=None):
                             g.suite.name,
                             f"`{g.suite.cases[g.case]}`",
                             r.history.label(g.ref),
-                            fmt(g.ours),
+                            sc(g).quantity(g.ours),
                             r.history.label(g.who),
-                            fmt(g.theirs),
+                            sc(g).quantity(g.theirs),
                             "∞" if g.ratio == float("inf") else f"{g.ratio:.2f}",
                             "; ".join(
-                                f"{k} {fmt(a)} vs {fmt(b)}" for k, a, b in g.counters
+                                f"{k} {spent(g, k, a, b)}" for k, a, b in g.counters
                             )
                             or "no counter stands out",
                         ]
@@ -336,13 +368,13 @@ def present(r, suite):
     return [n for n in r.variants if n in seen]
 
 
-def cell(r, by_variant, n, key, single):
+def cell(r, by_variant, n, key, single, sc):
     result = by_variant.get(n, {})
     if key not in result:
         return "error" if "error" in result else "–"
     reference = r.reference_of(n)
     if single or n == reference or reference is None:
-        return fmt(result[key])
+        return sc.text(result[key])
     return rel(result[key], by_variant.get(reference, {}).get(key))
 
 
@@ -373,6 +405,7 @@ def suite_section(r, suite):
             lines.append(f"### {group}\n")
         if primary:
             better = r.metric(primary, suite)["better"]
+            sc = r.scale(primary, suite, members, names)
             rows = []
             for case in members:
                 by_variant = suite["cases"][case]
@@ -392,24 +425,26 @@ def suite_section(r, suite):
                     [f"`{case}`"]
                     + [
                         (
-                            f"**{cell(r, by_variant, n, primary, single)}**"
+                            f"**{cell(r, by_variant, n, primary, single, sc)}**"
                             if best is not None
                             and len(set(values)) > 1
                             and by_variant.get(n, {}).get(primary) == best
-                            else cell(r, by_variant, n, primary, single)
+                            else cell(r, by_variant, n, primary, single, sc)
                         )
                         for n in names
                     ]
                 )
-            lines.append(f"{r.label(primary, suite)}:\n")
+            lines.append(f"{r.label(primary, suite, sc.unit)}:\n")
             lines.append(table(["case", *names], rows))
         for section_keys in by_section.values():
             shown = section_keys[:5]
+            scales = [r.scale(k, suite, members, names) for k in shown]
             rows = [
                 [f"`{case}`"]
                 + [
                     " / ".join(
-                        cell(r, suite["cases"][case], n, k, single) for k in shown
+                        cell(r, suite["cases"][case], n, k, single, s)
+                        for k, s in zip(shown, scales, strict=True)
                     )
                     for n in names
                 ]
@@ -417,7 +452,10 @@ def suite_section(r, suite):
             ]
             more = len(section_keys) - len(shown)
             lines.append(
-                " / ".join(r.label(k, suite) for k in shown)
+                " / ".join(
+                    r.label(k, suite, s.unit)
+                    for k, s in zip(shown, scales, strict=True)
+                )
                 + (f" ({more} more in report.html)" if more else "")
                 + ":\n"
             )

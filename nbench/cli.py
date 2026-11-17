@@ -34,6 +34,7 @@ from .config import load
 from .query import Query, QueryError, of_documents
 from .report import explorer
 from .runner import Run
+from .scale import scale
 from .store import Store
 
 
@@ -249,13 +250,21 @@ def command_ab(args):
         for case, by_variant in suite["cases"].items():
             print(f"{suite['name']}/{case}")
             base = by_variant.get(names[0], {}).get(primary)
+            scales = {
+                k: scale(
+                    metrics.get(k, {}).get("unit", ""),
+                    [by_variant.get(n, {}).get(k) for n in names],
+                )
+                for k in columns
+            }
             for name in names:
                 result = by_variant.get(name, {})
                 if "error" in result:
                     print(f"  {name:14} error: {result['error']}")
                     continue
                 cells = [
-                    f"{metrics.get(k, {}).get('label', k)} {present.fmt(result[k]):>10}"
+                    f"{metrics.get(k, {}).get('label', k)}"
+                    f" {scales[k].quantity(result[k]):>14}"
                     for k in columns
                     if k in result
                 ]

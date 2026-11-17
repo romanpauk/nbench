@@ -216,6 +216,7 @@ class Vectors(unittest.TestCase):
         nbench computes now."""
         import vectors
 
-        self.assertEqual(
-            vectors.OUT.read_text(), vectors.build(), "run: python3 tests/vectors.py"
-        )
+        for path, written in vectors.files().items():
+            self.assertEqual(
+                path.read_text(), written, f"{path.name}: run python3 tests/vectors.py"
+            )
