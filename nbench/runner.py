@@ -20,7 +20,7 @@ from .collectors import Time
 from .meta import describe, host_meta
 from .metrics import FALLBACK, Metrics
 from .scheduler import Job, schedule
-from .store import SCHEMA
+from .store import SCHEMA, save
 from .suites import Python, flatten
 from .topology import Host
 from .variants import (Context, Missing, PrepareError, Variant, expand,
@@ -696,8 +696,8 @@ class Run:
             return ""
 
     def write(self, document):
-        (self.out / "results.json").write_text(
-            json.dumps(document, indent=1, default=str))
+        """Writes the results; returns them as every reader reads them."""
+        stored = save(self.out / "results.json", document)
         keys = sorted({k for r in self.rows for k in r} -
                       {"suite", "case", "variant", "repetition"})
         with open(self.out / "results.csv", "w", newline="") as file:
@@ -705,3 +705,4 @@ class Run:
                                            "repetition"] + keys)
             writer.writeheader()
             writer.writerows(self.rows)
+        return stored

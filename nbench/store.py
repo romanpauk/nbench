@@ -3,9 +3,13 @@ its results.json. Every reader (reports, the explorer, queries, the agent
 interface) finds and loads runs here, and nowhere else."""
 
 import json
+import math
 import shutil
+import statistics
 import sys
 from pathlib import Path
+
+from .aggregate import worse_by
 
 # The version of results.json that nbench writes. A change that only adds
 # (a key, a metric, a field of a definition) keeps it: readers ignore what
@@ -17,6 +21,13 @@ SCHEMA = 1
 
 # version -> a function bringing a document of that version to the next
 STEPS = {}
+
+# significant digits a value is kept with: a hundred times finer than the
+# least noise of any metric (0.1%); the digits past it are noise, which no
+# compression shrinks
+DIGITS = 6
+# statistics of the primary metric that its repetitions give (fill)
+OF_REPETITIONS = ("_median", "_worst", "_spread", "_noise")
 
 _warned = set()
 
@@ -58,6 +69,75 @@ def upgrade(document):
     return fill(document)
 
 
+def save(path, document):
+    """Writes a results document as nbench keeps every run: compact, each
+    value to DIGITS, without what its repetitions give. Returns the
+    document as a reader loads it, for whatever is made of it now (its
+    reports) to be what is made of it later."""
+    text = json.dumps(kept(document), separators=(",", ":"), default=str)
+    Path(path).write_text(text + "\n")
+    return upgrade(json.loads(text))
+
+
+def rounded(x):
+    if isinstance(x, float) and math.isfinite(x):
+        return float(f"{x:.{DIGITS}g}")
+    if isinstance(x, list):
+        return [rounded(v) for v in x]
+    if isinstance(x, dict):
+        return {k: rounded(v) for k, v in x.items()}
+    return x
+
+
+def kept(document):
+    """A document as it is stored: results' values rounded, and the
+    primary metric's statistics left out where its kept repetitions give
+    them back (fill)."""
+    def result(r, primary, better):
+        if not isinstance(r, dict) or "error" in r:
+            return r
+        r = rounded(r)
+        given = of_repetitions(r, primary, better)
+        # values to their digits; fractions (spread, noise) of rounded
+        # values to a thousandth of a percent
+        if given and all(math.isclose(r.get(primary + k, math.nan), v,
+                                      rel_tol=1e-5, abs_tol=1e-5 if k in (
+                                          "_spread", "_noise") else 0)
+                         for k, v in given.items()):
+            r = {k: v for k, v in r.items()
+                 if k not in {primary + k for k in given}}
+        return r
+    out = dict(document)
+    out["suites"] = []
+    for s in document.get("suites", []):
+        primary = s.get("primary")
+        better = better_of(document, s, primary)
+        out["suites"].append({**s, "cases": {
+            c: {v: result(r, primary, better) for v, r in by.items()}
+            for c, by in s.get("cases", {}).items()}})
+    return out
+
+
+def better_of(document, suite, key):
+    d = (suite.get("metrics") or {}).get(key) or \
+        (document.get("metrics") or {}).get(key) or {}
+    return d.get("better", "lower")
+
+
+def of_repetitions(result, primary, better):
+    """The primary metric's median, worst, spread and noise (as aggregate
+    gives them) from its every repetition, kept best first; None when they
+    are not all kept."""
+    values = (result.get("reps") or {}).get(primary) if primary else None
+    if not values or len(values) < 2 or \
+            len(values) != result.get("repetitions"):
+        return None
+    best, median = values[0], statistics.median(values)
+    return {"_median": median, "_worst": values[-1],
+            "_spread": worse_by(values[-1], best, better),
+            "_noise": worse_by(median, best, better)}
+
+
 def fill(document):
     """What a document of the current version may lack, having been written
     before it was added."""
@@ -72,6 +152,17 @@ def fill(document):
     document["metrics"] = definitions(document.get("metrics") or {})
     for suite in document["suites"]:
         suite["metrics"] = definitions(suite.get("metrics") or {})
+        primary = suite.get("primary")
+        if not primary:
+            continue
+        better = better_of(document, suite, primary)
+        for by in suite.get("cases", {}).values():
+            for r in by.values():
+                if isinstance(r, dict) and "error" not in r and \
+                        primary + "_median" not in r:
+                    for k, v in (of_repetitions(r, primary, better)
+                                 or {}).items():
+                        r[primary + k] = v
     return document
 
 
@@ -159,6 +250,8 @@ class Store:
                     target = self.directory / f"{source.name}-{n}"
                     n += 1
                 shutil.copytree(source, target, symlinks=True)
+                # in the form every run is kept in
+                save(target / "results.json", document)
                 have.add(key)
                 made.append(target)
         return made

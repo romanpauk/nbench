@@ -109,7 +109,7 @@ def command_run(args):
               reference=args.reference, threshold=args.threshold,
               machine=args.machine, tags=tags(args.tag))
     document = run.execute()
-    run.write(document)
+    document = run.write(document)
     paths = report.write(run.out, document)
     for path in paths:
         print(path)
@@ -151,7 +151,7 @@ def command_ab(args):
               tags=tags(args.tag),
               out=Path(config.root) / config.cache / "ab" / "last")
     document = run.execute()
-    run.write(document)
+    document = run.write(document)
     metrics = document["metrics"]
     names = document["meta"]["variant_order"]
     for suite in document["suites"]:

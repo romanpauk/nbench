@@ -454,6 +454,13 @@ language is changed in both. `src/data` unpacks the results into suites, cases a
 
 ### Versions
 
+Every run is kept the same way, small: `results.json` is compact JSON, each
+value to six significant digits (a hundred times finer than the least noise of
+any metric; the digits past it are noise, which no compression shrinks), and
+the primary metric's median, worst, spread and noise are left out where its
+every repetition is kept, which gives them back on loading. `nbench import`
+keeps what it imports so too.
+
 `results.json` carries `"schema"`, the version of its shape (`store.SCHEMA`);
 the explorer's packed data carries its own (`dataset.SCHEMA`, which
 `web/src/data/schema.ts` reads). What only adds, such as a key, a metric or a

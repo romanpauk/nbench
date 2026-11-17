@@ -5,6 +5,7 @@ harness program, run through a Native suite."""
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -741,6 +742,39 @@ class Schemas(unittest.TestCase):
                 self.assertTrue(q.case(s.name, s.cases[0]))
                 q.gaps()
                 dataset.build(h)
+
+    def test_kept_small_and_read_the_same(self):
+        """A run is kept compact, to six digits, without the statistics
+        its repetitions give; read back, it is what was written."""
+        from nbench import store
+        path = self.SAMPLES / "results-1.json"   # as nbench wrote it before
+        before = store.load(path)
+        d = self.reports([])
+        after = store.save(d / "results.json", store.load(path))
+        written = (d / "results.json").read_text()
+        self.assertLess(len(written), len(path.read_text()) * 0.7)
+        # given back by the repetitions, where every one is kept
+        self.assertLess(written.count("_median"),
+                        json.dumps(before).count("_median"))
+        self.assertEqual(after, store.load(d / "results.json"))
+
+        def close(a, b, where):
+            if isinstance(a, dict):
+                self.assertEqual(sorted(a), sorted(b), where)
+                for k in a:
+                    close(a[k], b[k], f"{where}/{k}")
+            elif isinstance(a, list):
+                self.assertEqual(len(a), len(b), where)
+                for i, (x, y) in enumerate(zip(a, b)):
+                    close(x, y, f"{where}/{i}")
+            elif isinstance(a, float):
+                fraction = where.endswith(("_spread", "_noise"))
+                self.assertTrue(math.isclose(
+                    a, b, rel_tol=1e-5, abs_tol=1e-5 if fraction else 0),
+                    (where, a, b))
+            else:
+                self.assertEqual(a, b, where)
+        close(before["suites"], after["suites"], "suites")
 
     def test_a_newer_version_is_left_out_with_a_warning(self):
         from nbench import store
