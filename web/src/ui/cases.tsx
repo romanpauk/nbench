@@ -35,7 +35,8 @@ function CaseList({ v }: { v: View }) {
   return (
     <nav class="nav" aria-label="Suites and cases">
       <div class="find"><input id="filter" type="search" placeholder="filter cases (/)" value={r.filter}
-        onInput={e => navigate({ filter: (e.currentTarget as HTMLInputElement).value })} /></div>
+        // one entry for what is typed: back returns to before it
+        onInput={e => navigate({ filter: (e.currentTarget as HTMLInputElement).value }, r.filter !== "")} /></div>
       {listed(v).map(({ s, cases }) => {
         const open = isOpen(v, s), selected = s === v.suite;
         const groups = [...new Set(cases.map(c => s.groups[c]))];
@@ -51,7 +52,7 @@ function CaseList({ v }: { v: View }) {
                   return;
                 }
                 unfolded.value = new Set(unfolded.value).add(s.name);
-                navigate({ suite: s.name, case: "", point: "" }, true);
+                navigate({ suite: s.name, case: "", point: "" });
               }}>
               <span class="label"><Icon name={open ? "open" : "closed"} /> {s.title} <span class="count">{cases.length}</span></span>
               <FlagMarks flags={{}} counts={v.flags.count(s, cases)} />
@@ -63,7 +64,7 @@ function CaseList({ v }: { v: View }) {
                   const on = selected && c === v.c;
                   return (
                     <button key={c} class="case" title={s.cases[c]} aria-current={on} ref={on ? current : undefined}
-                      onClick={() => navigate({ suite: s.name, case: s.cases[c], point: "" }, true)}>
+                      onClick={() => navigate({ suite: s.name, case: s.cases[c], point: "" })}>
                       <span class="label">{s.cases[c]}</span><FlagMarks flags={v.flags.of(s, c)} />
                     </button>
                   );
@@ -139,7 +140,7 @@ function SuiteView({ v }: { v: View }) {
               const finite = x.vals.filter((y): y is number => y !== null);
               const best = !def.better || finite.length < 2 ? null : def.better === "lower" ? Math.min(...finite) : Math.max(...finite);
               return (
-                <tr key={x.c} class="click" onClick={() => navigate({ case: s.cases[x.c], point: "" }, true)}>
+                <tr key={x.c} class="click" onClick={() => navigate({ case: s.cases[x.c], point: "" })}>
                   <td class="name" title={s.cases[x.c]}>{s.cases[x.c]} <FlagMarks flags={v.flags.of(s, x.c)} /></td>
                   {x.vals.map((y, i) => {
                     const err = y === null ? s.error(x.c, entries[i]) : null;
@@ -308,7 +309,7 @@ function Point({ v, c, runs, at, entryOf, line }: { v: View; c: number; runs: nu
       {against ?? <p class="note gap-above">The first run of this case in scope.</p>}
       <p class="note gap-above">
         {run.href ? <><a href={`${run.href}raw/${s.name}/`}>raw output</a> · </> : null}
-        <a href="#" onClick={ev => { ev.preventDefault(); navigate({ run: run.id, tab: "overview", point: "" }, true); }}>show this run</a>
+        <a href="#" onClick={ev => { ev.preventDefault(); navigate({ run: run.id, tab: "overview", point: "" }); }}>show this run</a>
       </p>
     </Panel>
   );

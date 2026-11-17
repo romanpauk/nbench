@@ -1,5 +1,4 @@
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
 import { FLAGS, type Flags } from "../analysis/flags";
 import { pct } from "../analysis/explain";
 import { ratio } from "../analysis/stats";
@@ -139,9 +138,20 @@ export function ShowSwitch() {
  *  it holds for one `scope` (a suite, a comparison), and resets with it. */
 export interface Sorting { col: number | null; dir: number; scope: string }
 
+/** A table's sorting, kept in the address (back undoes it): the column, the
+ *  direction and a short hash of what the table shows, so a table showing
+ *  something else (another suite, metric, baseline) starts unsorted. */
 export function useSort(scope: string): [Sorting, (s: Sorting) => void] {
-  const [sort, setSort] = useState<Sorting>({ col: null, dir: 1, scope });
-  return [sort.scope === scope ? sort : { col: null, dir: 1, scope }, setSort];
+  const of = hash(scope);
+  const [col, dir, at] = route.value.sort.split(":");
+  const sort = at === of ? { col: Number(col), dir: Number(dir) < 0 ? -1 : 1, scope } : { col: null, dir: 1, scope };
+  return [sort, s => navigate({ sort: s.col === null ? "" : `${s.col}:${s.dir}:${of}` })];
+}
+
+function hash(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
 }
 
 /** A header that sorts its column: once ascending, again descending. */

@@ -117,3 +117,39 @@ test("a variant's column sorts by its ratio to the reference", async ({ page: p 
   const values = (await p.locator("main table tbody tr:not(.gm) td:nth-child(3)").allTextContents()).map(x => parseFloat(x.replace(/,/g, "")));
   expect(values).not.toEqual([...values].sort((a, b) => b - a));
 });
+
+test("back and forward go through what was clicked", async ({ page: p }) => {
+  await p.goto(page("nalloc") + "#tab=cases&suite=allocation");
+  const head = p.locator("main table thead th", { hasText: "glibc" });
+  await head.click();
+  await expect(head).toHaveAttribute("aria-sort", "ascending");
+  await p.locator("nav.nav button.case").nth(1).click();
+  const metric = p.locator("table.metrics tbody tr.click").nth(2);
+  await metric.click();
+  await expect(metric).toHaveClass(/\bon\b/);
+  await p.getByRole("group", { name: "Values" }).getByRole("button", { name: "Absolute" }).click();
+  await p.getByRole("tab", { name: "Compare" }).click();
+  await p.goBack();
+  await p.goBack();
+  await expect(p.getByRole("group", { name: "Values" }).getByRole("button", { name: "Absolute" })).not.toHaveAttribute("aria-pressed", "true");
+  await expect(metric).toHaveClass(/\bon\b/);
+  await p.goBack();
+  await expect(metric).not.toHaveClass(/\bon\b/);
+  await p.goBack();
+  await expect(p.locator("table.metrics")).toHaveCount(0);
+  await expect(head).toHaveAttribute("aria-sort", "ascending");
+  await p.goBack();
+  await expect(head).not.toHaveAttribute("aria-sort", /./);
+  await p.goForward();
+  await expect(head).toHaveAttribute("aria-sort", "ascending");
+});
+
+test("typing a filter is one entry", async ({ page: p }) => {
+  await p.goto(page("nalloc") + "#tab=cases");
+  await p.goto(page("nalloc") + "#tab=cases&suite=allocation");
+  await p.locator("#filter").pressSequentially("thread");
+  await expect(p.locator("#filter")).toHaveValue("thread");
+  await p.goBack();
+  await expect(p.locator("#filter")).toHaveValue("");
+  expect(new URL(p.url()).hash).toContain("suite=allocation");
+});

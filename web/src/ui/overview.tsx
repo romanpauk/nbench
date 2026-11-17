@@ -6,7 +6,7 @@ import { navigate } from "../state/route";
 import type { View } from "../state/view";
 import { FlagMarks, Icon, Num, Pager, Panel, Select, Seg, paged } from "./parts";
 
-export const openCase = (s: Suite, name: string) => navigate({ tab: "cases", suite: s.name, case: name, point: "" }, true);
+export const openCase = (s: Suite, name: string) => navigate({ tab: "cases", suite: s.name, case: name, point: "" });
 
 function CaseLink(props: { s: Suite; name: string; text?: string }) {
   return <a href="#" onClick={e => { e.preventDefault(); openCase(props.s, props.name); }}>{props.text ?? props.name}</a>;
@@ -30,7 +30,7 @@ function Tiles({ v }: { v: View }) {
         }
         const counts = v.flags.count(s, cases);
         return (
-          <button key={s.name} class="tile" onClick={() => navigate({ tab: "cases", suite: s.name, case: "", point: "" }, true)}>
+          <button key={s.name} class="tile" onClick={() => navigate({ tab: "cases", suite: s.name, case: "", point: "" })}>
             <h3>{s.title} <span class="count">{cases.length}</span></h3>
             {n ? <div class="row"><span>{m.label(ref!)} best in</span><span>{wins} of {n}</span></div> : null}
             {entries.filter(e => e !== ref && m.reference(e) !== null).slice(0, 4).map(e => (

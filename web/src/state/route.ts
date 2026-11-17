@@ -33,13 +33,14 @@ export interface Route {
   chKind: "worse" | "better" | "all";
   chPage: number;
   filter: string;
+  sort: string;         // a table's sorted column: COLUMN:DIRECTION:TABLE (parts.tsx useSort)
 }
 
 export const DEFAULTS: Route = {
   tab: "overview", run: "", vs: "auto", machine: "", branch: "", last: 0, quick: false,
   suite: "", case: "", metric: "", point: "", line: "", show: "both", along: "", of: "",
   dim: "", base: "", cmode: "base", held: "", gapSuite: "", gapMin: 1.03, gapSort: "ratio", gapPage: 0,
-  chKind: "worse", chPage: 0, filter: "",
+  chKind: "worse", chPage: 0, filter: "", sort: "",
 };
 
 export function parse(hash: string): Route {
@@ -64,14 +65,17 @@ export function format(r: Route): string {
 
 export const route = signal<Route>(parse(typeof location === "undefined" ? "" : location.hash));
 
-/** A new selection. A new place (tab, run, suite, case) is a history entry;
- *  anything else replaces the current one. */
-export function navigate(changes: Partial<Route>, entry = false) {
+/** A new selection, a history entry of its own: back shows the view before
+ *  it. `replace` changes the current entry instead (one entry for what is
+ *  typed into a field). A selection that changes nothing makes none. */
+export function navigate(changes: Partial<Route>, replace = false) {
+  const before = format(route.value);
   route.value = { ...route.value, ...changes };
   const hash = format(route.value);
+  if (hash === before) return;
   try {
-    if (entry) history.pushState(null, "", hash);
-    else history.replaceState(null, "", hash);
+    if (replace) history.replaceState(null, "", hash);
+    else history.pushState(null, "", hash);
   } catch {
     // a page opened from a file in some browsers keeps no history: the view still changes
   }

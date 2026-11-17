@@ -19,7 +19,7 @@ function ContextBar({ v }: { v: View }) {
     <div class="context" role="toolbar" aria-label="Context">
       <Select label="Run" id="run" hidden={!many} value={m.runs[v.run].id}
         options={m.runs.map(x => [x.id, x.label + (x.quick ? " (quick)" : "")] as [string, string]).reverse()}
-        onChange={x => navigate({ run: x, point: "" }, true)} />
+        onChange={x => navigate({ run: x, point: "" })} />
       <Select label="Against" id="vs" hidden={!many} value={r.vs}
         options={[["auto", `previous run${auto !== null ? ` (${m.runs[auto].date.slice(5)})` : ""}`], ["none", "nothing"],
           ...others.map(([x]) => [x.id, x.label] as [string, string])]}
@@ -50,7 +50,7 @@ function useKeys(v: View) {
       const all = listed(v).flatMap(({ s, cases }) => (isOpen(v, s) ? cases.map(c => [s, c] as const) : []));
       const i = all.findIndex(([s, c]) => s === v.suite && c === v.c);
       const next = all[Math.max(0, Math.min(all.length - 1, i + (e.key === "j" ? 1 : -1)))];
-      if (next) navigate({ suite: next[0].name, case: next[0].cases[next[1]], point: "" }, true);
+      if (next) navigate({ suite: next[0].name, case: next[0].cases[next[1]], point: "" });
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -71,7 +71,7 @@ export function App({ m }: { m: Model }) {
       <div class="bar">
         <ContextBar v={v} />
         <nav class="tabs" role="tablist">
-          {TABS.map(([t, text]) => <button key={t} role="tab" aria-selected={v.r.tab === t} onClick={() => navigate({ tab: t }, true)}>{text}</button>)}
+          {TABS.map(([t, text]) => <button key={t} role="tab" aria-selected={v.r.tab === t} onClick={() => navigate({ tab: t })}>{text}</button>)}
         </nav>
       </div>
       <main>

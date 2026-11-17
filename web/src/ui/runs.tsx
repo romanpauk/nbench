@@ -15,7 +15,7 @@ export function Runs({ v }: { v: View }) {
           <thead><tr><th>date</th><th>commit</th><th>branch</th><th>machine</th><th>cpu</th>{tags.map(t => <th key={t}>{t}</th>)}<th>variants</th><th>suites</th><th /></tr></thead>
           <tbody>{m.runs.map((x, R) => (
             <tr key={x.id} class={`click${R === run ? " on" : ""}`} style={scope.has(R) ? undefined : { opacity: 0.55 }}
-              onClick={() => navigate({ run: x.id, point: "" }, true)}>
+              onClick={() => navigate({ run: x.id, point: "" })}>
               <td>{x.date}{x.quick ? " (quick)" : ""}</td><td class="name">{x.commit}{x.dirty ? "+" : ""}</td><td>{x.branch}</td>
               <td>{x.machine}</td><td>{x.cpu}</td>{tags.map(t => <td key={t}>{x.tags?.[t] ?? ""}</td>)}
               <td>{x.order.join(", ")}</td><td>{m.suites.filter(s => m.entriesOf(s, R).length).map(s => s.name).join(", ")}</td>
