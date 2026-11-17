@@ -160,6 +160,9 @@ class PerfStat(Collector):
         found = []
         if not shutil.which("perf"):
             found.append("perf_stat: perf is not installed: no counts")
+        elif not self.events and self.preferred:
+            found.append("perf_stat: the host's perf counts none of "
+                         + ", ".join(self.wanted.values()))
         if self.missing:
             found.append("perf_stat: the host does not count "
                          + ", ".join(self.missing))
