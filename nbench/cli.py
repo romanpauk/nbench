@@ -516,7 +516,7 @@ def main(argv=None):
     kept = sub.add_parser(
         "history", help="runs kept between builds (CI): a history "
                         "directory of run files, or an archive "
-                        "(.tar.zst, .tar.gz)",
+                        "(.tar.zst)",
         description="add: the runs of run directories, results.json or run "
                     "files, reports directories, histories or archives, "
                     "into a history or archive (made when there is none); "

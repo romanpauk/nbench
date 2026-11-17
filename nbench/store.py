@@ -3,22 +3,21 @@ agent interface) finds and loads runs here, and nowhere else, from any of:
 
     a reports directory   runs as directories, each with its results.json
                           (and its reports and raw output)
-    a history             runs as files, RUN.json.zst (or .json.gz), each a
-                          results.json alone: what CI keeps between builds
-    an archive            a history in one file, HISTORY.tar.zst (or
-                          .tar.gz): a CI artifact, compressed as one stream
+    a history             runs as files, RUN.json.zst, each a results.json
+                          alone: what CI keeps between builds
+    an archive            a history in one file, HISTORY.tar.zst: a CI
+                          artifact, compressed as one stream
 
 A directory may hold both run directories and run files. history.py
 writes histories and archives."""
 
-import gzip
-import io
 import json
 import math
 import shutil
 import statistics
 import sys
 import tarfile
+from compression import zstd
 from pathlib import Path
 
 from .aggregate import worse_by
@@ -38,12 +37,9 @@ STEPS = {}
 # least noise of any metric (0.1%); the digits past it are noise, which no
 # compression shrinks
 DIGITS = 6
-# statistics of the primary metric that its repetitions give (fill)
-OF_REPETITIONS = ("_median", "_worst", "_spread", "_noise")
-
 # a run kept as a file, compressed; a history in one file
-RUN_FILES = (".json.zst", ".json.gz")
-ARCHIVES = (".tar.zst", ".tar.gz", ".tgz")
+RUN_FILE = ".json.zst"
+ARCHIVE = ".tar.zst"
 
 _warned = set()
 
@@ -54,32 +50,15 @@ def warn(where, text):
         print(f"nbench: {where}: {text}", file=sys.stderr)
 
 
-def zstd():
-    """The standard library's zstd (Python 3.14 and later), else None."""
-    try:
-        from compression import zstd as module
-    except ImportError:
-        return None
-    return module
-
-
-def compress(data):
-    """(bytes, suffix): zstd where Python has it, else gzip."""
-    module = zstd()
-    if module:
-        return module.compress(data, 19), ".zst"
-    return gzip.compress(data, 9, mtime=0), ".gz"
-
-
 def is_archive(path):
-    return str(path).endswith(ARCHIVES)
+    return str(path).endswith(ARCHIVE)
 
 
 def load(path):
     """The results document of a run's directory, its results.json or a run
-    file (RUN.json.zst, RUN.json.gz), in the current shape; None when there
-    is none, or it is not a results document nbench reads (one of a newer
-    nbench, or compressed by a zstd this Python lacks, with a warning)."""
+    file (RUN.json.zst), in the current shape; None when there is none, or
+    it is not a results document nbench reads (one of a newer nbench is,
+    with a warning)."""
     path = Path(path)
     if path.is_dir():
         path = path / "results.json"
@@ -87,15 +66,8 @@ def load(path):
         data = path.read_bytes()
     except OSError:
         return None
-    if path.name.endswith(".zst"):
-        module = zstd()
-        if module is None:
-            warn(path, "compressed with zstd, which Python reads from 3.14 "
-                       "on; left out")
-            return None
-        data = module.decompress(data)
-    elif path.name.endswith(".gz"):
-        data = gzip.decompress(data)
+    if path.name.endswith(RUN_FILE):
+        data = zstd.decompress(data)
     return parse(data, path)
 
 
@@ -114,9 +86,6 @@ def parse(data, where):
 
 def archived(path):
     """(name, document) of an archive's runs."""
-    if str(path).endswith(".tar.zst") and zstd() is None:
-        warn(path, "compressed with zstd, which Python reads from 3.14 on")
-        return []
     found = []
     with tarfile.open(path, "r:*") as archive:
         for member in archive:
@@ -281,8 +250,7 @@ class Store:
         # run directories first: a run in both is read from its directory
         found = sorted(r for r in self.directory.glob("*/results.json")
                        if not r.parent.is_symlink())
-        return found + sorted(p for suffix in RUN_FILES
-                              for p in self.directory.glob("*" + suffix))
+        return found + sorted(self.directory.glob("*" + RUN_FILE))
 
     def signature(self):
         """What changes when its runs do (a reader reloads on it)."""

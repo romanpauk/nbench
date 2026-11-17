@@ -7,7 +7,7 @@ name = "nbench"
 version = "0.1.0"
 description = "Runner and reports for comparing workloads"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 dependencies = []
 
 [project.scripts]

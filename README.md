@@ -11,7 +11,7 @@ a different runner of the same programs, or a compiler.
 
 Two parts:
 
-- `nbench` (Python 3.10+, standard library only): the runner, `nbench run`,
+- `nbench` (Python 3.14+, standard library only): the runner, `nbench run`,
   `ab`, `list`, `report`, `diff`, and `query`: answers from the results, as text
   or JSON, for people, scripts and agents.
 - `include/nbench/bench.hpp` (C++17, header-only): a harness for cases, with no
@@ -338,7 +338,7 @@ listed. A name that matches no metric is an error, not a filter that never
 fails. `nbench query changes --metrics ...` and the agent interface's
 `metrics` filter the same way. A run in a
 detached checkout takes its branch from the CI (GitHub's and GitLab's
-variables). Zstd comes with Python 3.14; an older Python keeps gzip (`.gz`).
+variables).
 
 `examples/github/bench.yml` is a GitHub Actions workflow: each build of the
 kept branch (the default branch, or the repository variable `NBENCH_BRANCH`)

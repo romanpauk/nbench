@@ -885,7 +885,7 @@ class Histories(unittest.TestCase):
     def test_prune_by_age_branch_and_count(self):
         from datetime import datetime
         from nbench import history
-        for to in (self.dir / "history", self.dir / "history.tar.gz"):
+        for to in (self.dir / "history", self.dir / "history.tar.zst"):
             history.add([self.reports], to)
             now = datetime(2026, 3, 10)
             history.prune(to, days=30, keep=["main"], now=now)
@@ -895,21 +895,10 @@ class Histories(unittest.TestCase):
             history.prune(to, runs=1)
             self.assertEqual(self.ids(to), ["run2"])
 
-    def test_without_zstd(self):
-        from unittest import mock
-        from nbench import history, store
-        with mock.patch.object(store, "zstd", return_value=None):
-            history.add([self.reports], self.dir / "history")
-            self.assertTrue(all(p.name.endswith(".json.gz") for p in
-                                (self.dir / "history").iterdir()))
-            with self.assertRaises(history.HistoryError):
-                history.add([self.reports], self.dir / "h.tar.zst")
-        history.add([self.reports], self.dir / "zst")
-        err = io.StringIO()
-        with mock.patch.object(store, "zstd", return_value=None), \
-                contextlib.redirect_stderr(err):
-            self.assertEqual(self.ids(self.dir / "zst"), [])
-        self.assertIn("3.14", err.getvalue())
+    def test_an_archive_is_zstd(self):
+        from nbench import history
+        with self.assertRaises(history.HistoryError):
+            history.add([self.reports], self.dir / "history.tar.gz")
 
     def test_the_branch_of_a_ci_build(self):
         from unittest import mock

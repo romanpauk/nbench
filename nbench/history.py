@@ -1,11 +1,10 @@
 """Histories: the runs kept between builds, as CI keeps them (store.py reads
 them; README, CI).
 
-    a history    a directory of run files, RUN.json.zst each (gzip where
-                 Python has no zstd): a run's results.json alone, kept
-                 small (store.kept); run directories may sit beside them
-    an archive   a history in one file, HISTORY.tar.zst (or .tar.gz): a CI
-                 artifact. Its runs are compressed as one stream, which
+    a history    a directory of run files, RUN.json.zst each: a run's
+                 results.json alone, kept small (store.kept); run
+                 directories may sit beside them
+    an archive   a history in one file, HISTORY.tar.zst: a CI artifact. Its runs are compressed as one stream, which
                  shares what runs repeat (keys, cases, variants): about
                  half the size of the run files.
 
@@ -17,6 +16,7 @@ import io
 import json
 import os
 import tarfile
+from compression import zstd
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -64,6 +64,8 @@ def add(sources, to):
     history or an archive, made when there is none) has not; returns the
     documents added."""
     to = Path(to)
+    if ".tar" in to.name and not store.is_archive(to):
+        raise HistoryError(f"{to}: an archive is {store.ARCHIVE}")
     existing = store.Store(to).runs() if to.exists() else []
     have = {store.key_of(d, doc) for d, doc in existing}
     added = []
@@ -79,25 +81,18 @@ def add(sources, to):
     else:
         to.mkdir(parents=True, exist_ok=True)
         for document in added:
-            data, suffix = store.compress(stored(document))
-            write(to / f"{name_of(document)}.json{suffix}", data)
+            write(to / (name_of(document) + store.RUN_FILE),
+                  zstd.compress(stored(document), 19))
     return added
 
 
 def write_archive(path, documents):
     """An archive of documents, written whole (atomically)."""
     path = Path(path)
-    if str(path).endswith(".tar.zst"):
-        if store.zstd() is None:
-            raise HistoryError(f"{path}: zstd needs Python 3.14 or later; "
-                               "name it .tar.gz")
-        mode, options = "w:zst", {"level": 19}
-    else:
-        mode, options = "w:gz", {"compresslevel": 9}
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     named = sorted((name_of(d), d) for d in documents)
-    with tarfile.open(temporary, mode, **options) as archive:
+    with tarfile.open(temporary, "w:zst", level=19) as archive:
         for name, document in named:
             data = stored(document)
             info = tarfile.TarInfo(f"{name}.json")
