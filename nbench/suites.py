@@ -4,6 +4,7 @@ import itertools
 import re
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -259,7 +260,12 @@ class Suite:
 
 class Native(Suite):
     """A program built with nbench/bench.hpp: --list names its cases,
-    --run CASE runs one and prints the nbench protocol."""
+    --run CASE runs one and prints the nbench protocol.
+
+    binary   the program: a path with {name} substitutions, or
+             binary(variant) -> path, called once for each variant before
+             its cases are listed, which may build the program (of sources
+             a project generates for each variant)"""
 
     kind = "native"
     protocol = True
@@ -268,9 +274,20 @@ class Native(Suite):
     def __init__(self, name, binary, *, args=(), **options):
         super().__init__(name, **options)
         self.binary, self.args = binary, list(args)
+        self.programs, self.programs_lock = {}, threading.Lock()
+
+    def program(self, run, variant):
+        """The program of a variant: binary(variant) once, when binary is
+        a function; else binary with the variant's substitutions."""
+        if not callable(self.binary):
+            return run.expand(self.binary, variant)
+        with self.programs_lock:
+            if variant.name not in self.programs:
+                self.programs[variant.name] = str(self.binary(variant))
+            return self.programs[variant.name]
 
     def list_cases(self, run, variant):
-        binary = run.expand(self.binary, variant)
+        binary = self.program(run, variant)
         listed = subprocess.run(
             [binary, "--list"],
             env=run.env(variant, self),
@@ -287,7 +304,7 @@ class Native(Suite):
         ns = int(self.min_time_of(case, run.quick, run.min_time) * 1e9)
         return self.wrap(
             [
-                run.expand(self.binary, variant),
+                self.program(run, variant),
                 "--run",
                 case.name,
                 "--min-time-ns",

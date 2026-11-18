@@ -99,7 +99,7 @@ value, named `this[g++]`, each compared with the reference of its own cell.
 
 | suite | cases | a run |
 |---|---|---|
-| `Native(name, binary)` | `binary --list` | `--run CASE`, the nbench protocol |
+| `Native(name, binary)` | `binary --list` | `--run CASE`, the nbench protocol; `binary` may be `binary(variant) -> path`, called once per variant, which builds the program |
 | `GoogleBenchmark(name, binary)` | `--benchmark_list_tests` | `--benchmark_filter=^CASE$ --benchmark_format=json` |
 | `Command(name, run, values=...)` | each combination of values (or a list of them), or each entry of `run` when it is a dict | `sh -c`, parsed by `parse` and collectors |
 | `Programs(name, {title: command})` | each program whose tools are installed | alone, under `usage()` and `perf_stat()` |
@@ -421,6 +421,11 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
 - `NBENCH_CONTEXT` hooks run before `--list` too (silently): a program that
   refuses an environment (a preloaded library that does not replace malloc)
   lists no cases, which a variant's `requires` can test.
+- `s.pause()` and `s.resume()` stop and start the thread's clock and counters
+  around work of an iteration the case does not measure: a batch of objects
+  made new for the measured part, which uses them up. A case that pauses is
+  timed by the time it ran unpaused, as with `set_ns`. A pause costs a few
+  system calls, so a case pauses once for a batch of operations.
 - `nbench::Histogram` (buckets of eight per power of two) and `nbench::ticks()`
   for the latency of single calls: `h.report(s, "malloc", nbench::ticks_per_ns())`
   reports the sub-case `latency/malloc` with `p50_ns` … `max_ns`.

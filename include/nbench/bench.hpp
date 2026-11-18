@@ -494,6 +494,28 @@ public:
     run.most(run.manual, ns);
     run.has_manual.store(1);
   }
+  // Stops this thread's clock and counters, for work of an iteration the
+  // case does not measure (making the objects the measured part uses up);
+  // resume() starts them again. A case that pauses is timed by the time it
+  // ran unpaused, as set_ns times it. Each pause costs a few system calls,
+  // so a case pauses once for a batch of operations, not for each.
+  void pause() {
+    if (!started || finished || paused) {
+      return;
+    }
+    paused = true;
+    const uint64_t now = platform::now_ns();
+    collect();
+    measured_ns += now - since;
+  }
+  void resume() {
+    if (!paused) {
+      return;
+    }
+    paused = false;
+    has_paused = true;
+    restart();
+  }
   // Fails the case with a message that lives as long as the program (a
   // literal); return from the case after it.
   void fail(const char *message) { run.fail(message); }
@@ -545,18 +567,39 @@ private:
     if (failed()) {
       left = 0;
     }
+    restart();
+    run.least(run.start, since);
+  }
+  // Starts this thread's counters and clock. The processor time is read
+  // within the counters, so that it is not of starting and stopping them,
+  // which a case that pauses does often.
+  void restart() {
     faults = platform::minor_faults();
-    cpu = platform::thread_cpu_ns();
     counters.start();
-    run.least(run.start, platform::now_ns());
+    cpu = platform::thread_cpu_ns();
+    since = platform::now_ns();
   }
   void finish() {
+    if (paused) {
+      // A case that ends paused measured nothing since.
+      finished = true;
+      run.most(run.stop, platform::now_ns());
+      set_ns(measured_ns);
+      return;
+    }
     const uint64_t now = platform::now_ns();
-    const Counts counts = counters.stop();
-    const int64_t more = platform::minor_faults() - faults;
-    const int64_t cpu_now = platform::thread_cpu_ns();
+    collect();
     finished = true;
     run.most(run.stop, now);
+    if (has_paused) {
+      set_ns(measured_ns + (now - since));
+    }
+  }
+  // Adds what this thread counted since it last started counting.
+  void collect() {
+    const int64_t cpu_now = platform::thread_cpu_ns();
+    const Counts counts = counters.stop();
+    const int64_t more = platform::minor_faults() - faults;
     for (int k = 0; k < Counters::N; ++k) {
       if (counts.value[k] < 0) {
         run.missing[k].store(1);
@@ -577,8 +620,10 @@ private:
   Counters counters;
   uint64_t left = 0;
   uint64_t per_iteration_ops = 1, total_ops = 0;
+  uint64_t since = 0, measured_ns = 0;
   int64_t faults = 0, cpu = 0;
   bool started = false, finished = false, has_total = false;
+  bool paused = false, has_paused = false;
 };
 
 namespace detail {
