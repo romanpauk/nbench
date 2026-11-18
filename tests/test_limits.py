@@ -96,6 +96,15 @@ class Limits(unittest.TestCase):
         self.assertTrue(said)
 
 
+class FileNames(unittest.TestCase):
+    def test_names_that_differ_have_files_that_differ(self):
+        from nbench.runner import safe
+
+        self.assertNotEqual(safe("resolve D<i> &"), safe("resolve D<i> *"))
+        self.assertEqual(safe("plain-name.1"), "plain-name.1")
+        self.assertLessEqual(len(safe("x" * 400)), 150)
+
+
 class Repeated(unittest.TestCase):
     def test_native_lines_of_repetitions(self):
         lines = [

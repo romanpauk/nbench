@@ -3,6 +3,7 @@ aggregated, derived and written to a report directory."""
 
 import concurrent.futures
 import csv
+import hashlib
 import inspect
 import itertools
 import json
@@ -123,7 +124,14 @@ def takes_two(fn):
 
 
 def safe(text):
-    return re.sub(r"[^\w.-]", "_", text)[:150]
+    """A file name of a name: its characters a file name may hold, and, when
+    it held others or was cut, a hash of it, so that two names ("f<i> &",
+    "f<i> *") never share a file."""
+    plain = re.sub(r"[^\w.-]", "_", text)
+    if plain == text and len(plain) <= 150:
+        return plain
+    digest = hashlib.sha256(text.encode()).hexdigest()[:8]
+    return f"{plain[:140]}-{digest}"
 
 
 class Plan:
