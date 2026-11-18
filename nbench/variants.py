@@ -152,10 +152,125 @@ class PrepareError(Exception):
     pass
 
 
+def git(*arguments):
+    return subprocess.run(["git", *map(str, arguments)], capture_output=True)
+
+
+def extract(git_dir, commit, path):
+    """The tree of a commit of the repository at git_dir, into path."""
+    archive = git("--git-dir", git_dir, "archive", "--format=tar", commit)
+    if archive.returncode != 0:
+        raise PrepareError(
+            f"git archive {commit[:12]} failed: {archive.stderr.decode().strip()}"
+        )
+    path.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(path, filter="data")
+
+
+def checkout(path):
+    """The git directory of the repository checked out at path, else None
+    (a path inside another repository's work tree is not one)."""
+    if not path.is_dir():
+        return None
+    found = git(
+        "-C",
+        path,
+        "rev-parse",
+        "--path-format=absolute",
+        "--show-toplevel",
+        "--git-dir",
+    )
+    if found.returncode != 0:
+        return None
+    top, git_dir = found.stdout.decode().splitlines()[:2]
+    return Path(git_dir) if Path(top) == path.resolve() else None
+
+
+def has_commit(git_dir, commit):
+    return (
+        git("--git-dir", git_dir, "cat-file", "-e", f"{commit}^{{commit}}").returncode
+        == 0
+    )
+
+
+def submodules(git_dir, work, commit, prefix=""):
+    """(path in the tree, git directory, commit) of every submodule of a
+    commit, nested ones after the one they are in: each gitlink that the
+    commit's .gitmodules names, from its repository as the working
+    repository has it (the git directory's modules/NAME, as git resolves
+    it in a worktree too, or the checkout at its path in work)."""
+    listed = git("--git-dir", git_dir, "ls-tree", "-r", "-z", commit)
+    if listed.returncode != 0:
+        raise PrepareError(f"git ls-tree {commit[:12]} failed")
+    links = {}
+    for entry in listed.stdout.decode().split("\0"):
+        if entry:
+            mode_type_object, path = entry.split("\t", 1)
+            _, kind, pinned = mode_type_object.split()
+            if kind == "commit":
+                links[path] = pinned
+    if not links:
+        return []
+    names = {}
+    found = git(
+        "--git-dir",
+        git_dir,
+        "config",
+        "-z",
+        "--blob",
+        f"{commit}:.gitmodules",
+        "--get-regexp",
+        r"^submodule\..*\.path$",
+    )
+    for record in found.stdout.decode().split("\0"):
+        if "\n" in record:
+            key, path = record.split("\n", 1)
+            names[path] = key[len("submodule.") : -len(".path")]
+    made = []
+    for path, pinned in sorted(links.items()):
+        if path not in names:  # a gitlink git does not take for a submodule
+            continue
+        where = prefix + path
+        modules = git(
+            "--git-dir",
+            git_dir,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            f"modules/{names[path]}",
+        )
+        kept = Path(modules.stdout.decode().strip())
+        candidates = (
+            [kept] if modules.returncode == 0 and (kept / "HEAD").exists() else []
+        )
+        checked_out = checkout(work / path) if work else None
+        if checked_out:
+            candidates.append(checked_out)
+        if not candidates:
+            raise PrepareError(
+                f"submodule {where} of {commit[:12]}: no repository of it here; "
+                "check it out (git submodule update --init --recursive)"
+            )
+        sub_dir = next((d for d in candidates if has_commit(d, pinned)), None)
+        if sub_dir is None:
+            raise PrepareError(
+                f"submodule {where}: its commit {pinned[:12]} is not in its "
+                f"repository ({candidates[0]}); fetch it (git -C {where} fetch, "
+                "or git submodule update --init --recursive) and run again"
+            )
+        sub_work = work / path if work and checked_out else None
+        made.append((where, sub_dir, pinned))
+        made += submodules(sub_dir, sub_work, pinned, where + "/")
+    return made
+
+
 class Worktree:
     """The tree of a git commit of the project, extracted once into the
-    cache with git archive: the repository is left as it is. {tree} and
-    {commit}. Submodules are not included."""
+    cache with git archive: the repository is left as it is. Its
+    submodules (nested ones too) are extracted into it at the commits it
+    pins, from their repositories here; a commit not here fails the
+    variant. {tree} and {commit}."""
 
     def __init__(self, ref):
         self.ref = ref
@@ -176,20 +291,32 @@ class Worktree:
         if found.returncode != 0:
             raise PrepareError(f"no commit {self.ref}: {found.stderr.strip()}")
         sha = found.stdout.strip()
+        located = git(
+            "-C",
+            ctx.root,
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+        )
+        if located.returncode != 0:
+            raise PrepareError(f"{ctx.root}: {located.stderr.decode().strip()}")
+        top, git_dir = located.stdout.decode().splitlines()[:2]
+        parts = submodules(Path(git_dir), Path(top), sha)
         path = ctx.cache / "trees" / sha[:12]
-        if not (path / ".nbench-tree").exists():
-            archive = subprocess.run(
-                ["git", "-C", str(ctx.root), "archive", "--format=tar", sha],
-                capture_output=True,
-            )
-            if archive.returncode != 0:
-                raise PrepareError(f"git archive {sha[:12]} failed")
+        marker = path / ".nbench-tree"
+        # the tree and the submodules it was made with
+        made = "".join(
+            f"{line}\n" for line in [sha, *(f"{p} {c}" for p, _, c in parts)]
+        )
+        if not marker.exists() or marker.read_text() != made:
             if path.exists():
                 shutil.rmtree(path)
-            path.mkdir(parents=True)
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(path, filter="data")
-            (path / ".nbench-tree").write_text(sha + "\n")
+            extract(git_dir, sha, path)
+            for where, sub_dir, commit in parts:
+                ctx.log.write(f"submodule {where} at {commit}\n")
+                extract(sub_dir, commit, path / where)
+            marker.write_text(made)
         return {"tree": str(path), "commit": sha[:12]}
 
 

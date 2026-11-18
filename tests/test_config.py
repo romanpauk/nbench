@@ -32,6 +32,74 @@ class Worktree(unittest.TestCase):
         finally:
             shutil.rmtree(repo)
 
+    def test_commit_tree_with_submodules(self):
+        """A commit's submodules, nested ones too, are in its tree at the
+        commits it pins, read from their repositories in a worktree of the
+        project; a pinned commit not here fails, saying which."""
+        top = Path(tempfile.mkdtemp(prefix="nbench-repo-"))
+        try:
+
+            def git(where, *arguments):
+                done = subprocess.run(
+                    [
+                        *("git", "-C", str(where), "-c", "user.name=t"),
+                        *("-c", "user.email=t@t", "-c", "protocol.file.allow=always"),
+                        *arguments,
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return done.stdout.strip()
+
+            def commit(where, files):
+                for name, text in files.items():
+                    (where / name).write_text(text)
+                git(where, "add", "-A")
+                git(where, "commit", "-qm", "c")
+                return git(where, "rev-parse", "HEAD")
+
+            for name in ("inner", "lib", "app"):
+                (top / name).mkdir()
+                git(top / name, "init", "-q")
+            commit(top / "inner", {"inner.txt": "inner\n"})
+            git(top / "lib", "submodule", "add", "-q", top / "inner", "deps/inner")
+            pinned = commit(top / "lib", {"lib.txt": "pinned\n"})
+            later = commit(top / "lib", {"lib.txt": "later\n"})
+            git(top / "app", "submodule", "add", "-q", top / "lib", "third_party/lib")
+            git(top / "app" / "third_party" / "lib", "checkout", "-q", pinned)
+            commit(top / "app", {"app.txt": "app\n"})
+            # a worktree of the project, its submodules checked out there
+            git(top / "app", "worktree", "add", "-q", top / "work")
+            git(top / "work", "submodule", "update", "-q", "--init", "--recursive")
+            # its checkout of lib elsewhere: the tree is of the pinned commit
+            git(top / "work" / "third_party" / "lib", "checkout", "-q", later)
+            from nbench.variants import Context, PrepareError, worktree
+
+            with open(top / "log", "w") as log:
+                ctx = Context(top / "work", top / "cache", log)
+                tree = Path(worktree("HEAD")(ctx, {})["tree"])
+                self.assertEqual((tree / "app.txt").read_text(), "app\n")
+                lib = tree / "third_party" / "lib"
+                self.assertEqual((lib / "lib.txt").read_text(), "pinned\n")
+                self.assertEqual((lib / "deps/inner/inner.txt").read_text(), "inner\n")
+
+                # a pinned commit the repositories here do not have
+                elsewhere = commit(top / "lib", {"lib.txt": "not fetched\n"})
+                git(
+                    top / "work",
+                    "update-index",
+                    "--cacheinfo",
+                    f"160000,{elsewhere},third_party/lib",
+                )
+                git(top / "work", "commit", "-qm", "c")
+                with self.assertRaises(PrepareError) as raised:
+                    worktree("HEAD")(ctx, {})
+                for said in ("third_party/lib", elsewhere[:12], "fetch"):
+                    self.assertIn(said, str(raised.exception))
+        finally:
+            shutil.rmtree(top)
+
 
 class Configs(unittest.TestCase):
     """Runs of small configs, each a project of its own."""

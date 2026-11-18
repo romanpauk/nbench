@@ -69,7 +69,11 @@ is on `sys.path`, so it can import the project's modules.
 
 - `git:REF`: the commit's tree (extracted with `git archive` into the cache; the
   repository is not touched), built by the config's `build` steps. The factory
-  gets `"{build}"` (or `"{tree}"` without build steps).
+  gets `"{build}"` (or `"{tree}"` without build steps). The commit's submodules,
+  nested ones too, are in the tree at the commits it pins, taken from their
+  repositories as this checkout has them (a worktree's too); a pinned commit
+  that is not there fails the variant, naming the submodule and the commit to
+  fetch. nbench fetches nothing.
 - `cmake:OPTIONS`: the working tree built with the config's `cmake` step and
   these options added.
 
