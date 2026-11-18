@@ -31,9 +31,10 @@ class HistoryError(Exception):
 
 
 def name_of(document: Document) -> str:
-    """A run's file name, without its suffix: its time, then its id."""
+    """A run's file name, without its suffix: its time, then its id (an
+    archive's runs are in the order of their names)."""
     meta = document["meta"]
-    stamp = meta.get("stamp") or meta.get("date", "").replace(" ", "-").replace(":", "")
+    stamp = store.started(meta).replace(" ", "-").replace(":", "")
     # a run of an nbench that gave runs no id: a hash of what it is
     ident = (
         meta.get("id") or hashlib.sha256(store.key_of(document).encode()).hexdigest()

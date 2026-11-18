@@ -96,6 +96,8 @@ def host_meta(root, host, machine=None, tags=None, commit_link=None):
         "id": uuid.uuid4().hex,
         "date": f"{now:%Y-%m-%d %H:%M}",
         "stamp": f"{now:%Y-%m-%d-%H%M%S}",
+        # what orders the runs of one second (store.started)
+        "started": f"{now:%Y-%m-%d-%H%M%S.%f}",
         "machine": machine_name(machine),
         "branch": "" if branch == "HEAD" else branch,
         "tags": dict(tags or {}),

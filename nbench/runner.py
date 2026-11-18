@@ -195,6 +195,9 @@ class Run:
         self.meta = host_meta(
             self.root, self.host, machine or config.machine, tags, config.commit_url
         )
+        # the run's directory: the one given, else one of the reports,
+        # which execute makes the run's own (claim)
+        self.given_out = bool(out)
         self.out = (
             Path(out)
             if out
@@ -205,11 +208,32 @@ class Run:
                 f"{'-quick' if quick else ''}"
             )
         )
-        self.work = self.out / "fixtures"
         self.skipped, self.skip_seen = [], set()
         self.variants = self.resolve(specs)
         self.reference_name = reference
         self.runs, self.rows, self.parents = {}, [], {}
+
+    @property
+    def work(self):
+        return self.out / "fixtures"
+
+    def claim(self):
+        """Makes the run's directory. One of the reports is the run's own:
+        where a run of the same second and commit has it already, the
+        name takes the first free suffix, -2, -3..., which sorts after
+        it."""
+        if self.given_out:
+            self.out.mkdir(parents=True, exist_ok=True)
+            return
+        self.out.parent.mkdir(parents=True, exist_ok=True)
+        name, n = self.out.name, 2
+        while True:
+            try:
+                self.out.mkdir()
+                return
+            except FileExistsError:
+                self.out = self.out.with_name(f"{name}-{n}")
+                n += 1
 
     # ---- variants ----
 
@@ -614,7 +638,7 @@ class Run:
             return {"error": f"{type(error).__name__}: {error}"}
 
     def execute(self):
-        self.out.mkdir(parents=True, exist_ok=True)
+        self.claim()
         self.prepare()
         for suite in self.config.suites:
             suite.expressions = {

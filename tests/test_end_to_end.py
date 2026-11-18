@@ -14,6 +14,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import CONFIG, ROOT, packed_data
 
@@ -372,6 +373,73 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(replies[4]["result"]["isError"])
         self.assertEqual(replies[5]["error"]["code"], -32602)
         self.assertEqual(replies[6]["error"]["code"], -32601)
+
+    def test_runs_of_one_second(self):
+        """Two runs started in the same second (the clock held there) are
+        two runs: each its own directory and id, in the order they ran."""
+        from datetime import datetime
+
+        git = ["git", "-C", str(self.dir), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", str(self.dir)], check=True)
+        subprocess.run([*git, "add", "nbench_conf.py"], check=True)
+        subprocess.run([*git, "commit", "-qm", "one"], check=True)
+        commit = subprocess.run(
+            [*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True
+        ).stdout.strip()
+        reports = self.dir / "reports"
+        times = [datetime(2026, 1, 2, 3, 4, 5, 100), datetime(2026, 1, 2, 3, 4, 5, 200)]
+        with mock.patch("nbench.meta.datetime") as clock:
+            clock.datetime.now.side_effect = times
+            for _ in times:
+                code, _, err = self.nbench("run", "-C", str(self.config))
+                self.assertIn(code, (0, 1), err)
+        first, second = (
+            json.loads(p.read_text())
+            for p in sorted(reports.glob("*/results.json"))
+            if not p.parent.is_symlink()
+        )
+        name = f"2026-01-02-030405-{commit}"
+        self.assertEqual(
+            sorted(
+                p.name for p in reports.iterdir() if p.is_dir() and not p.is_symlink()
+            ),
+            [name, name + "-2"],
+        )
+        self.assertEqual(first["meta"]["started"], "2026-01-02-030405.000100")
+        self.assertEqual(second["meta"]["started"], "2026-01-02-030405.000200")
+        self.assertNotEqual(first["meta"]["id"], second["meta"]["id"])
+        self.assertEqual((reports / "latest").resolve().name, name + "-2")
+        # the runs, the latest first; each named by its id
+        _, out, _ = self.nbench("query", "runs", "--dir", str(reports), "--json")
+        ids = [r["id"] for r in json.loads(out)["runs"]]
+        self.assertEqual(ids, [second["meta"]["id"], first["meta"]["id"]])
+        # the first by a prefix of its id; the latest of the commit by it
+        for ref, run in ((ids[1][:8], ids[1]), (commit, ids[0])):
+            _, out, _ = self.nbench(
+                "query",
+                "case",
+                "-s",
+                "work",
+                "-c",
+                "n3",
+                "-r",
+                ref,
+                "--dir",
+                str(reports),
+                "--json",
+            )
+            self.assertEqual(json.loads(out)["run"], run)
+        page = packed_data((reports / "explorer.html").read_text())
+        self.assertEqual([r["href"] for r in page["runs"]], [f"{name}/", f"{name}-2/"])
+        # each kept once in a history, in the order they ran
+        archive = self.dir / "history.tar.zst"
+        for added in ("2 runs", "0 runs"):
+            _, out, _ = self.nbench(
+                "history", "add", str(reports), "--to", str(archive)
+            )
+            self.assertIn(added, out)
+        _, out, _ = self.nbench("query", "runs", "--dir", str(archive), "--json")
+        self.assertEqual([r["id"] for r in json.loads(out)["runs"]], ids)
 
     def test_jobs(self):
         """Measuring for an agent: nbench mcp --allow-run starts jobs that

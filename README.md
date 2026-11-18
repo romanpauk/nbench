@@ -247,8 +247,8 @@ does stopping nbench. The memory limit is a cgroup's (`systemd-run --user
 --scope`, cgroup v2): where there is none, a run with a memory limit stops
 before it starts, as its results would not be of what was asked.
 
-A run's directory (`build/nbench/reports/DATE-COMMIT/`, `latest` links the last
-full run) holds `report.md`, `report.html` (the explorer of that run),
+A run's directory (`build/nbench/reports/DATE-COMMIT/`, `-2`, `-3`... after
+the name of a run of the same second; `latest` links the last full run) holds `report.md`, `report.html` (the explorer of that run),
 `results.json` (aggregates, metric definitions, the run), `results.csv` (every
 run) and `raw/` (every run's output). The markdown report gives the variants and
 host, a summary, the **gaps** (cases where the reference's best is worse than

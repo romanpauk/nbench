@@ -292,6 +292,13 @@ def definitions(stored: dict[str, Document]) -> dict[str, Document]:
     return out
 
 
+def started(meta: Document) -> str:
+    """When a run started, as runs sort: to the microsecond; an older
+    run's stamp (its second) or date (its minute), which sorts before the
+    runs started within it."""
+    return str(meta.get("started") or meta.get("stamp") or meta.get("date", ""))
+
+
 def key_of(document: Document) -> str:
     """What makes a run itself, wherever it was copied to: its id, else
     (an nbench that gave runs none) what it says of itself."""
@@ -330,7 +337,7 @@ class Store:
         there twice (by its id) is there once, a run directory before a
         run file; links (latest) are skipped."""
         # (directory, document, name): a run directory's or file's name
-        # orders runs of the same second
+        # orders runs of the same time
         candidates: list[tuple[Path | None, Document, str]]
         if self.archive:
             candidates = [
@@ -356,12 +363,7 @@ class Store:
                 continue
             seen.add(key)
             found.append((directory, document, name))
-        found.sort(
-            key=lambda r: (
-                r[1]["meta"].get("stamp") or r[1]["meta"].get("date", ""),
-                r[2],
-            )
-        )
+        found.sort(key=lambda r: (started(r[1]["meta"]), r[2]))
         pairs = [(directory, document) for directory, document, _ in found]
         return pairs[-limit:] if limit else pairs
 
@@ -403,7 +405,7 @@ class Store:
                 continue
             directory = path.parent if path.name == "results.json" else None
             name = directory.name if directory else path.name
-            when = meta.get("stamp") or meta.get("date", "")
+            when = started(meta)
             ident = meta.get("id") or json.dumps(meta, sort_keys=True, default=str)
             listed.append(((when, name), ident, path))
         # a run there twice is read from the first found (its directory)
