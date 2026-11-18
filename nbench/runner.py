@@ -22,7 +22,7 @@ from .meta import describe, host_meta
 from .metrics import FALLBACK, Metrics
 from .scheduler import Job, schedule
 from .store import SCHEMA, save
-from .suites import Python, flatten
+from .suites import Native, Python, flatten, seconds
 from .topology import Host
 from .variants import Context, Missing, PrepareError, Variant, expand, from_spec, plain
 
@@ -149,6 +149,8 @@ class Run:
         suites=None,
         repetitions=None,
         min_time=None,
+        limits=None,
+        budget=None,
         serial=False,
         cpus=None,
         out=None,
@@ -163,7 +165,16 @@ class Run:
         self.repetitions = repetitions or (
             config.quick_repetitions if quick else config.repetitions
         )
+        # The command line's repetitions replace a suite's.
+        self.forced_repetitions = repetitions
         self.min_time = min_time or config.min_time
+        # What the command line sets of how long a case runs, which replaces
+        # what a suite and the config set: min_time, max_wall,
+        # min_iterations, stable, iterations and in_process.
+        self.forced = {k: v for k, v in (limits or {}).items() if v is not None}
+        if min_time is not None:
+            self.forced["min_time"] = min_time
+        self.budget = seconds(budget) if budget else None
         self.filter = re.compile(filter) if filter else None
         self.suite_filter = re.compile(suites) if suites else None
         self.host = Host(cpus)
@@ -386,16 +397,54 @@ class Run:
                 plans.append(Plan(suite, chosen, variants, listed))
         return plans
 
+    def repetitions_of(self, suite):
+        """The repetitions of a suite of programs: the command line's, else
+        the suite's, else the config's. A Python suite repeats as it says."""
+        return self.forced_repetitions or suite.repetitions or self.repetitions
+
+    def apply_budget(self, plans):
+        """With a budget, the time of each run: the budget over the runs the
+        cores take side by side (one at a time when serial), half of it the
+        minimum time and most of it the wall time, at least a millisecond.
+        The command line's own --min-time and --max-wall stay."""
+        if not self.budget:
+            return
+        runs = sum(
+            len(p.cases) * len(p.variants) * self.repetitions_of(p.suite)
+            for p in plans
+            if not isinstance(p.suite, Python)
+        )
+        if not runs:
+            return
+        slots = 1 if self.serial else max(1, len(self.host.cores))
+        share = self.budget * slots / runs
+        self.forced.setdefault("min_time", max(0.001, share / 2))
+        self.forced.setdefault("max_wall", max(0.002, share * 0.8))
+        self.say(
+            f"budget {self.budget:g}s: {runs} runs on {slots} cores, "
+            f"{self.forced['min_time'] * 1000:.1f} ms each"
+        )
+
     def jobs(self, plans):
         buckets: dict[str, list[Any]] = {"core": [], "group": [], "alone": []}
+        self.apply_budget(plans)
         for plan in plans:
             suite = plan.suite
             if isinstance(suite, Python):
                 continue
-            repetitions = suite.repetitions or self.repetitions
+            repetitions = self.repetitions_of(suite)
             parts = suite.passes()
+            # Repetitions in one process: one job runs them all.
+            together = (
+                repetitions
+                if parts == 1
+                and suite.protocol
+                and isinstance(suite, Native)
+                and suite.in_process_of(self)
+                else 1
+            )
             for index, case in enumerate(plan.cases):
-                for repetition in range(repetitions):
+                for repetition in range(1 if together > 1 else repetitions):
                     shift = (repetition + index) % len(plan.variants)
                     for variant in plan.variants[shift:] + plan.variants[:shift]:
                         if not plan.has(case.name, variant):
@@ -405,7 +454,9 @@ class Run:
                             continue
                         try:
                             argvs = [
-                                suite.argv(case, variant, self, part)
+                                suite.argv(case, variant, self, part, together)
+                                if together > 1
+                                else suite.argv(case, variant, self, part)
                                 for part in range(parts)
                             ]
                             env = self.env(variant, suite)
@@ -577,6 +628,15 @@ class Run:
 
         def finished(job, metrics):
             progress(f"{job.suite.name}/{job.case.name}")
+            repeated = (
+                metrics.pop("repeated", None) if isinstance(metrics, dict) else None
+            )
+            if repeated:
+                # the repetitions one process ran: a record each
+                for repetition, each in enumerate([metrics, *repeated]):
+                    each = self.finish(job.suite, job.variant, each)
+                    self.record(job.suite, job.case.name, job.variant, repetition, each)
+                return
             if job.parts > 1:
                 key = (job.suite.name, job.case.name, job.variant.name, job.repetition)
                 done = passes.setdefault(key, {})
@@ -828,7 +888,9 @@ class Run:
                 "project": self.config.name,
                 "reference": self.reference,
                 "repetitions": self.repetitions,
-                "min_time": str(self.min_time),
+                "min_time": str(self.forced.get("min_time", self.min_time)),
+                "limits": dict(self.forced),
+                "budget": self.budget,
                 "quick": self.quick,
                 "serial": self.serial,
                 "filter": self.filter.pattern if self.filter else "",

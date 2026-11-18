@@ -35,6 +35,16 @@ def seconds(spec):
     return float(found.group(1)) * scale[found.group(2)]
 
 
+def fraction(spec):
+    """0.02 or "2%" as a fraction."""
+    if isinstance(spec, (int, float)):
+        return float(spec)
+    text = str(spec).strip()
+    if text.endswith("%"):
+        return float(text[:-1]) / 100
+    return float(text)
+
+
 def names(listing):
     """Case names, one per line: Google Benchmark's may hold spaces."""
     return [line.strip() for line in listing.splitlines() if line.strip()]
@@ -66,6 +76,21 @@ class Suite:
                  the case's threads
     min_time     a time ("0.5s") or {regex: time or (full, quick)}: a
                  longer run for the cases that need one
+    max_wall     the wall time a case runs at most, as a case that pauses
+                 for work it does not measure runs longer than it measures
+                 (default: ten times min_time)
+    min_iterations  the iterations after which a case has run enough
+                 whatever its time: for counts, which a short run gives
+    stable       a fraction (0.02, "2%"): a case has run enough once two
+                 spans in a row of a millisecond agree on its time per
+                 iteration within it
+    iterations   iterations every case runs, in place of calibrating
+    in_process   the repetitions of a case in one process of a native
+                 program, one after the other, not each in a process of
+                 its own interleaved with the other variants'
+                 The command line's --min-time, --max-wall,
+                 --min-iterations, --stable, --iterations and --budget
+                 replace the suite's; the suite's replace the config's.
     quick        the cases of --quick: None every case, False none, a list of
                  names or a regular expression
     repetitions  replaces the run's repetitions for this suite
@@ -116,6 +141,11 @@ class Suite:
         alone=None,
         placement=None,
         min_time=None,
+        max_wall=None,
+        min_iterations=None,
+        stable=None,
+        iterations=None,
+        in_process=False,
         quick=None,
         repetitions=None,
         agree=(),
@@ -142,6 +172,9 @@ class Suite:
         self.group = group or default_group
         self.alone = re.compile(alone) if alone else None
         self.placement, self.min_time, self.quick = placement, min_time, quick
+        self.max_wall, self.min_iterations = max_wall, min_iterations
+        self.stable, self.iterations = stable, iterations
+        self.in_process = in_process
         self.repetitions, self.agree = repetitions, list(agree)
         self.derive = dict(derive or {})
         self.variants, self.requires = variants, requires
@@ -190,6 +223,40 @@ class Suite:
         if self.alone and self.alone.search(case.name):
             return "alone"
         return host.placement(case.threads)
+
+    def limits_of(self, case, run):
+        """How long a case runs: its minimum time and wall time in seconds,
+        the iterations after which it ran enough, the stability that ends it
+        (a fraction) and fixed iterations, each 0 or None when not set; of
+        the command line (run.forced), else the suite, else the config."""
+        forced = getattr(run, "forced", {}) or {}
+        config = getattr(run, "config", None)
+
+        def pick(key, own):
+            if forced.get(key) is not None:
+                return forced[key]
+            if own is not None:
+                return own
+            return getattr(config, key, None) if config is not None else None
+
+        if forced.get("min_time") is not None:
+            min_time = seconds(forced["min_time"])
+        else:
+            min_time = self.min_time_of(case, run.quick, run.min_time)
+        max_wall = pick("max_wall", self.max_wall)
+        stable = pick("stable", self.stable)
+        return {
+            "min_time": min_time,
+            "max_wall": seconds(max_wall) if max_wall is not None else None,
+            "min_iterations": pick("min_iterations", self.min_iterations),
+            "stable": fraction(stable) if stable is not None else None,
+            "iterations": pick("iterations", self.iterations),
+        }
+
+    def in_process_of(self, run):
+        """Whether the repetitions of a case run in one process."""
+        forced = getattr(run, "forced", {}) or {}
+        return bool(forced.get("in_process") or self.in_process)
 
     def min_time_of(self, case, quick, default):
         spec = self.min_time
@@ -300,19 +367,26 @@ class Native(Suite):
             )
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
 
-    def argv(self, case, variant, run, part=0):
-        ns = int(self.min_time_of(case, run.quick, run.min_time) * 1e9)
-        return self.wrap(
-            [
-                self.program(run, variant),
-                "--run",
-                case.name,
-                "--min-time-ns",
-                str(ns),
-            ]
-            + [run.expand(a, variant) for a in self.args],
-            part,
-        )
+    def argv(self, case, variant, run, part=0, repetitions=1):
+        limits = self.limits_of(case, run)
+        argv = [
+            self.program(run, variant),
+            "--run",
+            case.name,
+            "--min-time-ns",
+            str(int(limits["min_time"] * 1e9)),
+        ]
+        if limits["max_wall"]:
+            argv += ["--max-wall-ns", str(int(limits["max_wall"] * 1e9))]
+        if limits["min_iterations"]:
+            argv += ["--min-iterations", str(int(limits["min_iterations"]))]
+        if limits["stable"]:
+            argv += ["--stable-pct", str(max(1, round(limits["stable"] * 100)))]
+        if limits["iterations"]:
+            argv += ["--iterations", str(int(limits["iterations"]))]
+        if repetitions > 1:
+            argv += ["--repetitions", str(repetitions)]
+        return self.wrap(argv + [run.expand(a, variant) for a in self.args], part)
 
 
 class GoogleBenchmark(Suite):
@@ -341,14 +415,17 @@ class GoogleBenchmark(Suite):
             )
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
 
-    def argv(self, case, variant, run, part=0):
-        time_s = self.min_time_of(case, run.quick, run.min_time)
+    def argv(self, case, variant, run, part=0, repetitions=1):
+        limits = self.limits_of(case, run)
+        # Google Benchmark takes a time or a number of iterations ("100x").
+        count = limits["iterations"] or limits["min_iterations"]
+        least = f"{int(count)}x" if count else f"{limits['min_time']:g}s"
         return self.wrap(
             [
                 run.expand(self.binary, variant),
                 f"--benchmark_filter=^{posix_escape(case.name)}$",
                 "--benchmark_format=json",
-                f"--benchmark_min_time={time_s:g}s",
+                f"--benchmark_min_time={least}",
             ]
             + [run.expand(a, variant) for a in self.args],
             part,

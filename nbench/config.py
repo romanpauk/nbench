@@ -40,6 +40,9 @@ class Config:
     repetitions, min_time, quick_repetitions, threshold
                       run defaults (threshold: a gap is the reference worse
                       by more than this fraction and its own noise)
+    max_wall, min_iterations, stable
+                      how long a case runs by default (see Suite); a
+                      suite's replace them, the command line's both
     ab_metrics        the metrics `nbench ab` prints beside the primary one
     machine           the machine's name in results (default: NBENCH_MACHINE,
                       else the host's short name); --machine overrides it
@@ -73,6 +76,9 @@ class Config:
         repetitions=2,
         min_time="0.1s",
         quick_repetitions=3,
+        max_wall=None,
+        min_iterations=None,
+        stable=None,
         threshold=0.03,
         ab_metrics=("cycles", "instructions"),
         machine=None,
@@ -93,6 +99,8 @@ class Config:
         self.reports, self.cache = reports, cache
         self.repetitions, self.min_time = repetitions, min_time
         self.quick_repetitions, self.threshold = quick_repetitions, threshold
+        self.max_wall, self.min_iterations = max_wall, min_iterations
+        self.stable = stable
         self.ab_metrics = list(ab_metrics)
         self.machine = machine
         self.path: Path | None = None  # the config file, once loaded

@@ -69,7 +69,42 @@ def common(parser, variants=True):
         parser.add_argument("--reference", help="the variant others are compared with")
         parser.add_argument("-s", "--suite", help="regular expression of suites to run")
         parser.add_argument("--cpus", help="CPUs to use, as for taskset")
-        parser.add_argument("--min-time", help="minimum time per case (0.1s, 500ms)")
+        parser.add_argument(
+            "--min-time",
+            help="minimum time per case (0.1s, 500ms), in place of every suite's",
+        )
+        parser.add_argument(
+            "--max-wall",
+            help="the wall time a case runs at most (default: ten times its "
+            "minimum time)",
+        )
+        parser.add_argument(
+            "--min-iterations",
+            type=int,
+            help="a case has run enough after these iterations, whatever its "
+            "time: for counts (instructions), which a short run gives",
+        )
+        parser.add_argument(
+            "--stable",
+            help="a case has run enough once two spans in a row of a "
+            "millisecond agree on its time per iteration within this (2%%)",
+        )
+        parser.add_argument(
+            "--iterations",
+            type=int,
+            help="the iterations of every case, not calibrated",
+        )
+        parser.add_argument(
+            "--budget",
+            help="the wall time of the programs' runs in all (30s), divided "
+            "among them: each case's minimum time and wall time; not of "
+            "Python suites",
+        )
+        parser.add_argument(
+            "--in-process",
+            action="store_true",
+            help="the repetitions of a case of a native program in one process",
+        )
         parser.add_argument("-r", "--repetitions", type=int)
         parser.add_argument(
             "--machine",
@@ -93,6 +128,17 @@ def tags(items):
             sys.exit(f"nbench: --tag KEY=VALUE, not {item!r}")
         found[key] = value
     return found
+
+
+def limits(args):
+    """How long a case runs, of the command line: what replaces a suite's."""
+    return {
+        "max_wall": getattr(args, "max_wall", None),
+        "min_iterations": getattr(args, "min_iterations", None),
+        "stable": getattr(args, "stable", None),
+        "iterations": getattr(args, "iterations", None),
+        "in_process": getattr(args, "in_process", None) or None,
+    }
 
 
 def latest_of(config):
@@ -165,6 +211,8 @@ def command_run(args):
         suites=args.suite,
         repetitions=args.repetitions,
         min_time=args.min_time,
+        limits=limits(args),
+        budget=getattr(args, "budget", None),
         serial=args.serial,
         cpus=args.cpus,
         out=args.out,
@@ -233,6 +281,8 @@ def command_ab(args):
         suites=args.suite,
         repetitions=args.repetitions or 3,
         min_time=args.min_time,
+        limits=limits(args),
+        budget=getattr(args, "budget", None),
         serial=True,
         cpus=args.cpus,
         reference=args.reference,

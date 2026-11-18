@@ -53,8 +53,13 @@ def native(stdout, stderr, returncode):
 
     Totals in per_op are divided by operations; values are kept as they
     are, but rss_kb and peak_rss_kb become rss_mb and peak_rss_mb. A line
-    with a parent is a sub-case of the run, a case of its own in results."""
-    context, result, subcases = {}, None, {}
+    with a parent is a sub-case of the run, a case of its own in results.
+    A program that ran several repetitions (--repetitions) prints a result
+    line of each, with "repetition": the metrics of the first, with those
+    of the others under "repeated"."""
+    context: dict[str, str] = {}
+    results: list[dict[str, Any]] = []
+    subcases: dict[str, Any] = {}
     for line in stdout.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -67,14 +72,27 @@ def native(stdout, stderr, returncode):
             context[str(record["context"])] = str(record.get("value", ""))
         elif "case" in record and "parent" in record:
             subcases[str(record["case"])] = values_of(record)
-        elif "case" in record and result is None:
-            result = record
-    if result is None:
+        elif "case" in record and (not results or "repetition" in record):
+            results.append(record)
+    if not results:
         return {"error": failure(stderr, returncode, "no result"), "context": context}
-    if "error" in result:
-        return {"error": str(result["error"]), "context": context}
+    for result in results:
+        if "error" in result:
+            return {"error": str(result["error"]), "context": context}
     if returncode != 0:
         return {"error": failure(stderr, returncode), "context": context}
+    runs = [result_metrics(result) for result in results]
+    metrics = runs[0]
+    metrics["context"] = context
+    if subcases:
+        metrics["subcases"] = subcases
+    if len(runs) > 1:
+        metrics["repeated"] = runs[1:]
+    return metrics
+
+
+def result_metrics(result):
+    """The metrics of one result line of the nbench protocol."""
     operations = result.get("operations") or result.get("iterations") or 1
     metrics = {
         "ns_per_op": result.get("ns", 0) / operations,
@@ -90,9 +108,6 @@ def native(stdout, stderr, returncode):
         # (descheduled, or waiting on threads of the case's own)
         busy = metrics["cpu_ns"] / (metrics["ns_per_op"] * metrics["threads"])
         metrics["off_cpu"] = max(0.0, 1.0 - busy)
-    metrics["context"] = context
-    if subcases:
-        metrics["subcases"] = subcases
     return metrics
 
 

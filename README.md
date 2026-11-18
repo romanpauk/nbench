@@ -115,7 +115,9 @@ takes), `params` (a case's parameters: a regex with named groups or
 `params(name) -> dict`; `NAME:VALUE` parts of a name are parameters too),
 `metrics` (Metric definitions of this suite's keys, before the config's),
 `operation` (what an operation is: units per operation say "per element"), `group`, `alone` (regex of cases that run alone),
-`placement`, `min_time` (`{regex: (full, quick)}`), `quick`, `repetitions`,
+`placement`, `min_time` (`{regex: (full, quick)}`), `max_wall`,
+`min_iterations`, `stable`, `iterations` and `in_process` (how long a case runs;
+see below), `quick`, `repetitions`,
 `agree` (keys every run of a case must agree on across variants), `derive`
 (`{"cycles_per_instr": "cycles / guest_instructions"}` per run), `variants`
 (names or a predicate), `requires`, `collectors`, `parse`, `primary` (the metric
@@ -213,6 +215,23 @@ group; a run with more threads than a group, or marked alone, takes the machine.
 `--serial` runs one at a time. `nbench ab` runs chosen cases one at a time,
 interleaved, and prints the best of each; it is how one change is judged on a
 host whose speed drifts between minutes.
+
+How long a case runs is set by the command line, else by its suite, else by the
+config, each replacing the one after it:
+
+| option | a case has run enough |
+|---|---|
+| `--min-time 5ms` | once it ran this long, unpaused |
+| `--max-wall 50ms` | once it ran this long in wall time, paused or not (default: ten times its minimum time) |
+| `--stable 2%` | once two spans in a row of a millisecond agree on its time per iteration within this: a steady case ends in milliseconds |
+| `--min-iterations 1000` | after these iterations, whatever its time: counts (instructions) need no more |
+| `--iterations N` | after N iterations, not calibrated |
+| `--budget 30s` | the programs' runs in all take about this long: each gets its share of the cores' time, half of it its minimum time, most of it its wall time |
+| `-r N` | N repetitions, in place of the suite's |
+| `--in-process` | the repetitions of a native case in one process, one after another, rather than a process each interleaved with the other variants' |
+
+Python suites measure as their functions do: the budget and the limits are of
+the programs nbench runs.
 
 A run's directory (`build/nbench/reports/DATE-COMMIT/`, `latest` links the last
 full run) holds `report.md`, `report.html` (the explorer of that run),
@@ -400,10 +419,19 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
 - The loop is `for (auto _ : s)` or `while (s.keep_running())`; clang-tidy's
   analyzer reports the first as a dead store, so a project that runs it uses the
   second.
-- `--list`, `--run NAME [--min-time-ns N] [--iterations N] [--no-counters]`;
-  without `--run`, every case whose name contains `--filter TEXT` runs in the
-  process and prints a table.
-- Iterations double up to the minimum time; the last attempt is reported. Every
+- `--list`, `--run NAME [--min-time-ns N] [--max-wall-ns N]
+  [--min-iterations N] [--stable-pct N] [--iterations N] [--repetitions N]
+  [--no-counters]`; without `--run`, every case whose name contains
+  `--filter TEXT` runs in the process and prints a table. `--repetitions` prints
+  a result line of each, with `"repetition"`.
+- A case of one thread calibrates within its loop, in one attempt: the harness
+  reads the clock after 1, 2, 4 ... iterations, at most twice as many as it ran,
+  and as near as the time per iteration so far puts the minimum time, and stops
+  at the minimum time, the wall time, the iterations of `--min-iterations`, or,
+  with `--stable-pct`, a steady time per iteration; nothing it ran is thrown
+  away. `s.iterations()` is then known once the loop ended. A case of several
+  threads runs attempts of more iterations each until one reaches the minimum
+  time or the wall time, and reports the last. Every
   thread of a case runs the same iterations between barriers; time is wall time
   from the first start to the last finish (or the longest `set_ns`). Each thread
   counts its own user-mode instructions, cycles, branch misses, L1d, L2 and dTLB

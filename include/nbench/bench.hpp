@@ -309,10 +309,29 @@ template <class Visit> inline void each_instance(Visit visit) {
   }
 }
 
+// When a run of one thread, which calibrates within its loop, has run
+// enough: once it ran min_time_ns unpaused, or max_wall_ns of wall time (by
+// default ten times min_time_ns), or min_iterations; or, with stable, once
+// two spans in a row of at least a millisecond agree on the time of an
+// iteration within that fraction.
+struct Limits {
+  uint64_t min_time_ns = 100000000;
+  uint64_t max_wall_ns = 0;
+  uint64_t min_iterations = 0;
+  double stable = 0;
+
+  uint64_t max_wall() const {
+    return max_wall_ns != 0 ? max_wall_ns : 10 * min_time_ns;
+  }
+};
+
 // One attempt at a case: every thread's share of it.
 struct Run {
   const Instance *instance;
+  // The iterations every thread runs; of a run that calibrates within its
+  // loop (limits), those it ran, once it ran them.
   uint64_t iterations;
+  const Limits *limits;
   int thread_count;
   bool counting;
   Atomic<int> arrived;
@@ -333,9 +352,9 @@ struct Run {
   } values[max_user];
   int sum_count = 0, value_count = 0;
 
-  Run(const Instance *i, uint64_t n, bool count)
-      : instance(i), iterations(n), thread_count(i->thread_count),
-        counting(count) {
+  Run(const Instance *i, uint64_t n, bool count, const Limits *within = nullptr)
+      : instance(i), iterations(n), limits(within),
+        thread_count(i->thread_count), counting(count) {
     arrived.store(0);
     start.store(~uint64_t{0});
     stop.store(0);
@@ -401,20 +420,13 @@ public:
   class Iterator {
   public:
     struct Value {};
-    Iterator(State *s, uint64_t n) : state(s), left(n) {}
-    bool operator!=(End) {
-      if (left != 0) {
-        return true;
-      }
-      state->finish();
-      return false;
-    }
-    void operator++() { --left; }
+    explicit Iterator(State *s) : state(s) {}
+    bool operator!=(End) { return state->next(); }
+    void operator++() {}
     Value operator*() const { return Value(); }
 
   private:
     State *state;
-    uint64_t left;
   };
 
   State(Run &r, int i) : run(r), index(i), counters(r.counting) {}
@@ -425,6 +437,9 @@ public:
   uint64_t arg(int i) const { return run.instance->arg(i); }
   int threads() const { return run.thread_count; }
   int thread_index() const { return index; }
+  // Known before the loop when the case has fixed iterations or several
+  // threads; else, as the harness calibrates within the loop, once the loop
+  // ended.
   uint64_t iterations() const { return run.iterations; }
 
   // Operations per iteration of this thread (1 by default); reports give
@@ -452,7 +467,9 @@ public:
     }
   }
   // A value reported as it is (a percentile, a size); the last one set wins.
-  void counter(const char *name, double value) { counter(nullptr, name, value); }
+  void counter(const char *name, double value) {
+    counter(nullptr, name, value);
+  }
   // A value of a sub-case: the case NAME/SUB in the results, of its own (the
   // malloc and the free of a latency case).
   void counter(const char *sub, const char *name, double value) {
@@ -523,17 +540,26 @@ public:
 
   Iterator begin() {
     start();
-    return Iterator(this, left);
+    return Iterator(this);
   }
   End end() { return End(); }
 
   // The loop as a condition: while (s.keep_running()) { ... }
-  bool keep_running() {
+  bool keep_running() { return next(); }
+
+  // Whether another iteration runs: of the iterations of the run, or, as
+  // the harness calibrates within the loop, until it ran enough.
+  bool next() {
     if (!started) {
       start();
     }
-    if (left != 0) {
-      --left;
+    if (run.limits == nullptr) {
+      if (left != 0) {
+        --left;
+        return true;
+      }
+    } else if (done != check || !enough()) {
+      ++done;
       return true;
     }
     if (!finished) {
@@ -560,9 +586,58 @@ public:
   }
 
 private:
+  // Whether a run that calibrates within its loop ran enough (Limits); if
+  // not, when it checks next: as near as the time per iteration so far puts
+  // the minimum time, at most twice as many iterations as it ran.
+  bool enough() {
+    if (failed()) {
+      return true;
+    }
+    const Limits &limits = *run.limits;
+    const uint64_t now = platform::now_ns();
+    const uint64_t measured = measured_ns + (paused ? 0 : now - since);
+    if (done != 0) {
+      if (measured >= limits.min_time_ns ||
+          now - wall_start >= limits.max_wall() ||
+          (limits.min_iterations != 0 && done >= limits.min_iterations)) {
+        return true;
+      }
+      if (limits.stable > 0 && measured - span_ns >= steady_span(limits)) {
+        const double rate = static_cast<double>(measured - span_ns) /
+                            static_cast<double>(done - span_start);
+        const double change =
+            rate > rate_before ? rate - rate_before : rate_before - rate;
+        if (rate_before > 0 && change <= limits.stable * rate_before) {
+          return true;
+        }
+        rate_before = rate;
+        span_ns = measured;
+        span_start = done;
+      }
+    }
+    uint64_t step = done != 0 ? done : 1;
+    if (done != 0 && measured != 0) {
+      const double rest = static_cast<double>(limits.min_time_ns - measured) *
+                          static_cast<double>(done) /
+                          static_cast<double>(measured);
+      if (rest < static_cast<double>(step)) {
+        step = rest < 1 ? 1 : static_cast<uint64_t>(rest);
+      }
+    }
+    check = done + step;
+    return false;
+  }
+  // The least time of a span whose time per iteration a stable run compares:
+  // a millisecond, or a quarter of a shorter minimum time.
+  static uint64_t steady_span(const Limits &limits) {
+    const uint64_t quarter = limits.min_time_ns / 4;
+    return quarter < 1000000 ? quarter : 1000000;
+  }
+
   void start() {
     started = true;
     left = failed() ? 0 : run.iterations;
+    wall_start = platform::now_ns();
     run.barrier();
     if (failed()) {
       left = 0;
@@ -585,6 +660,9 @@ private:
       finished = true;
       run.most(run.stop, platform::now_ns());
       set_ns(measured_ns);
+      if (run.limits != nullptr) {
+        run.iterations = done;
+      }
       return;
     }
     const uint64_t now = platform::now_ns();
@@ -593,6 +671,9 @@ private:
     run.most(run.stop, now);
     if (has_paused) {
       set_ns(measured_ns + (now - since));
+    }
+    if (run.limits != nullptr) {
+      run.iterations = done;
     }
   }
   // Adds what this thread counted since it last started counting.
@@ -620,7 +701,11 @@ private:
   Counters counters;
   uint64_t left = 0;
   uint64_t per_iteration_ops = 1, total_ops = 0;
-  uint64_t since = 0, measured_ns = 0;
+  uint64_t since = 0, measured_ns = 0, wall_start = 0;
+  // Of a run that calibrates within its loop: the iterations it ran, the
+  // one it checks at next, and the span it compares the time of.
+  uint64_t done = 0, check = 0, span_ns = 0, span_start = 0;
+  double rate_before = 0;
   int64_t faults = 0, cpu = 0;
   bool started = false, finished = false, has_total = false;
   bool paused = false, has_paused = false;
@@ -733,15 +818,17 @@ private:
 struct Options {
   const char *run = nullptr;
   const char *filter = "";
-  uint64_t min_time_ns = 100000000;
-  uint64_t iterations = 0;
+  Limits limits;
+  uint64_t iterations = 0, repetitions = 1, stable_pct = 0;
   bool list = false, json = false, counting = true;
 };
 
 inline void usage() {
   const char text[] =
       "usage: [--list] [--run NAME] [--filter TEXT] [--json]\n"
-      "       [--min-time-ns N] [--iterations N] [--no-counters]\n";
+      "       [--min-time-ns N] [--max-wall-ns N] [--min-iterations N]\n"
+      "       [--stable-pct N] [--iterations N] [--repetitions N]\n"
+      "       [--no-counters]\n";
   platform::write_error(text, sizeof text - 1);
 }
 
@@ -791,26 +878,40 @@ inline void emit_subcases(const Run &run, const char *name) {
   }
 }
 
-// Runs one instance, calibrating its iterations to the minimum time, and
-// reports the last attempt. Returns false when it failed.
-inline bool measure(const Instance &instance, const Options &options) {
+// Runs one instance and reports it, as repetition `repetition` of a
+// process that runs it several times (-1: once). A case of one thread
+// without fixed iterations calibrates within its loop, in one attempt
+// (Limits); one of several threads, whose threads run the same iterations,
+// in attempts of more iterations each, until one reaches the minimum time,
+// the wall time or the iterations of the limits; the last is reported.
+// Returns false when it failed.
+inline bool measure(const Instance &instance, const Options &options,
+                    int repetition = -1) {
   char name[max_name];
   instance.name(name);
-  const uint64_t fixed = options.iterations ? options.iterations
-                                            : instance.c->fixed;
+  const Limits &limits = options.limits;
+  const uint64_t fixed =
+      options.iterations ? options.iterations : instance.c->fixed;
+  const bool within = fixed == 0 && instance.thread_count == 1;
   uint64_t n = fixed ? fixed : 1;
+  const uint64_t began = platform::now_ns();
   for (;;) {
-    Run run(&instance, n, options.counting);
+    Run run(&instance, within ? 0 : n, options.counting,
+            within ? &limits : nullptr);
     attempt(run);
+    n = run.iterations;
     const uint64_t ns = elapsed(run);
     const char *error = run.error.load();
-    const bool enough = fixed != 0 || error != nullptr ||
-                        ns >= options.min_time_ns || n >= 1000000000000u;
+    const bool enough =
+        within || fixed != 0 || error != nullptr || ns >= limits.min_time_ns ||
+        n >= 1000000000000u ||
+        platform::now_ns() - began >= limits.max_wall() ||
+        (limits.min_iterations != 0 && n >= limits.min_iterations);
     if (!enough) {
-      double multiplier =
-          ns > 0 ? 1.4 * static_cast<double>(options.min_time_ns) /
-                       static_cast<double>(ns)
-                 : 10.0;
+      double multiplier = ns > 0
+                              ? 1.4 * static_cast<double>(limits.min_time_ns) /
+                                    static_cast<double>(ns)
+                              : 10.0;
       if (multiplier > 10.0) {
         multiplier = 10.0;
       }
@@ -827,6 +928,9 @@ inline bool measure(const Instance &instance, const Options &options) {
     if (options.json) {
       Line line;
       line.str("case", name);
+      if (repetition >= 0) {
+        line.num("repetition", repetition);
+      }
       if (error != nullptr) {
         line.str("error", error).emit();
         return false;
@@ -911,7 +1015,21 @@ inline int main(int argc, char **argv) {
     } else if (platform::equal(a, "--filter") && more) {
       options.filter = argv[++i];
     } else if (platform::equal(a, "--min-time-ns") && more &&
-               platform::parse(argv[i + 1], options.min_time_ns)) {
+               platform::parse(argv[i + 1], options.limits.min_time_ns)) {
+      ++i;
+    } else if (platform::equal(a, "--max-wall-ns") && more &&
+               platform::parse(argv[i + 1], options.limits.max_wall_ns)) {
+      ++i;
+    } else if (platform::equal(a, "--min-iterations") && more &&
+               platform::parse(argv[i + 1], options.limits.min_iterations)) {
+      ++i;
+    } else if (platform::equal(a, "--stable-pct") && more &&
+               platform::parse(argv[i + 1], options.stable_pct)) {
+      options.limits.stable = static_cast<double>(options.stable_pct) / 100;
+      ++i;
+    } else if (platform::equal(a, "--repetitions") && more &&
+               platform::parse(argv[i + 1], options.repetitions) &&
+               options.repetitions != 0) {
       ++i;
     } else if (platform::equal(a, "--iterations") && more &&
                platform::parse(argv[i + 1], options.iterations)) {
@@ -946,7 +1064,13 @@ inline int main(int argc, char **argv) {
                             : platform::contains(name, options.filter);
     if (chosen) {
       found = true;
-      ok = detail::measure(instance, options) && ok;
+      if (options.repetitions == 1) {
+        ok = detail::measure(instance, options) && ok;
+      }
+      for (uint64_t k = 0; options.repetitions > 1 && k < options.repetitions;
+           ++k) {
+        ok = detail::measure(instance, options, static_cast<int>(k)) && ok;
+      }
     }
     return !(chosen && options.run != nullptr);
   });
