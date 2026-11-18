@@ -8,6 +8,7 @@ import os
 import subprocess
 import unittest
 from types import SimpleNamespace
+from typing import Any
 
 from nbench import Native, parsers
 from nbench.runner import Run
@@ -78,8 +79,8 @@ class Limits(unittest.TestCase):
                 suite=Native("s", "prog"), cases=[Case("a")] * 10, variants=["x", "y"]
             )
         ]
-        said = []
-        run = SimpleNamespace(
+        said: list[str] = []
+        run: Any = SimpleNamespace(
             budget=4.0,
             serial=False,
             host=SimpleNamespace(cores=[0, 1]),

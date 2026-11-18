@@ -25,14 +25,44 @@ def threads_of(name):
 
 
 def seconds(spec):
-    """0.1, "0.1s", "100ms", "2s" as seconds."""
+    """0.1, "0.1s", "100ms", "2s", "10m", "1h" as seconds."""
     if isinstance(spec, (int, float)):
         return float(spec)
-    found = re.fullmatch(r"\s*([\d.]+)\s*(ns|us|ms|s)?\s*", str(spec))
+    found = re.fullmatch(r"\s*([\d.]+)\s*(ns|us|µs|ms|min|m|h|s)?\s*", str(spec))
     if not found:
         raise ValueError(f"not a time: {spec!r}")
-    scale = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1, None: 1}
+    scale = {
+        "ns": 1e-9,
+        "us": 1e-6,
+        "µs": 1e-6,
+        "ms": 1e-3,
+        "s": 1,
+        "m": 60,
+        "min": 60,
+        "h": 3600,
+        None: 1,
+    }
     return float(found.group(1)) * scale[found.group(2)]
+
+
+def size(spec):
+    """4096, "512M", "4G", "1.5GiB" as bytes: K, M, G and T are powers of
+    1024, as systemd's MemoryMax takes them."""
+    if isinstance(spec, (int, float)):
+        return int(spec)
+    found = re.fullmatch(r"\s*([\d.]+)\s*([KMGT]?)(?:i?B)?\s*", str(spec), re.I)
+    if not found:
+        raise ValueError(f"not a size: {spec!r}")
+    power = " KMGT".index(found.group(2).upper() or " ")
+    return int(float(found.group(1)) * 1024**power)
+
+
+def per_case(spec, name):
+    """A suite's setting of one case: the value, or of {regex: value} the
+    first whose regex the name matches (None when none does)."""
+    if isinstance(spec, dict):
+        return next((v for k, v in spec.items() if re.search(k, name)), None)
+    return spec
 
 
 def fraction(spec):
@@ -91,6 +121,15 @@ class Suite:
                  The command line's --min-time, --max-wall,
                  --min-iterations, --stable, --iterations and --budget
                  replace the suite's; the suite's replace the config's.
+    timeout      a time ("10m") or {regex: time}: a run of the program
+                 still running after it is killed, and fails as timed out;
+                 0 for none (default: none, but a native program's run
+                 gets twenty times its wall time, at least five minutes)
+    memory       a size ("4G") or {regex: size}: the memory a run of the
+                 program may use, swap included, in a cgroup of its own
+                 (systemd-run --user); one that uses more is killed, and
+                 fails as over the memory limit. The command line's
+                 --timeout and --memory replace these, as the limits above.
     quick        the cases of --quick: None every case, False none, a list of
                  names or a regular expression
     repetitions  replaces the run's repetitions for this suite
@@ -146,6 +185,8 @@ class Suite:
         stable=None,
         iterations=None,
         in_process=False,
+        timeout=None,
+        memory=None,
         quick=None,
         repetitions=None,
         agree=(),
@@ -175,6 +216,7 @@ class Suite:
         self.max_wall, self.min_iterations = max_wall, min_iterations
         self.stable, self.iterations = stable, iterations
         self.in_process = in_process
+        self.timeout, self.memory = timeout, memory
         self.repetitions, self.agree = repetitions, list(agree)
         self.derive = dict(derive or {})
         self.variants, self.requires = variants, requires
@@ -252,6 +294,38 @@ class Suite:
             "stable": fraction(stable) if stable is not None else None,
             "iterations": pick("iterations", self.iterations),
         }
+
+    def guard_of(self, case, run, repetitions=1):
+        """What a run of a case may take before it is killed: its time in
+        seconds and its memory in bytes, None for no limit; of the command
+        line, else the suite, else the config, else the suite's default
+        time. `repetitions` is how many repetitions the process runs."""
+        forced = getattr(run, "forced", {}) or {}
+        config = getattr(run, "config", None)
+
+        def pick(key):
+            for spec in (
+                forced.get(key),
+                per_case(getattr(self, key), case.name),
+                per_case(getattr(config, key, None), case.name),
+            ):
+                if spec is not None:
+                    return spec
+            return None
+
+        timeout = pick("timeout")
+        if timeout is None:
+            timeout = self.default_timeout(case, run, repetitions)
+        memory = pick("memory")
+        return (
+            (seconds(timeout) or None) if timeout is not None else None,
+            (size(memory) or None) if memory is not None else None,
+        )
+
+    def default_timeout(self, case, run, repetitions):
+        """The time a run of a case gets when nothing sets one: none, as
+        the suite does not say how long its program runs."""
+        return None
 
     def in_process_of(self, run):
         """Whether the repetitions of a case run in one process."""
@@ -366,6 +440,16 @@ class Native(Suite):
                 f"{binary} --list: " + parsers.failure(listed.stderr, listed.returncode)
             )
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
+
+    def default_timeout(self, case, run, repetitions):
+        """Twenty times the wall time the harness stops a case at, at least
+        five minutes (for what a case does around its loop); none when
+        the iterations are fixed, as they take what they take."""
+        limits = self.limits_of(case, run)
+        if limits["iterations"]:
+            return None
+        wall = limits["max_wall"] or 10 * limits["min_time"]
+        return max(300.0, 20 * wall * repetitions)
 
     def argv(self, case, variant, run, part=0, repetitions=1):
         limits = self.limits_of(case, run)

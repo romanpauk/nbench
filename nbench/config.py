@@ -43,6 +43,8 @@ class Config:
     max_wall, min_iterations, stable
                       how long a case runs by default (see Suite); a
                       suite's replace them, the command line's both
+    timeout, memory   what a run of a program may take before it is killed
+                      (see Suite), likewise
     ab_metrics        the metrics `nbench ab` prints beside the primary one
     machine           the machine's name in results (default: NBENCH_MACHINE,
                       else the host's short name); --machine overrides it
@@ -79,6 +81,8 @@ class Config:
         max_wall=None,
         min_iterations=None,
         stable=None,
+        timeout=None,
+        memory=None,
         threshold=0.03,
         ab_metrics=("cycles", "instructions"),
         machine=None,
@@ -101,6 +105,7 @@ class Config:
         self.quick_repetitions, self.threshold = quick_repetitions, threshold
         self.max_wall, self.min_iterations = max_wall, min_iterations
         self.stable = stable
+        self.timeout, self.memory = timeout, memory
         self.ab_metrics = list(ab_metrics)
         self.machine = machine
         self.path: Path | None = None  # the config file, once loaded

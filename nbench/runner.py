@@ -21,7 +21,7 @@ from .aggregate import aggregate, disagreements
 from .collectors import Time
 from .meta import describe, host_meta
 from .metrics import FALLBACK, Metrics
-from .scheduler import Job, schedule
+from .scheduler import Job, memory_limits, schedule
 from .store import SCHEMA, save
 from .suites import Native, Python, flatten, seconds
 from .topology import Host
@@ -183,6 +183,10 @@ class Run:
         if min_time is not None:
             self.forced["min_time"] = min_time
         self.budget = seconds(budget) if budget else None
+        # how jobs' memory is limited (limit_memory), and whether
+        # systemd-run takes --expand-environment
+        self.memory_limit: str | None = None
+        self.expand_environment = True
         self.filter = re.compile(filter) if filter else None
         self.suite_filter = re.compile(suites) if suites else None
         self.host = Host(cpus)
@@ -472,6 +476,7 @@ class Run:
                             self.skip(suite.name, case.name, variant, str(missing))
                             continue
                         placement = suite.placement_of(case, self.host)
+                        timeout, memory = suite.guard_of(case, self, together)
                         # a repetition is every pass of the command
                         for part, argv in enumerate(argvs):
                             raw = (
@@ -497,9 +502,31 @@ class Run:
                                     variant.resources,
                                     part,
                                     parts,
+                                    timeout,
+                                    memory,
                                 )
                             )
         return [buckets["core"], buckets["group"], buckets["alone"]]
+
+    def limit_memory(self, phases):
+        """Whether the memory limits of jobs hold here: where systemd-run
+        cannot start a scope with them, the jobs run without, and the run
+        says so (meta "memory_limit")."""
+        limited = [job for jobs in phases for job in jobs if job.memory]
+        if not limited:
+            return
+        works, how = memory_limits()
+        if works:
+            self.expand_environment, self.memory_limit = how, "systemd-run"
+            return
+        self.memory_limit = f"not enforced: {how}"
+        print(
+            f"nbench: warning: memory limits not enforced ({how}): "
+            "they need systemd's user manager and cgroup v2",
+            file=sys.stderr,
+        )
+        for job in limited:
+            job.memory = None
 
     def fixtures(self, phases):
         commands = "\n".join(" ".join(job.argv) for jobs in phases for job in jobs)
@@ -602,6 +629,7 @@ class Run:
         if not plans:
             sys.exit("nbench: nothing to run")
         phases = self.jobs(plans)
+        self.limit_memory(phases)
         self.fixtures(phases)
         python = [
             (p, case, v, r)
@@ -656,7 +684,7 @@ class Run:
             metrics = self.finish(job.suite, job.variant, metrics)
             self.record(job.suite, job.case.name, job.variant, job.repetition, metrics)
 
-        schedule(phases, self.host, self.serial, finished)
+        schedule(phases, self.host, self.serial, finished, self.expand_environment)
         for plan in plans:
             if not isinstance(plan.suite, Python):
                 continue
@@ -899,6 +927,7 @@ class Run:
                 "min_time": str(self.forced.get("min_time", self.min_time)),
                 "limits": dict(self.forced),
                 "budget": self.budget,
+                "memory_limit": self.memory_limit,
                 "quick": self.quick,
                 "serial": self.serial,
                 "filter": self.filter.pattern if self.filter else "",

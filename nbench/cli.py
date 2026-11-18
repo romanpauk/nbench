@@ -105,6 +105,18 @@ def common(parser, variants=True):
             action="store_true",
             help="the repetitions of a case of a native program in one process",
         )
+        parser.add_argument(
+            "--timeout",
+            help="a run of a program still running after this (10m) is "
+            "killed and fails; 0 for none (default: none, a native "
+            "program's twenty times its wall time, at least 5m)",
+        )
+        parser.add_argument(
+            "--memory",
+            help="the memory a run of a program may use (4G), in a cgroup "
+            "of its own (systemd-run --user); one that uses more is killed "
+            "and fails",
+        )
         parser.add_argument("-r", "--repetitions", type=int)
         parser.add_argument(
             "--machine",
@@ -138,6 +150,8 @@ def limits(args):
         "stable": getattr(args, "stable", None),
         "iterations": getattr(args, "iterations", None),
         "in_process": getattr(args, "in_process", None) or None,
+        "timeout": getattr(args, "timeout", None),
+        "memory": getattr(args, "memory", None),
     }
 
 

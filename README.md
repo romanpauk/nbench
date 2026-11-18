@@ -117,7 +117,8 @@ takes), `params` (a case's parameters: a regex with named groups or
 `operation` (what an operation is: units per operation say "per element"), `group`, `alone` (regex of cases that run alone),
 `placement`, `min_time` (`{regex: (full, quick)}`), `max_wall`,
 `min_iterations`, `stable`, `iterations` and `in_process` (how long a case runs;
-see below), `quick`, `repetitions`,
+see below), `timeout` and `memory` (what a run may take before it is killed),
+`quick`, `repetitions`,
 `agree` (keys every run of a case must agree on across variants), `derive`
 (`{"cycles_per_instr": "cycles / guest_instructions"}` per run), `variants`
 (names or a predicate), `requires`, `collectors`, `parse`, `primary` (the metric
@@ -232,6 +233,19 @@ config, each replacing the one after it:
 
 Python suites measure as their functions do: the budget and the limits are of
 the programs nbench runs.
+
+What a run of a program may take before nbench kills it is set the same way
+(`timeout` and `memory` in Config and Suite, a value or `{regex: value}`):
+
+| option | a run is killed, and fails with this as its error |
+|---|---|
+| `--timeout 10m` | still running after this: "timed out after 600 s". A native program's run gets twenty times its wall time, at least five minutes, unless set; other suites' none; `0` for none |
+| `--memory 4G` | using more memory than this, swap included (K, M, G, T are powers of 1024): "over the memory limit of 4 GiB" |
+
+A run is a session of its own, so a timeout kills what it started too, and so
+does stopping nbench. The memory limit is a cgroup's (`systemd-run --user
+--scope`, cgroup v2): where there is none, nbench warns, runs without it, and
+the run's meta says why (`memory_limit`).
 
 A run's directory (`build/nbench/reports/DATE-COMMIT/`, `latest` links the last
 full run) holds `report.md`, `report.html` (the explorer of that run),
