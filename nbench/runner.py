@@ -509,24 +509,19 @@ class Run:
         return [buckets["core"], buckets["group"], buckets["alone"]]
 
     def limit_memory(self, phases):
-        """Whether the memory limits of jobs hold here: where systemd-run
-        cannot start a scope with them, the jobs run without, and the run
-        says so (meta "memory_limit")."""
-        limited = [job for jobs in phases for job in jobs if job.memory]
-        if not limited:
+        """The memory limits of jobs hold, or nothing runs: a limit asked
+        for is part of the run, so where systemd-run cannot start a scope
+        with it the run stops before it starts."""
+        if not any(job.memory for jobs in phases for job in jobs):
             return
         works, how = memory_limits()
-        if works:
-            self.expand_environment, self.memory_limit = how, "systemd-run"
-            return
-        self.memory_limit = f"not enforced: {how}"
-        print(
-            f"nbench: warning: memory limits not enforced ({how}): "
-            "they need systemd's user manager and cgroup v2",
-            file=sys.stderr,
-        )
-        for job in limited:
-            job.memory = None
+        if not works:
+            sys.exit(
+                f"nbench: a memory limit is set, but cannot be enforced here "
+                f"({how}): it needs systemd's user manager and cgroup v2; "
+                "--memory 0 runs without"
+            )
+        self.expand_environment, self.memory_limit = how, "systemd-run"
 
     def fixtures(self, phases):
         commands = "\n".join(" ".join(job.argv) for jobs in phases for job in jobs)

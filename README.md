@@ -244,8 +244,8 @@ What a run of a program may take before nbench kills it is set the same way
 
 A run is a session of its own, so a timeout kills what it started too, and so
 does stopping nbench. The memory limit is a cgroup's (`systemd-run --user
---scope`, cgroup v2): where there is none, nbench warns, runs without it, and
-the run's meta says why (`memory_limit`).
+--scope`, cgroup v2): where there is none, a run with a memory limit stops
+before it starts, as its results would not be of what was asked.
 
 A run's directory (`build/nbench/reports/DATE-COMMIT/`, `latest` links the last
 full run) holds `report.md`, `report.html` (the explorer of that run),

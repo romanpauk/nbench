@@ -13,6 +13,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from nbench import Command, Native, cli
 from nbench.scheduler import Job, memory_limits, schedule
@@ -137,6 +138,30 @@ class Killing(unittest.TestCase):
         self.assertTrue(metrics["out"].startswith("/"))
         killed, _ = ran(["sh", "-c", "kill -TERM $$"], self.dir, memory=1 << 30)
         self.assertEqual(killed["code"], -15)
+
+
+class Required(unittest.TestCase):
+    def test_a_memory_limit_that_cannot_hold_stops_the_run(self):
+        from unittest import mock
+
+        from nbench.runner import Run
+
+        run: Any = SimpleNamespace(expand_environment=True, memory_limit=None)
+        phases = [[SimpleNamespace(memory=1 << 30)]]
+        with (
+            mock.patch("nbench.runner.memory_limits", return_value=(False, "none")),
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            Run.limit_memory(run, phases)
+        self.assertIn("cannot be enforced here (none)", str(stopped.exception))
+        # without a limit, nothing is asked of the host
+        with mock.patch("nbench.runner.memory_limits") as probe:
+            Run.limit_memory(run, [[SimpleNamespace(memory=None)]])
+        probe.assert_not_called()
+        with mock.patch("nbench.runner.memory_limits", return_value=(True, False)):
+            Run.limit_memory(run, phases)
+        self.assertEqual(run.memory_limit, "systemd-run")
+        self.assertFalse(run.expand_environment)
 
 
 class EndToEnd(unittest.TestCase):
