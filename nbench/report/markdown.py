@@ -5,10 +5,10 @@ import re
 from typing import Any
 
 from .. import analysis
-from ..model import UNKNOWN, History
+from ..aggregate import STATISTIC, metric_keys
+from ..model import UNKNOWN, History, place
 from ..scale import scale
-
-STATISTICS = re.compile(r"_(median|worst|spread|noise)$")
+from ..suites import threads_of
 
 
 def fmt(value, digits=3):
@@ -112,36 +112,17 @@ class Reading:
 
     def keys(self, suite, cases=None):
         """The metric keys of a suite's cases, by section and definition."""
-        found = {
-            k
+        found = metric_keys(
+            result
             for case, by_variant in suite["cases"].items()
             if cases is None or case in cases
             for result in by_variant.values()
-            for k in result
-            if k not in ("error", "reps")
-        }
-        return sorted(
-            found,
-            key=lambda k: (
-                SECTIONS_ORDER.index(self.metric(k, suite)["section"])
-                if self.metric(k, suite)["section"] in SECTIONS_ORDER
-                else 99,
-                self.metric(k, suite).get("order", 0),
-                k,
-            ),
         )
+        return sorted(found, key=lambda k: place(k, self.metric(k, suite)))
 
     def gaps(self):
         """analysis.gaps of the run, at this reading's threshold."""
         return analysis.gaps(self.history, 0, threshold=self.threshold)
-
-
-SECTIONS_ORDER = ["time", "cpu", "cache", "memory", "process", "other", "run"]
-
-
-def threads_of(case):
-    found = re.search(r"threads:(\d+)", case)
-    return int(found.group(1)) if found else 1
 
 
 def render(document, threshold=None):
@@ -396,7 +377,7 @@ def suite_section(r, suite):
             for k in r.keys(suite, members)
             if k != primary
             and r.metric(k, suite)["section"] != "run"
-            and not STATISTICS.search(k)
+            and not STATISTIC.search(k)
         ]
         by_section: dict[str, list[str]] = {}
         for key in keys:

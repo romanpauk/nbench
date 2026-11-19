@@ -8,10 +8,19 @@ allocations  under tests/alloc_count.c, --list and --run of a
 protocol     --list names cases and --run prints a result line
 
 harness_check.py BENCH EMPTY ALLOC_COUNT_SO CASE
+
+A Windows build (MinGW-w64): its object's undefined symbols, as above, and
+the libraries the program imports (Windows' own only: no C++ library, no
+winpthreads, no libgcc DLL); --run and --list where this host runs Windows
+programs (WSL's interop, Wine), else it exits 77, skipped. Allocations are
+not counted: there is no LD_PRELOAD to count them with.
+
+harness_check.py --windows BENCH.exe BENCH.obj CASE
 """
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 
@@ -28,9 +37,18 @@ BANNED = [
 ]
 
 
-def undefined(binary):
+# The DLLs a Windows build may import: the system's.
+SYSTEM_DLL = re.compile(r"(kernel32|msvcrt|ucrtbase|api-ms-win-.*)\.dll", re.I)
+
+
+def tool(name):
+    """A binutils tool: MinGW-w64's for a Windows build, else the host's."""
+    return shutil.which(f"x86_64-w64-mingw32-{name}") or name
+
+
+def undefined(binary, nm=("nm", "-D")):
     out = subprocess.run(
-        ["nm", "-D", "-C", "--undefined-only", binary],
+        [*nm, "-C", "--undefined-only", binary],
         capture_output=True,
         text=True,
         check=True,
@@ -40,6 +58,69 @@ def undefined(binary):
         for line in out.splitlines()
         if line.strip()
     ]
+
+
+def banned(symbols):
+    return [
+        f"symbol {symbol}: {kind}"
+        for symbol in symbols
+        for pattern, kind in BANNED
+        if re.search(pattern, symbol.removeprefix("__imp_"))
+    ]
+
+
+def protocol(command, case):
+    """What --list and --run of the program lack."""
+    failures = []
+    listed = subprocess.run([*command, "--list"], capture_output=True, text=True)
+    if case not in listed.stdout.split():
+        failures.append(f"--list does not name {case}")
+    run = subprocess.run(
+        [*command, "--run", case, "--min-time-ns", "1000000"],
+        capture_output=True,
+        text=True,
+    )
+    lines = [json.loads(x) for x in run.stdout.splitlines() if x.startswith("{")]
+    result = [x for x in lines if x.get("case") == case]
+    if not result or "error" in result[0] or not result[0].get("ns"):
+        failures.append(f"--run {case}: no result: {run.stdout}")
+    return failures
+
+
+def runner(program):
+    """How this host runs a Windows program: itself (WSL's interop, or Wine
+    by binfmt), or by wine; None when it cannot."""
+    for command in ([program], ["wine", program]):
+        try:
+            done = subprocess.run([*command, "--list"], capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if done.returncode == 0:
+            return command
+    return None
+
+
+def windows(program, obj, case):
+    failures = banned(undefined(obj, (tool("nm"),)))
+    imports = subprocess.run(
+        [tool("objdump"), "-p", program], capture_output=True, text=True, check=True
+    ).stdout
+    for dll in re.findall(r"DLL Name: (\S+)", imports):
+        if not SYSTEM_DLL.fullmatch(dll):
+            failures.append(f"imports {dll}: not Windows' own")
+    print("allocations: not counted on Windows")
+    command = runner(program)
+    if command is not None:
+        failures += protocol(command, case)
+    for failure in failures:
+        print(failure)
+    print(f"{len(failures)} failures")
+    if failures:
+        return 1
+    if command is None:
+        print("protocol: this host cannot run a Windows program: skipped")
+        return 77
+    return 0
 
 
 def allocations(command, shim):
@@ -56,12 +137,10 @@ def allocations(command, shim):
 
 
 def main():
+    if sys.argv[1] == "--windows":
+        return windows(*sys.argv[2:5])
     bench, empty, shim, case = sys.argv[1:5]
-    failures = []
-    for symbol in undefined(bench):
-        for pattern, kind in BANNED:
-            if re.search(pattern, symbol):
-                failures.append(f"symbol {symbol}: {kind}")
+    failures = banned(undefined(bench))
     floor, _ = allocations([empty], shim)
     for command in (
         [bench, "--list"],

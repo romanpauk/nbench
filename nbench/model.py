@@ -16,20 +16,18 @@ metric. A metric's definition is the latest run's that defines it, for
 every run: older runs are read by today's noise and tolerances."""
 
 import math
-import re
 from array import array
 from bisect import bisect_left
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Self
 
+from .aggregate import STATISTIC, STATISTICS
+from .metrics import SECTIONS as TITLES
 from .store import Document
 
-SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"]
-# statistics of another metric, not metrics of their own
-STATISTIC = re.compile(r"_(median|worst|spread|noise)$")
-# the same, for str.endswith (a regular expression per key is slow)
-STATISTICS = ("_median", "_worst", "_spread", "_noise")
+# the reports' sections, in their order
+SECTIONS = list(TITLES)
 UNKNOWN: dict[str, Any] = {
     "label": "",
     "unit": "",
@@ -42,6 +40,17 @@ UNKNOWN: dict[str, Any] = {
     "explain": None,
 }
 RUN_DIMS = ["machine", "branch", "commit"]
+
+
+def place(key: str, definition: dict[str, Any]) -> tuple[int, float, str]:
+    """Where a metric goes among others: by its section, then its
+    definition's order, then its key."""
+    section = definition["section"]
+    return (
+        SECTIONS.index(section) if section in SECTIONS else 99,
+        definition.get("order", 0) or 0,
+        key,
+    )
 
 
 def renaming(names: dict[str, str]) -> Callable[[str], str]:
@@ -295,15 +304,7 @@ class Suite:
     def _sorted_keys(self) -> list[str]:
         found = [k for k in self.columns if not k.endswith(("_median", "_worst"))]
 
-        def order(k: str) -> tuple[int, float, str]:
-            section = self.metric(k)["section"]
-            return (
-                SECTIONS.index(section) if section in SECTIONS else 99,
-                self.metric(k).get("order", 0) or 0,
-                k,
-            )
-
-        return sorted(found, key=order)
+        return sorted(found, key=lambda k: place(k, self.metric(k)))
 
     @property
     def shown(self) -> list[str]:

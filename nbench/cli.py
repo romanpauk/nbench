@@ -23,6 +23,7 @@ runs; see the README.
 """
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -31,11 +32,14 @@ from pathlib import Path
 
 from . import history, present, report, store
 from .config import load
+from .errors import NbenchError
 from .query import Query, QueryError, of_documents
 from .report import explorer
 from .runner import Run
 from .scale import scale
+from .settings import LIMITS, Settings
 from .store import Store
+from .suites import seconds
 
 
 def variant_specs(items):
@@ -43,7 +47,7 @@ def variant_specs(items):
     for item in items or []:
         name, sep, value = item.partition("=")
         if not sep or not name:
-            sys.exit(f"nbench: -v NAME=VALUE, not {item!r}")
+            raise NbenchError(f"-v NAME=VALUE, not {item!r}")
         specs.append((name, value))
     return specs
 
@@ -87,7 +91,8 @@ def common(parser, variants=True):
         parser.add_argument(
             "--stable",
             help="a case has run enough once two spans in a row of a "
-            "millisecond agree on its time per iteration within this (2%%)",
+            "millisecond agree on its time per iteration within this (2%%, "
+            "0.1%%); nothing with --iterations",
         )
         parser.add_argument(
             "--iterations",
@@ -137,22 +142,35 @@ def tags(items):
     for item in items or []:
         key, sep, value = item.partition("=")
         if not sep or not key:
-            sys.exit(f"nbench: --tag KEY=VALUE, not {item!r}")
+            raise NbenchError(f"--tag KEY=VALUE, not {item!r}")
         found[key] = value
     return found
 
 
-def limits(args):
-    """How long a case runs, of the command line: what replaces a suite's."""
-    return {
-        "max_wall": getattr(args, "max_wall", None),
-        "min_iterations": getattr(args, "min_iterations", None),
-        "stable": getattr(args, "stable", None),
-        "iterations": getattr(args, "iterations", None),
-        "in_process": getattr(args, "in_process", None) or None,
-        "timeout": getattr(args, "timeout", None),
-        "memory": getattr(args, "memory", None),
+def run_of(args, config, repetitions=None, **fixed):
+    """The run of nbench run, ab or list: the options they share (common)
+    and their own, `fixed` in place of what the command decides itself."""
+    given = vars(args)
+    settings = Settings.of(
+        config,
+        quick=given.get("quick", False),
+        repetitions=repetitions or args.repetitions,
+        limits={k: given.get(k) for k in LIMITS},
+        budget=seconds(args.budget) if args.budget else None,
+    )
+    options = {
+        "specs": variant_specs(args.variant),
+        "filter": given.get("filter"),
+        "suites": args.suite,
+        "serial": given.get("serial", False),
+        "cpus": args.cpus,
+        "out": given.get("out"),
+        "reference": args.reference,
+        "threshold": given.get("threshold"),
+        "machine": args.machine,
+        "tags": tags(args.tag),
     }
+    return Run(config, settings, **{**options, **fixed})
 
 
 def latest_of(config):
@@ -206,7 +224,19 @@ def has_errors(document):
     )
 
 
+@dataclasses.dataclass
+class Measured:
+    """How nbench run or ab ended: its exit status, and the run."""
+
+    status: int
+    run: Run
+
+
 def command_run(args):
+    return measure_run(args).status
+
+
+def measure_run(args):
     config = load(args.config)
     baseline = None
     if args.baseline == "latest":
@@ -216,25 +246,8 @@ def command_run(args):
     elif args.baseline:
         baseline = Path(args.baseline)
         if not baseline.exists():
-            sys.exit(f"nbench: no baseline {baseline}")
-    run = Run(
-        config,
-        specs=variant_specs(args.variant),
-        quick=args.quick,
-        filter=args.filter,
-        suites=args.suite,
-        repetitions=args.repetitions,
-        min_time=args.min_time,
-        limits=limits(args),
-        budget=getattr(args, "budget", None),
-        serial=args.serial,
-        cpus=args.cpus,
-        out=args.out,
-        reference=args.reference,
-        threshold=args.threshold,
-        machine=args.machine,
-        tags=tags(args.tag),
-    )
+            raise NbenchError(f"no baseline {baseline}")
+    run = run_of(args, config)
     document = run.execute()
     document = run.write(document)
     paths = report.write(run.out, document)
@@ -245,18 +258,15 @@ def command_run(args):
     failed = has_errors(document)
     worse = False
     if baseline is not None:
-        try:
-            where, before = baseline_of(baseline, args.baseline_run, document)
-            q = of_documents([(where, before), (run.out, document)])
-            answer = q.changes(1, 0, limit=60, threshold=run.threshold)
-            failing = fail_metrics(args, config)
-            judged = (
-                q.changes(1, 0, metrics=failing, limit=20, threshold=run.threshold)
-                if failing
-                else answer
-            )
-        except QueryError as e:
-            sys.exit(f"nbench: {e}")
+        where, before = baseline_of(baseline, args.baseline_run, document)
+        q = of_documents([(where, before), (run.out, document)])
+        answer = q.changes(1, 0, limit=60, threshold=run.threshold)
+        failing = fail_metrics(args, config)
+        judged = (
+            q.changes(1, 0, metrics=failing, limit=20, threshold=run.threshold)
+            if failing
+            else answer
+        )
         meta = before["meta"]
         print(
             f"against {baseline} ({meta.get('date', '')} "
@@ -278,30 +288,26 @@ def command_run(args):
                 link.unlink()
             link.symlink_to(os.path.relpath(run.out, link.parent))
     if args.fail_on == "error" and failed:
-        return 1
+        return Measured(1, run)
     if args.fail_on == "regression" and (failed or worse):
-        return 1
-    return 0
+        return Measured(1, run)
+    return Measured(0, run)
 
 
 def command_ab(args):
+    return measure_ab(args).status
+
+
+def measure_ab(args):
     config = load(args.config)
     cases = [c for c in args.cases.split(";") if c]
     pattern = "^(" + "|".join(re.escape(c) for c in cases) + ")$"
-    run = Run(
+    run = run_of(
+        args,
         config,
-        specs=variant_specs(args.variant),
-        filter=pattern,
-        suites=args.suite,
         repetitions=args.repetitions or 3,
-        min_time=args.min_time,
-        limits=limits(args),
-        budget=getattr(args, "budget", None),
+        filter=pattern,
         serial=True,
-        cpus=args.cpus,
-        reference=args.reference,
-        machine=args.machine,
-        tags=tags(args.tag),
         out=Path(config.root) / config.cache / "ab" / "last",
     )
     document = run.execute()
@@ -341,21 +347,16 @@ def command_ab(args):
                 noise = f"  spread {spread:.1%}" if spread else ""
                 print(f"  {name:14} " + "  ".join(cells) + ratio + noise)
     print(f"raw output: {run.out}", file=sys.stderr)
-    return 1 if has_errors(document) else 0
+    return Measured(1 if has_errors(document) else 0, run)
+
+
+# what a job (jobs.py) measures with, by its kind
+MEASURES = {"run": measure_run, "ab": measure_ab}
 
 
 def command_list(args):
     config = load(args.config)
-    run = Run(
-        config,
-        specs=variant_specs(args.variant),
-        quick=args.quick,
-        filter=args.filter,
-        suites=args.suite,
-        cpus=args.cpus,
-        reference=args.reference,
-        out=Path(config.root) / config.cache / "list",
-    )
+    run = run_of(args, config, out=Path(config.root) / config.cache / "list")
     run.prepare()
     for plan in run.plan():
         suite = plan.suite
@@ -367,12 +368,12 @@ def command_list(args):
         for case in plan.cases:
             missing = [v.name for v in plan.variants if not plan.has(case.name, v)]
             note = f"  not in {', '.join(missing)}" if missing else ""
-            passes = suite.passes() if suite.kind != "python" else 1
+            passes = suite.passes() if suite.scheduled else 1
             placement = (
-                ""
-                if suite.kind == "python"
-                else f" [{suite.placement_of(case, run.host)}"
+                f" [{suite.placement_of(case, run.host)}"
                 f"{f', {passes} passes' if passes > 1 else ''}]"
+                if suite.scheduled
+                else ""
             )
             print(f"  {case.name}{placement}{note}")
     for skipped in run.skipped:
@@ -402,27 +403,24 @@ def command_explore(args):
     directory, project = reports_of(args)
     out = explorer.write_directory(directory, project, args.runs or None, out=args.out)
     if out is None:
-        sys.exit(f"nbench: no runs in {directory}")
+        raise NbenchError(f"no runs in {directory}")
     print(out)
     return 0
 
 
 def command_history(args):
-    try:
-        if args.action == "add":
-            added = history.add(args.paths, args.to)
-            for document in added:
-                print(f"added {history.name_of(document)}")
-            print(f"{len(added)} runs added to {args.to}")
-        else:
-            dropped = history.prune(
-                args.to, days=args.days, keep=args.keep or (), runs=args.runs
-            )
-            for document in dropped:
-                print(f"left out {history.name_of(document)}")
-            print(f"{len(dropped)} runs left out of {args.to}")
-    except history.HistoryError as e:
-        sys.exit(f"nbench: {e}")
+    if args.action == "add":
+        added = history.add(args.paths, args.to)
+        for document in added:
+            print(f"added {history.name_of(document)}")
+        print(f"{len(added)} runs added to {args.to}")
+    else:
+        dropped = history.prune(
+            args.to, days=args.days, keep=args.keep or (), runs=args.runs
+        )
+        for document in dropped:
+            print(f"left out {history.name_of(document)}")
+        print(f"{len(dropped)} runs left out of {args.to}")
     return 0
 
 
@@ -441,7 +439,7 @@ def command_import(args):
 def command_export(args):
     packed = explorer.export(args.path, args.runs)
     if packed is None:
-        sys.exit(f"nbench: no runs in {args.path}")
+        raise NbenchError(f"no runs in {args.path}")
     args.out.write_text(packed)
     print(f"{args.out}: {len(packed)} bytes")
     return 0
@@ -453,28 +451,25 @@ def command_diff(args):
     for item in args.pair or []:
         a, sep, b = item.partition("=")
         if not sep:
-            sys.exit(f"nbench: --pair OLD=NEW, not {item!r}")
+            raise NbenchError(f"--pair OLD=NEW, not {item!r}")
         mapping.append((a, b))
     q = of_documents([(args.base, before), (args.new, after)])
-    try:
-        answer = q.changes(
-            1, 0, limit=args.limit, mapping=mapping, threshold=args.threshold
+    answer = q.changes(
+        1, 0, limit=args.limit, mapping=mapping, threshold=args.threshold
+    )
+    failing = fail_metrics(args)
+    judged = (
+        q.changes(
+            1,
+            0,
+            metrics=failing,
+            limit=1,
+            mapping=mapping,
+            threshold=args.threshold,
         )
-        failing = fail_metrics(args)
-        judged = (
-            q.changes(
-                1,
-                0,
-                metrics=failing,
-                limit=1,
-                mapping=mapping,
-                threshold=args.threshold,
-            )
-            if failing
-            else answer
-        )
-    except QueryError as e:
-        sys.exit(f"nbench: {e}")
+        if failing
+        else answer
+    )
     print(present.summary(answer))
     print("\n".join(present.change_line(x) for x in answer["items"]))
     if failing:
@@ -545,7 +540,7 @@ def command_query(args):
         if args.json:
             print(json.dumps({"error": str(e)}))
             return 2
-        sys.exit(f"nbench: {e}")
+        raise
     if args.json:
         print(json.dumps(answer, indent=1, ensure_ascii=False))
     else:
@@ -563,37 +558,33 @@ def command_mcp(args):
     config = load(args.config)
     jobs = Jobs(config)
     if args.dir and args.dir.resolve() != jobs.reports.resolve():
-        sys.exit(
-            f"nbench: with --allow-run the reports directory is the "
-            f"config's, {jobs.reports}"
+        raise NbenchError(
+            f"with --allow-run the reports directory is the config's, {jobs.reports}"
         )
     return mcp.serve(jobs.reports, jobs=jobs)
 
 
 def command_jobs(args):
-    from .jobs import JobError, Jobs
+    from .jobs import Jobs
 
     jobs = Jobs(load(args.config))
-    try:
-        if args.cancel:
-            jobs.cancel(args.cancel)
-        if args.id or args.cancel:
-            answer = jobs.answer(args.id or args.cancel)
-            print(
-                json.dumps(answer, indent=1)
-                if args.json
-                else "\n".join(
-                    [
-                        f"{answer['id']} {answer['kind']} "
-                        f"{answer['state']}"
-                        + (f" run {answer['run']}" if answer["run"] else "")
-                    ]
-                    + answer["log"]
-                )
+    if args.cancel:
+        jobs.cancel(args.cancel)
+    if args.id or args.cancel:
+        answer = jobs.answer(args.id or args.cancel)
+        print(
+            json.dumps(answer, indent=1)
+            if args.json
+            else "\n".join(
+                [
+                    f"{answer['id']} {answer['kind']} "
+                    f"{answer['state']}"
+                    + (f" run {answer['run']}" if answer["run"] else "")
+                ]
+                + answer["log"]
             )
-            return 0
-    except JobError as e:
-        sys.exit(f"nbench: {e}")
+        )
+        return 0
     for job in jobs.jobs()["jobs"]:
         print(
             f"{job['id']}  {job['kind']:3}  {job['state']:9}  "
@@ -605,11 +596,26 @@ def command_jobs(args):
 def need(args, name):
     value = getattr(args, name)
     if not value:
-        sys.exit(f"nbench: query {args.what} needs --{name}")
+        raise NbenchError(f"query {args.what} needs --{name}")
     return value
 
 
 def main(argv=None):
+    args = parser().parse_args(argv)
+    try:
+        return args.handler(args)
+    except NbenchError as error:
+        return failed(error)
+
+
+def failed(error):
+    """An error as the command line says it; the exit status."""
+    print(f"nbench: {error}", file=sys.stderr)
+    return 1
+
+
+def parser():
+    """The command line: each command's arguments, and its handler."""
     parser = argparse.ArgumentParser(
         prog="nbench",
         description=__doc__,
@@ -863,9 +869,7 @@ def main(argv=None):
     started.add_argument("--cancel", metavar="ID", help="stop a job")
     started.add_argument("--json", action="store_true")
     started.set_defaults(handler=command_jobs)
-
-    args = parser.parse_args(argv)
-    return args.handler(args)
+    return parser
 
 
 if __name__ == "__main__":

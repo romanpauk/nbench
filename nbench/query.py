@@ -36,13 +36,14 @@ from typing import Any, Self, cast
 from urllib.parse import urlencode
 
 from . import analysis
+from .errors import NbenchError
 from .model import History, Suite
 from .store import Document, Store
 
 LIMIT = 50
 
 
-class QueryError(Exception):
+class QueryError(NbenchError):
     """A question that cannot be answered as asked: a run, suite, case or
     metric that is not there. The message says what is."""
 

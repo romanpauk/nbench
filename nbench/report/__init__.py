@@ -4,6 +4,7 @@ directory."""
 from pathlib import Path
 
 from .. import store
+from ..errors import NbenchError
 from . import explorer, markdown
 
 
@@ -18,5 +19,5 @@ def load(path):
     """A results document from results.json or the report directory."""
     document = store.load(path)
     if document is None:
-        raise SystemExit(f"nbench: no results in {path}")
+        raise NbenchError(f"no results in {path}")
     return document

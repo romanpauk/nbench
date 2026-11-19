@@ -1,0 +1,178 @@
+// Cases at the protocol's edges, which tests/test_limits.py runs: a line
+// longer than Line's buffer, keys a case may not take, values of every
+// size, loops left early, pauses, counters shared or not opened, the CPUs
+// the process runs on, and a run that outlives its timeout.
+#include <nbench/bench.hpp>
+
+#include <stdint.h>
+#if defined(_WIN32)
+// after the harness's own declarations, which agree with it
+#include <windows.h>
+#else
+#include <sched.h>
+#endif
+
+static uint64_t mix(uint64_t x) {
+  x ^= x >> 33;
+  x *= 0xff51afd7ed558ccdull;
+  x ^= x >> 33;
+  return x;
+}
+
+// A value whose key is longer than a line's buffer.
+static char long_key[6000];
+static void long_line(nbench::State &s) {
+  for (size_t i = 0; i + 1 < sizeof long_key; ++i) {
+    long_key[i] = static_cast<char>('a' + i % 26);
+  }
+  uint64_t x = 1;
+  for (auto _ : s) {
+    x = mix(x);
+    nbench::keep(x);
+  }
+  s.counter(long_key, 1.5);
+}
+NBENCH(long_line, "long_line", nbench::iterations{10});
+
+static void count_clash(nbench::State &s) {
+  for (auto _ : s) {
+  }
+  s.add("cycles", 7);
+}
+NBENCH(count_clash, "clash/count", nbench::iterations{10});
+
+static void value_clash(nbench::State &s) {
+  for (auto _ : s) {
+  }
+  s.counter("rss_kb", 1.0);
+}
+NBENCH(value_clash, "clash/value", nbench::iterations{10});
+
+static void both_clash(nbench::State &s) {
+  for (auto _ : s) {
+  }
+  s.add("bytes", 1);
+  s.counter("bytes", 1.0);
+}
+NBENCH(both_clash, "clash/both", nbench::iterations{10});
+
+static void values(nbench::State &s) {
+  for (auto _ : s) {
+  }
+  s.counter("tiny", 1e-7);
+  s.counter("third", 1.0 / 3);
+  s.counter("big", 1.5e20);
+  s.counter("negative", -2.5);
+  s.counter("whole", 2048);
+  s.counter("zero", 0);
+  s.counter("small", 0.00125);
+}
+NBENCH(values, "values", nbench::iterations{10});
+
+// Each leaves its loop after 10 iterations: of fixed iterations, of one
+// thread calibrating within its loop, of two threads, and in a while loop.
+static void ten(nbench::State &s) {
+  uint64_t x = 1, n = 0;
+  for (auto _ : s) {
+    x = mix(x);
+    nbench::keep(x);
+    if (++n == 10) {
+      break;
+    }
+  }
+  s.counter("seen", static_cast<double>(s.iterations()));
+}
+NBENCH(ten, "early/fixed", nbench::iterations{1000000});
+NBENCH(ten, "early/calibrated");
+NBENCH(ten, "early/fixed_threads", nbench::iterations{1000000},
+       nbench::threads{2});
+
+static void ten_while(nbench::State &s) {
+  uint64_t x = 1, n = 0;
+  while (s.keep_running()) {
+    x = mix(x);
+    nbench::keep(x);
+    if (++n == 10) {
+      break;
+    }
+  }
+}
+NBENCH(ten_while, "early/while", nbench::iterations{1000000});
+
+// Pauses for each iteration: what a pause and resume cost.
+static void pause_each(nbench::State &s) {
+  for (auto _ : s) {
+    s.pause();
+    s.resume();
+  }
+}
+NBENCH(pause_each, "pause/each", nbench::iterations{2000});
+
+// Paused most of its time, so that its wall time ends it.
+static void pause_most(nbench::State &s) {
+  uint64_t x = 1;
+  for (auto _ : s) {
+    s.pause();
+    for (int i = 0; i < 2000; ++i) {
+      x = mix(x);
+      nbench::keep(x);
+    }
+    s.resume();
+  }
+}
+NBENCH(pause_most, "pause/most");
+
+static void hash(nbench::State &s) {
+  uint64_t x = 1;
+  for (auto _ : s) {
+    x = mix(x);
+    nbench::keep(x);
+  }
+}
+NBENCH(hash, "counters/alone");
+// Each thread opens its counters: under a low limit of open files, some
+// cannot.
+NBENCH(hash, "counters/threads", nbench::threads{8});
+
+// Holds the core's counters with two Counters of its own, so that the
+// harness's share them with these: multiplexed, and scaled.
+static void shared(nbench::State &s) {
+  nbench::Counters a, b;
+  hash(s);
+}
+NBENCH(shared, "counters/shared");
+
+// The CPUs the process may run on (--cpus): how many, and the first.
+static void affinity(nbench::State &s) {
+  for (auto _ : s) {
+  }
+#if defined(_WIN32)
+  DWORD_PTR mask = 0, system = 0;
+  GetProcessAffinityMask(GetCurrentProcess(), &mask, &system);
+  auto allowed = [&mask](int cpu) { return cpu < 64 && (mask >> cpu & 1); };
+#else
+  cpu_set_t set;
+  sched_getaffinity(0, sizeof set, &set);
+  auto allowed = [&set](int cpu) { return CPU_ISSET(cpu, &set); };
+#endif
+  double count = 0, first = -1;
+  for (int cpu = 0; cpu < 1024; ++cpu) {
+    if (allowed(cpu)) {
+      first = first < 0 ? cpu : first;
+      ++count;
+    }
+  }
+  s.counter("cpus", count);
+  s.counter("first_cpu", first);
+}
+NBENCH(affinity, "affinity", nbench::iterations{1});
+
+// A minute in one iteration: a run that outlives its timeout.
+static void sleep(nbench::State &s) {
+  for (auto _ : s) {
+    nbench::platform::sleep_ms(60000);
+  }
+}
+NBENCH(sleep, "sleep", nbench::iterations{1});
+
+NBENCH_MAIN();

@@ -18,17 +18,90 @@
 //          nbench::threads{1, 4});
 //   NBENCH_MAIN();
 //
+// The nbench protocol, version 2 (nbench::protocol). This comment is its
+// specification: nbench (nbench/parsers.py, nbench/suites.py) reads what it
+// says, and a program not built with this header may speak it too. nbench
+// reads this version only: a program that says another, or none, fails its
+// runs with an error that says so.
+//
 // A program answers
-//   --list                     the case names, one per line
-//   --run NAME                 that case, as JSON lines (the nbench protocol)
-//   --min-time-ns N            run at least this long (default 100 ms)
-//   --iterations N             exactly this many iterations
-//   --no-counters              no hardware counters
-//   [--filter TEXT] [--json]   every case whose name contains TEXT, in this
-//                              process, as a table (or JSON lines)
+//   --list              the case names, one per line, nothing else on
+//                       stdout; exit 0
+//   --run NAME          that case, as JSON lines on stdout; exit 0 when it
+//                       ran, 1 when it failed or there is no such case
+//   --min-time-ns N     a case has run enough once it ran N ns unpaused
+//                       (default 100 ms),
+//   --max-wall-ns N     or N ns of wall time, paused or not (default: no
+//                       limit; nbench passes ten times the minimum time),
+//   --min-iterations N  or N iterations, whatever its time,
+//   --stable-ppm N      or once two spans in a row of a millisecond or more
+//                       (a quarter of a shorter minimum time) agree on the
+//                       time of an iteration within N parts per million: of
+//                       one thread, spans of its loop; of several, attempts
+//   --iterations N      exactly N iterations, not calibrated, as a case's
+//                       nbench::iterations: the four above mean nothing then
+//   --repetitions N     the case N times in this process, one after another
+//   --no-counters       no hardware counters
+//   --cpus LIST         the process runs on these CPUs only (N or N-M, by
+//                       commas: 0-3,8), pinned before any case runs; on
+//                       Windows of one processor group (a system of several
+//                       is refused). When it cannot be: a line saying why on
+//                       stderr, with --run the protocol line and the case's
+//                       error line, exit 1. nbench passes it to a program
+//                       taskset does not reach (a Windows program run from
+//                       WSL)
+//   --filter TEXT       without --run: every case whose name contains TEXT,
+//                       in this process, as a table on stdout,
+//   --json              or as JSON lines
+// Any other argument, one without its value, or a number of more than 64
+// bits: a line naming it and the usage on stderr, exit 2. A case of one
+// thread calibrates within its loop, in one attempt; one of several threads,
+// whose threads run the same iterations, in attempts of more iterations each
+// until one has run enough, or the next would not fit the wall time left,
+// which is reported.
 //
 // Case names are NAME/ARG.../threads:N, as Google Benchmark forms them;
 // threads:N only when the case gives threads.
+//
+// Lines of --run and --json, a JSON object each:
+//   {"protocol": 2}
+//       first: the version the program speaks
+//   {"context": KEY, "value": TEXT}
+//       what the NBENCH_CONTEXT hooks report (the variant's identity), before
+//       any case
+//   {"case": NAME, "repetition": K, "threads": N, "iterations": N,
+//    "operations": N, "ns": N, "per_op": {KEY: TOTAL}, "values": {KEY: X},
+//    "uncounted": {EVENT: TEXT}, "scaled": {EVENT: X}}
+//       a result. repetition: 0, 1 ... of --repetitions over 1, else none.
+//       iterations: the most any thread ran (fewer than planned when it left
+//       its loop early); operations: of every thread; ns: wall time from the
+//       first thread's start to the last one's finish, or the longest
+//       State::set_ns. per_op: totals of every thread, which nbench divides
+//       by operations: the counters (instructions, cycles, branch_misses,
+//       l1d_misses, l2_misses, dtlb_misses) that every thread counted,
+//       minor_faults and cpu_ns where known, and the case's own (State::add).
+//       On Windows the counters are cycles only, the time-stamp counter's
+//       ticks while the thread ran, kernel mode included; cpu_ns is those
+//       ticks at the counter's rate; minor_faults are not known (Windows
+//       counts a process's faults, hard ones among them, not a thread's).
+//       values, kept as they are: rss_kb and peak_rss_kb where known, and
+//       the case's own (State::counter). uncounted, when a counter was not
+//       counted (but not of --no-counters): why, of the first thread that did
+//       not count it (the C library's words for the errno of opening it,
+//       that it never had a hardware counter, or that the platform does not
+//       count it), once. scaled, when a counter had a hardware counter only
+//       part of the time (the kernel multiplexed it): that share of the
+//       time, of the thread that had least, its count scaled from it.
+//   {"case": NAME/SUB, "parent": NAME, "repetition": K, "values": {KEY: X}}
+//       the values of a sub-case (State::counter(sub, ...)), a case of its
+//       own, right after its case's result; repetition as there
+//   {"case": NAME, "repetition": K, "error": TEXT}
+//       the case failed, or there is no such case; repetition as above
+// Integers are integers; a value is a decimal of up to 15 significant
+// digits, null when it is not a number.
+// A case's own key is none of the harness's keys above, nor of those nbench
+// reads a result into (detail::reserved); nor is a key of State::add one of
+// State::counter. A case whose key is fails with an error naming the key.
 #ifndef NBENCH_BENCH_HPP
 #define NBENCH_BENCH_HPP
 
@@ -41,6 +114,9 @@
 #endif
 
 namespace nbench {
+
+// The version of the protocol this header speaks.
+constexpr int protocol = 2;
 
 constexpr int max_args = 4;
 constexpr int max_rows = 64;
@@ -309,36 +385,90 @@ template <class Visit> inline void each_instance(Visit visit) {
   }
 }
 
-// When a run of one thread, which calibrates within its loop, has run
-// enough: once it ran min_time_ns unpaused, or max_wall_ns of wall time (by
-// default ten times min_time_ns), or min_iterations; or, with stable, once
-// two spans in a row of at least a millisecond agree on the time of an
-// iteration within that fraction.
+// When a case has run enough: once it ran min_time_ns unpaused, or
+// max_wall_ns of wall time (0: no limit), or min_iterations; or, with
+// stable, once two spans in a row of at least a millisecond agree on the
+// time of an iteration within that fraction.
 struct Limits {
   uint64_t min_time_ns = 100000000;
   uint64_t max_wall_ns = 0;
   uint64_t min_iterations = 0;
   double stable = 0;
+};
 
-  uint64_t max_wall() const {
-    return max_wall_ns != 0 ? max_wall_ns : 10 * min_time_ns;
+// The one policy of both ways a case runs (Limits): a case of one thread
+// asks it at points of its loop, of what it ran so far, its spans the parts
+// between the points stable compares; a case of several threads after each
+// attempt, of that attempt, a span of its own.
+class Policy {
+public:
+  explicit Policy(const Limits &l) : limits(l) {}
+
+  // Of what ran so far: its unpaused time, its wall time, its iterations.
+  bool enough(uint64_t measured, uint64_t wall, uint64_t done) {
+    if (measured >= limits.min_time_ns ||
+        (limits.max_wall_ns != 0 && wall >= limits.max_wall_ns) ||
+        (limits.min_iterations != 0 && done >= limits.min_iterations)) {
+      return true;
+    }
+    if (limits.stable > 0 && done > span_start &&
+        measured - span_ns >= steady_span()) {
+      const double rate = static_cast<double>(measured - span_ns) /
+                          static_cast<double>(done - span_start);
+      const double change =
+          rate > rate_before ? rate - rate_before : rate_before - rate;
+      if (rate_before > 0 && change <= limits.stable * rate_before) {
+        return true;
+      }
+      rate_before = rate;
+      span_ns = measured;
+      span_start = done;
+    }
+    return false;
   }
+  // Of an attempt, which starts from nothing: its time, the wall time since
+  // the first attempt, its iterations.
+  bool attempt(uint64_t ns, uint64_t wall, uint64_t iterations) {
+    span_ns = 0;
+    span_start = 0;
+    return enough(ns, wall, iterations);
+  }
+
+  const Limits &limits;
+
+private:
+  // The least time of a span whose time per iteration stable compares: a
+  // millisecond, or a quarter of a shorter minimum time.
+  uint64_t steady_span() const {
+    const uint64_t quarter = limits.min_time_ns / 4;
+    return quarter < 1000000 ? quarter : 1000000;
+  }
+
+  // The span stable compares the time of starts here.
+  uint64_t span_ns = 0, span_start = 0;
+  double rate_before = 0;
 };
 
 // One attempt at a case: every thread's share of it.
 struct Run {
   const Instance *instance;
   // The iterations every thread runs; of a run that calibrates within its
-  // loop (limits), those it ran, once it ran them.
+  // loop (policy), those it ran, once it ran them.
   uint64_t iterations;
-  const Limits *limits;
+  Policy *policy;
   int thread_count;
   bool counting;
   Atomic<int> arrived;
-  Atomic<uint64_t> start, stop, operations, manual;
-  Atomic<int> has_manual, missing[Counters::N];
+  // ran: the most iterations a thread ran.
+  Atomic<uint64_t> start, stop, operations, manual, ran;
+  Atomic<int> has_manual;
+  // Of each event: 0 when every thread counted it, else why one did not
+  // (Counters::why); the least share of the time a thread's had a counter,
+  // in millionths.
+  Atomic<int> uncounted[Counters::N];
+  Atomic<uint64_t> share[Counters::N];
   Atomic<int64_t> totals[Counters::N], faults, cpu_ns;
-  Atomic<int> cpu_missing;
+  Atomic<int> faults_missing, cpu_missing;
   Atomic<const char *> error;
   Atomic<int> lock;
   struct Sum {
@@ -352,22 +482,25 @@ struct Run {
   } values[max_user];
   int sum_count = 0, value_count = 0;
 
-  Run(const Instance *i, uint64_t n, bool count, const Limits *within = nullptr)
-      : instance(i), iterations(n), limits(within),
+  Run(const Instance *i, uint64_t n, bool count, Policy *within = nullptr)
+      : instance(i), iterations(n), policy(within),
         thread_count(i->thread_count), counting(count) {
     arrived.store(0);
     start.store(~uint64_t{0});
     stop.store(0);
     operations.store(0);
     manual.store(0);
+    ran.store(0);
     has_manual.store(0);
     faults.store(0);
     cpu_ns.store(0);
+    faults_missing.store(0);
     cpu_missing.store(0);
     error.store(nullptr);
     lock.store(0);
     for (int k = 0; k < Counters::N; ++k) {
-      missing[k].store(count ? 0 : 1);
+      uncounted[k].store(count ? 0 : Counters::off);
+      share[k].store(1000000);
       totals[k].store(0);
     }
     for (auto &sum : sums) {
@@ -421,7 +554,17 @@ public:
   public:
     struct Value {};
     explicit Iterator(State *s) : state(s) {}
-    bool operator!=(End) { return state->next(); }
+    Iterator(const Iterator &) = delete;
+    Iterator &operator=(const Iterator &) = delete;
+    // A loop left early (break) ends here, so that what the case does after
+    // it is not measured.
+    ~Iterator() {
+      if (!state->finished) {
+        state->finish();
+      }
+    }
+    // begin() started the loop: only whether another iteration runs.
+    bool operator!=(End) { return state->more(); }
     void operator++() {}
     Value operator*() const { return Value(); }
 
@@ -429,7 +572,8 @@ public:
     State *state;
   };
 
-  State(Run &r, int i) : run(r), index(i), counters(r.counting) {}
+  State(Run &r, int i)
+      : run(r), index(i), within(r.policy != nullptr), counters(r.counting) {}
   State(const State &) = delete;
   State &operator=(const State &) = delete;
 
@@ -439,8 +583,9 @@ public:
   int thread_index() const { return index; }
   // Known before the loop when the case has fixed iterations or several
   // threads; else, as the harness calibrates within the loop, once the loop
-  // ended.
-  uint64_t iterations() const { return run.iterations; }
+  // ended. After the loop, those this thread ran: fewer when it left the
+  // loop early.
+  uint64_t iterations() const { return finished ? ran : run.iterations; }
 
   // Operations per iteration of this thread (1 by default); reports give
   // time and counters per operation over all threads.
@@ -493,17 +638,15 @@ public:
     run.release();
   }
   // Counts of threads the case starts itself, each with Counters of its own,
-  // and their minor faults; an event one of them could not count (-1) is
-  // left out of the report.
+  // and their minor faults (negative: unknown); an event one of them could
+  // not count (-1) is left out of the report, which says why.
   void add_counts(const Counts &counts, int64_t more_faults) {
-    for (int k = 0; k < Counters::N; ++k) {
-      if (counts.value[k] < 0) {
-        run.missing[k].store(1);
-      } else {
-        run.totals[k].fetch_add(counts.value[k]);
-      }
+    tally(counts);
+    if (more_faults < 0) {
+      run.faults_missing.store(1);
+    } else {
+      run.faults.fetch_add(more_faults);
     }
-    run.faults.fetch_add(more_faults);
   }
   // This thread's own measure of its time; the run's time is then the
   // longest any thread set.
@@ -514,16 +657,20 @@ public:
   // Stops this thread's clock and counters, for work of an iteration the
   // case does not measure (making the objects the measured part uses up);
   // resume() starts them again. A case that pauses is timed by the time it
-  // ran unpaused, as set_ns times it. Each pause costs a few system calls,
-  // so a case pauses once for a batch of operations, not for each.
+  // ran unpaused, as set_ns times it. A pause and resume cost a few system
+  // calls (reading the counters, the thread's CPU time and faults: a few
+  // microseconds, not measured), and the counters count their two clock
+  // reads (restart), so a case pauses once for a batch of operations, not
+  // for each.
   void pause() {
     if (!started || finished || paused) {
       return;
     }
     paused = true;
     const uint64_t now = platform::now_ns();
-    collect();
+    counters.stop();
     measured_ns += now - since;
+    collect();
   }
   void resume() {
     if (!paused) {
@@ -553,7 +700,11 @@ public:
     if (!started) {
       start();
     }
-    if (run.limits == nullptr) {
+    return more();
+  }
+  // next() of a loop that started.
+  bool more() {
+    if (!within) {
       if (left != 0) {
         --left;
         return true;
@@ -581,57 +732,45 @@ public:
     if (!finished) {
       finish();
     }
-    run.operations.fetch_add(has_total ? total_ops
-                                       : run.iterations * per_iteration_ops);
+    run.operations.fetch_add(has_total ? total_ops : ran * per_iteration_ops);
   }
 
 private:
-  // Whether a run that calibrates within its loop ran enough (Limits); if
+  // Whether a run that calibrates within its loop ran enough (Policy); if
   // not, when it checks next: as near as the time per iteration so far puts
-  // the minimum time, at most twice as many iterations as it ran.
+  // the minimum time, or the wall time per iteration the maximum wall time,
+  // at most twice as many iterations as it ran.
   bool enough() {
     if (failed()) {
       return true;
     }
-    const Limits &limits = *run.limits;
     const uint64_t now = platform::now_ns();
     const uint64_t measured = measured_ns + (paused ? 0 : now - since);
-    if (done != 0) {
-      if (measured >= limits.min_time_ns ||
-          now - wall_start >= limits.max_wall() ||
-          (limits.min_iterations != 0 && done >= limits.min_iterations)) {
-        return true;
-      }
-      if (limits.stable > 0 && measured - span_ns >= steady_span(limits)) {
-        const double rate = static_cast<double>(measured - span_ns) /
-                            static_cast<double>(done - span_start);
-        const double change =
-            rate > rate_before ? rate - rate_before : rate_before - rate;
-        if (rate_before > 0 && change <= limits.stable * rate_before) {
-          return true;
-        }
-        rate_before = rate;
-        span_ns = measured;
-        span_start = done;
-      }
+    const uint64_t wall = now - wall_start;
+    const Limits &limits = run.policy->limits;
+    if (done != 0 && run.policy->enough(measured, wall, done)) {
+      return true;
     }
     uint64_t step = done != 0 ? done : 1;
-    if (done != 0 && measured != 0) {
-      const double rest = static_cast<double>(limits.min_time_ns - measured) *
+    // Not yet enough, so measured is below the minimum time and wall below
+    // the maximum.
+    auto nearer = [&](uint64_t limit, uint64_t so_far) {
+      if (done == 0 || so_far == 0) {
+        return;
+      }
+      const double rest = static_cast<double>(limit - so_far) *
                           static_cast<double>(done) /
-                          static_cast<double>(measured);
+                          static_cast<double>(so_far);
       if (rest < static_cast<double>(step)) {
         step = rest < 1 ? 1 : static_cast<uint64_t>(rest);
       }
+    };
+    nearer(limits.min_time_ns, measured);
+    if (limits.max_wall_ns != 0) {
+      nearer(limits.max_wall_ns, wall);
     }
     check = done + step;
     return false;
-  }
-  // The least time of a span whose time per iteration a stable run compares:
-  // a millisecond, or a quarter of a shorter minimum time.
-  static uint64_t steady_span(const Limits &limits) {
-    const uint64_t quarter = limits.min_time_ns / 4;
-    return quarter < 1000000 ? quarter : 1000000;
   }
 
   void start() {
@@ -642,73 +781,98 @@ private:
     if (failed()) {
       left = 0;
     }
+    planned = left;
     restart();
     run.least(run.start, since);
   }
-  // Starts this thread's counters and clock. The processor time is read
-  // within the counters, so that it is not of starting and stopping them,
-  // which a case that pauses does often.
+  // Starts this thread's counters and clock, the clock last, as pause()
+  // reads it first: the time is of the case and the clock reads, not of
+  // the system call that reads the counters (a microsecond or more); the
+  // counters count the clock reads (some 80 instructions each, in user
+  // mode), as one has to be within the other. That is not subtracted: it is
+  // the host's, and small but for a case that pauses for each operation.
+  // The faults and processor time, system calls themselves, are read
+  // outside both.
   void restart() {
     faults = platform::minor_faults();
-    counters.start();
     cpu = platform::thread_cpu_ns();
+    counters.start();
     since = platform::now_ns();
   }
+  // Ends the loop: at its end, where it was left, or after the case.
   void finish() {
-    if (paused) {
-      // A case that ends paused measured nothing since.
-      finished = true;
-      run.most(run.stop, platform::now_ns());
-      set_ns(measured_ns);
-      if (run.limits != nullptr) {
-        run.iterations = done;
-      }
-      return;
-    }
     const uint64_t now = platform::now_ns();
-    collect();
+    if (!paused) {
+      counters.stop();
+      collect();
+    }
+    tally(counters.counts());
     finished = true;
     run.most(run.stop, now);
-    if (has_paused) {
+    if (paused) {
+      // A case that ends paused measured nothing since.
+      set_ns(measured_ns);
+    } else if (has_paused) {
       set_ns(measured_ns + (now - since));
     }
-    if (run.limits != nullptr) {
+    ran = run.policy != nullptr ? done : planned - left;
+    if (run.policy != nullptr) {
       run.iterations = done;
     }
+    run.most(run.ran, ran);
   }
-  // Adds what this thread counted since it last started counting.
+  // Adds this thread's processor time and faults since it last restarted.
   void collect() {
     const int64_t cpu_now = platform::thread_cpu_ns();
-    const Counts counts = counters.stop();
-    const int64_t more = platform::minor_faults() - faults;
-    for (int k = 0; k < Counters::N; ++k) {
-      if (counts.value[k] < 0) {
-        run.missing[k].store(1);
-      } else {
-        run.totals[k].fetch_add(counts.value[k]);
-      }
+    const int64_t faults_now = platform::minor_faults();
+    if (faults < 0 || faults_now < 0) {
+      run.faults_missing.store(1);
+    } else {
+      run.faults.fetch_add(faults_now - faults);
     }
-    run.faults.fetch_add(more);
     if (cpu < 0 || cpu_now < 0) {
       run.cpu_missing.store(1);
     } else {
       run.cpu_ns.fetch_add(cpu_now - cpu);
     }
   }
+  // Adds counts to the run's: an event not counted, the first reason why;
+  // one counted part of the time, the least share.
+  void tally(const Counts &counts) {
+    for (int k = 0; k < Counters::N; ++k) {
+      if (counts.value[k] < 0) {
+        if (run.uncounted[k].load() == 0) {
+          run.uncounted[k].store(counts.error[k] != 0 ? counts.error[k]
+                                                      : Counters::unavailable);
+        }
+      } else {
+        run.totals[k].fetch_add(counts.value[k]);
+        run.least(run.share[k],
+                  static_cast<uint64_t>(counts.share[k] * 1e6 + 0.5));
+      }
+    }
+  }
 
   Run &run;
   int index;
-  Counters counters;
-  uint64_t left = 0;
+  // Whether the run calibrates within the loop (run.policy), kept here so
+  // that the loop reads one byte for it, not two pointers.
+  bool within;
+  // Of a run of fixed iterations: those left, of those planned.
+  uint64_t left = 0, planned = 0;
+  // The iterations this thread ran, once its loop ended.
+  uint64_t ran = 0;
   uint64_t per_iteration_ops = 1, total_ops = 0;
   uint64_t since = 0, measured_ns = 0, wall_start = 0;
-  // Of a run that calibrates within its loop: the iterations it ran, the
-  // one it checks at next, and the span it compares the time of.
-  uint64_t done = 0, check = 0, span_ns = 0, span_start = 0;
-  double rate_before = 0;
+  // Of a run that calibrates within its loop: the iterations it ran and the
+  // one it checks at next.
+  uint64_t done = 0, check = 0;
   int64_t faults = 0, cpu = 0;
   bool started = false, finished = false, has_total = false;
   bool paused = false, has_paused = false;
+  // Last, so that what the loop reads (done, check, left, started) is near
+  // the start of the State and its loop's instructions short.
+  Counters counters;
 };
 
 namespace detail {
@@ -809,6 +973,11 @@ public:
     platform::write_all(buffer, size);
     size = 0;
   }
+  // The text so far, terminated.
+  const char *chars() {
+    buffer[size] = '\0';
+    return buffer;
+  }
 
 private:
   char buffer[512];
@@ -818,18 +987,93 @@ private:
 struct Options {
   const char *run = nullptr;
   const char *filter = "";
+  const char *cpus = nullptr;
   Limits limits;
-  uint64_t iterations = 0, repetitions = 1, stable_pct = 0;
+  uint64_t iterations = 0, repetitions = 1, stable = 0;
   bool list = false, json = false, counting = true;
 };
 
-inline void usage() {
+// What a program takes; the comment at the top of this file says what each
+// does.
+inline void usage(const char *argument) {
+  const char take[] = "nbench: cannot take ";
   const char text[] =
+      " (protocol 2)\n"
       "usage: [--list] [--run NAME] [--filter TEXT] [--json]\n"
       "       [--min-time-ns N] [--max-wall-ns N] [--min-iterations N]\n"
-      "       [--stable-pct N] [--iterations N] [--repetitions N]\n"
-      "       [--no-counters]\n";
+      "       [--stable-ppm N] [--iterations N]\n"
+      "       [--repetitions N] [--no-counters] [--cpus LIST]\n";
+  static_assert(protocol == 2, "the usage says the protocol");
+  platform::write_error(take, sizeof take - 1);
+  platform::write_error(argument, platform::length(argument));
   platform::write_error(text, sizeof text - 1);
+}
+
+// Keys a case's own metric may not take, besides the counters' names: those
+// the harness reports, and those nbench reads a result into.
+inline bool reserved(const char *key) {
+  static const char *const keys[] = {
+      "minor_faults", "cpu_ns",   "rss_kb",     "peak_rss_kb", "rss_mb",
+      "peak_rss_mb",  "ns_per_op", "iterations", "operations",  "threads",
+      "off_cpu",      "error",    "context",    "subcases",    "repeated",
+      "suite",        "case",     "variant",    "repetition"};
+  for (int k = 0; k < Counters::N; ++k) {
+    if (platform::equal(key, Counters::name(k))) {
+      return true;
+    }
+  }
+  for (const char *own : keys) {
+    if (platform::equal(key, own)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Why a run's own keys are refused, in text: a reserved key, or a key of
+// State::add that State::counter gives too; nullptr when none is.
+inline const char *refused(const Run &run, char *text, size_t size) {
+  const char *key = nullptr, *why = " is a key nbench reports itself";
+  for (int k = 0; k < run.sum_count && key == nullptr; ++k) {
+    if (reserved(run.sums[k].name)) {
+      key = run.sums[k].name;
+    }
+    for (int j = 0; j < run.value_count && key == nullptr; ++j) {
+      if (run.values[j].sub == nullptr &&
+          platform::equal(run.values[j].name, run.sums[k].name)) {
+        key = run.sums[k].name;
+        why = " is both a count (add) and a value (counter)";
+      }
+    }
+  }
+  for (int k = 0; k < run.value_count && key == nullptr; ++k) {
+    if (reserved(run.values[k].name)) {
+      key = run.values[k].name;
+    }
+  }
+  if (key == nullptr) {
+    return nullptr;
+  }
+  size_t n = 0;
+  for (const char *part : {"the case's metric \"", key, "\"", why}) {
+    for (; *part != '\0' && n + 1 < size; ++part) {
+      text[n++] = *part;
+    }
+  }
+  text[n] = '\0';
+  return text;
+}
+
+// That a run cannot start, as `text` says: a line on stderr, and with --run
+// the protocol line and the case's error line.
+inline void cannot(const Options &options, Text &text) {
+  platform::write_error("nbench: ", 8);
+  platform::write_error(text.chars(), platform::length(text.chars()));
+  platform::write_error("\n", 1);
+  if (options.run != nullptr) {
+    Line().num("protocol", protocol).emit();
+    Line().str("case", options.run).str("error", text.chars()).emit();
+  }
 }
 
 inline bool context(Context::Mode mode) {
@@ -842,8 +1086,42 @@ inline bool context(Context::Mode mode) {
   return true;
 }
 
-// A line for each sub-case of a run, its values in order of first report.
-inline void emit_subcases(const Run &run, const char *name) {
+// The counters a run did not count, and why ("uncounted"), unless counting
+// was off; those that had a hardware counter part of the time ("scaled").
+inline void counter_notes(const Run &run, Line &line) {
+  bool open = false;
+  for (int k = 0; k < Counters::N; ++k) {
+    const int why = run.uncounted[k].load();
+    if (why != 0 && why != Counters::off) {
+      if (!open) {
+        line.open("uncounted");
+        open = true;
+      }
+      line.str(Counters::name(k), Counters::why(why));
+    }
+  }
+  if (open) {
+    line.close();
+  }
+  open = false;
+  for (int k = 0; k < Counters::N; ++k) {
+    const uint64_t share = run.share[k].load();
+    if (run.uncounted[k].load() == 0 && share < 1000000) {
+      if (!open) {
+        line.open("scaled");
+        open = true;
+      }
+      line.real(Counters::name(k), static_cast<double>(share) / 1e6);
+    }
+  }
+  if (open) {
+    line.close();
+  }
+}
+
+// A line for each sub-case of a run, its values in order of first report,
+// of repetition `repetition` as its case's line.
+inline void emit_subcases(const Run &run, const char *name, int repetition) {
   for (int k = 0; k < run.value_count; ++k) {
     const char *sub = run.values[k].sub;
     bool first = sub != nullptr;
@@ -867,7 +1145,11 @@ inline void emit_subcases(const Run &run, const char *name) {
     }
     full[n] = '\0';
     Line line;
-    line.str("case", full).str("parent", name).open("values");
+    line.str("case", full).str("parent", name);
+    if (repetition >= 0) {
+      line.num("repetition", repetition);
+    }
+    line.open("values");
     for (int j = k; j < run.value_count; ++j) {
       if (run.values[j].sub != nullptr &&
           platform::equal(run.values[j].sub, sub)) {
@@ -880,16 +1162,17 @@ inline void emit_subcases(const Run &run, const char *name) {
 
 // Runs one instance and reports it, as repetition `repetition` of a
 // process that runs it several times (-1: once). A case of one thread
-// without fixed iterations calibrates within its loop, in one attempt
-// (Limits); one of several threads, whose threads run the same iterations,
-// in attempts of more iterations each, until one reaches the minimum time,
-// the wall time or the iterations of the limits; the last is reported.
-// Returns false when it failed.
+// without fixed iterations calibrates within its loop, in one attempt; one
+// of several threads, whose threads run the same iterations, in attempts of
+// more iterations each, until one has run enough (Policy, both), a thread
+// left its loop early, or the next would not fit the wall time left; the
+// last is reported. Returns false when it failed.
 inline bool measure(const Instance &instance, const Options &options,
                     int repetition = -1) {
   char name[max_name];
   instance.name(name);
   const Limits &limits = options.limits;
+  Policy policy(limits);
   const uint64_t fixed =
       options.iterations ? options.iterations : instance.c->fixed;
   const bool within = fixed == 0 && instance.thread_count == 1;
@@ -897,24 +1180,38 @@ inline bool measure(const Instance &instance, const Options &options,
   const uint64_t began = platform::now_ns();
   for (;;) {
     Run run(&instance, within ? 0 : n, options.counting,
-            within ? &limits : nullptr);
+            within ? &policy : nullptr);
+    const uint64_t tried = platform::now_ns();
     attempt(run);
-    n = run.iterations;
+    const uint64_t ran = run.ran.load();
     const uint64_t ns = elapsed(run);
+    char why[256];
     const char *error = run.error.load();
-    const bool enough =
-        within || fixed != 0 || error != nullptr || ns >= limits.min_time_ns ||
-        n >= 1000000000000u ||
-        platform::now_ns() - began >= limits.max_wall() ||
-        (limits.min_iterations != 0 && n >= limits.min_iterations);
+    if (error == nullptr) {
+      error = refused(run, why, sizeof why);
+    }
+    const uint64_t now = platform::now_ns();
+    const uint64_t spent = now - began, took = now - tried;
+    bool enough = within || fixed != 0 || error != nullptr || ran < n ||
+                  n >= 1000000000000u || policy.attempt(ns, spent, n);
+    double multiplier = 10.0;
     if (!enough) {
-      double multiplier = ns > 0
-                              ? 1.4 * static_cast<double>(limits.min_time_ns) /
-                                    static_cast<double>(ns)
-                              : 10.0;
-      if (multiplier > 10.0) {
-        multiplier = 10.0;
+      if (ns > 0 && 1.4 * static_cast<double>(limits.min_time_ns) <
+                        multiplier * static_cast<double>(ns)) {
+        multiplier = 1.4 * static_cast<double>(limits.min_time_ns) /
+                     static_cast<double>(ns);
       }
+      // At most what fits the wall time left (not enough, so some is left);
+      // when not even an attempt as long as this one fits, this one is the
+      // last.
+      if (limits.max_wall_ns != 0 && took > 0) {
+        const double fits = static_cast<double>(limits.max_wall_ns - spent) /
+                            static_cast<double>(took);
+        enough = fits < 1;
+        multiplier = fits < multiplier ? fits : multiplier;
+      }
+    }
+    if (!enough) {
       uint64_t next =
           static_cast<uint64_t>(static_cast<double>(n) * multiplier);
       n = next > n ? next : n + 1;
@@ -936,16 +1233,18 @@ inline bool measure(const Instance &instance, const Options &options,
         return false;
       }
       line.num("threads", run.thread_count)
-          .num("iterations", static_cast<int64_t>(n))
+          .num("iterations", static_cast<int64_t>(ran))
           .num("operations", static_cast<int64_t>(operations))
           .num("ns", static_cast<int64_t>(ns))
           .open("per_op");
       for (int k = 0; k < Counters::N; ++k) {
-        if (run.missing[k].load() == 0) {
+        if (run.uncounted[k].load() == 0) {
           line.num(Counters::name(k), run.totals[k].load());
         }
       }
-      line.num("minor_faults", run.faults.load());
+      if (run.faults_missing.load() == 0) {
+        line.num("minor_faults", run.faults.load());
+      }
       if (run.cpu_missing.load() == 0) {
         // the CPU time of the case's own threads, each from its loop's start
         // to its end
@@ -966,8 +1265,10 @@ inline bool measure(const Instance &instance, const Options &options,
           line.real(run.values[k].name, run.values[k].value);
         }
       }
-      line.close().emit();
-      emit_subcases(run, name);
+      line.close();
+      counter_notes(run, line);
+      line.emit();
+      emit_subcases(run, name, repetition);
       return true;
     }
     Text text;
@@ -978,20 +1279,20 @@ inline bool measure(const Instance &instance, const Options &options,
     }
     const double ops = static_cast<double>(operations);
     text.number(static_cast<double>(ns) / ops, 12).add(" ns/op");
-    if (run.missing[Counters::cycles].load() == 0) {
+    if (run.uncounted[Counters::cycles].load() == 0) {
       text.number(static_cast<double>(run.totals[Counters::cycles].load()) /
                       ops,
                   10)
           .add(" cycles");
     }
-    if (run.missing[Counters::instructions].load() == 0) {
+    if (run.uncounted[Counters::instructions].load() == 0) {
       text.number(
               static_cast<double>(run.totals[Counters::instructions].load()) /
                   ops,
               10)
           .add(" instr");
     }
-    text.number(static_cast<double>(n), 14).add(" it").line();
+    text.number(static_cast<double>(ran), 14).add(" it").line();
     return true;
   }
 }
@@ -1023,9 +1324,9 @@ inline int main(int argc, char **argv) {
     } else if (platform::equal(a, "--min-iterations") && more &&
                platform::parse(argv[i + 1], options.limits.min_iterations)) {
       ++i;
-    } else if (platform::equal(a, "--stable-pct") && more &&
-               platform::parse(argv[i + 1], options.stable_pct)) {
-      options.limits.stable = static_cast<double>(options.stable_pct) / 100;
+    } else if (platform::equal(a, "--stable-ppm") && more &&
+               platform::parse(argv[i + 1], options.stable)) {
+      options.limits.stable = static_cast<double>(options.stable) / 1e6;
       ++i;
     } else if (platform::equal(a, "--repetitions") && more &&
                platform::parse(argv[i + 1], options.repetitions) &&
@@ -1034,11 +1335,26 @@ inline int main(int argc, char **argv) {
     } else if (platform::equal(a, "--iterations") && more &&
                platform::parse(argv[i + 1], options.iterations)) {
       ++i;
+    } else if (platform::equal(a, "--cpus") && more &&
+               platform::each_cpu(argv[i + 1], [](uint64_t) { return true; })) {
+      options.cpus = argv[++i];
     } else {
-      detail::usage();
+      detail::usage(a);
       return 2;
     }
   }
+  if (options.cpus != nullptr) {
+    if (const char *why = platform::pin(options.cpus)) {
+      detail::Text text;
+      text.add("cannot run on CPUs ").add(options.cpus).add(": ").add(why);
+      detail::cannot(options, text);
+      return 1;
+    }
+  }
+#if defined(NBENCH_WINDOWS)
+  // the counter's rate thread_cpu_ns() reads, found before any case runs
+  platform::thread_cpu_ns();
+#endif
   if (options.list) {
     if (!detail::context(Context::quiet)) {
       return 1;
@@ -1051,6 +1367,9 @@ inline int main(int argc, char **argv) {
       return true;
     });
     return 0;
+  }
+  if (options.json) {
+    Line().num("protocol", protocol).emit();
   }
   if (!detail::context(options.json ? Context::json_lines : Context::text)) {
     return 1;
@@ -1132,28 +1451,36 @@ private:
     const unsigned top = 63U - static_cast<unsigned>(__builtin_clzll(value));
     return (top - 2) * 8 + static_cast<size_t>((value >> (top - 3)) & 7);
   }
+  // In 64 bits: a size_t of 32 overflows from bucket 240 on (2^32 ticks).
+  // That of the last bucket a value reaches, 495, wraps to the maximum.
   static uint64_t upper(size_t b) {
     if (b < 8) {
       return b;
     }
     const unsigned top = static_cast<unsigned>(b / 8) + 2;
-    return ((8 + (b & 7) + 1) << (top - 3)) - 1;
+    return ((uint64_t{8} + (b & 7) + 1) << (top - 3)) - 1;
   }
   uint64_t buckets[size] = {};
   uint64_t max = 0, count = 0;
 };
 
-// platform::ticks() per nanosecond, measured once over 20 ms.
+// platform::ticks() per nanosecond, measured once over 20 ms (by each of
+// threads that ask at once, all of which store about the same). Atomic and
+// constant-initialized, not a static initialized on first use, whose guard
+// is C++ library code.
 inline double ticks_per_ns() {
-  static double rate = 0;
-  if (rate == 0) {
+  static Atomic<double> rate;
+  double known = rate.load();
+  if (known == 0) {
     const uint64_t t0 = platform::now_ns(), k0 = platform::ticks();
     platform::sleep_ms(20);
     const uint64_t t1 = platform::now_ns(), k1 = platform::ticks();
-    rate = t1 > t0 ? static_cast<double>(k1 - k0) / static_cast<double>(t1 - t0)
-                   : 1.0;
+    known = t1 > t0 && k1 > k0 ? static_cast<double>(k1 - k0) /
+                                     static_cast<double>(t1 - t0)
+                               : 1.0;
+    rate.store(known);
   }
-  return rate;
+  return known;
 }
 
 using platform::ticks;
@@ -1171,8 +1498,17 @@ using platform::ticks;
 #define NBENCH_CONTEXT(function)                                               \
   static ::nbench::ContextHook NBENCH_CONCAT(nbench_context_, __LINE__)(       \
       function)
+// A freestanding program's main is a function like any other, which Clang
+// names as C++ does: C linkage keeps its name main.
+#if defined(NBENCH_FREESTANDING)
+#define NBENCH_MAIN_LINKAGE extern "C"
+#else
+#define NBENCH_MAIN_LINKAGE
+#endif
 #define NBENCH_MAIN()                                                          \
-  int main(int argc, char **argv) { return ::nbench::main(argc, argv); }      \
+  NBENCH_MAIN_LINKAGE int main(int argc, char **argv) {                        \
+    return ::nbench::main(argc, argv);                                         \
+  }                                                                            \
   static_assert(true, "")
 
 #endif

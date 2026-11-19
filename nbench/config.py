@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .errors import NbenchError
 from .metrics import Metrics
 
 NAMES = [
@@ -135,8 +136,8 @@ def find(start=None):
 def load(path=None):
     path = Path(path) if path else find()
     if path is None:
-        sys.exit(
-            "nbench: no config: write nbench_conf.py (or "
+        raise NbenchError(
+            "no config: write nbench_conf.py (or "
             "benchmarks/nbench_conf.py) defining `config`, or pass "
             "--config"
         )
@@ -155,13 +156,13 @@ def load(path=None):
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("nbench_conf", path)
     if spec is None or spec.loader is None:
-        sys.exit(f"nbench: {path} is not a Python file")
+        raise NbenchError(f"{path} is not a Python file")
     module = importlib.util.module_from_spec(spec)
     sys.modules["nbench_conf"] = module
     spec.loader.exec_module(module)
     config = getattr(module, "config", None)
     if not isinstance(config, Config):
-        sys.exit(f"nbench: {path} defines no `config = Config(...)`")
+        raise NbenchError(f"{path} defines no `config = Config(...)`")
     if config.root is None:
         config.root = Path(top.stdout.strip()) if top.returncode == 0 else path.parent
     elif not config.root.is_absolute():

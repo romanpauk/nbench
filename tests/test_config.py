@@ -125,6 +125,96 @@ class Configs(unittest.TestCase):
         doc["suites"] = {s["name"]: s for s in doc["suites"]}
         return doc, (out / "report.md").read_text()
 
+    def test_a_config_runs_twice_alike(self):
+        """A run keeps what it prepares and makes to itself: the config's
+        variants and suites stay as the config made them."""
+        import sys
+
+        from nbench.config import load
+        from nbench.runner import Run
+
+        program = self.dir / "prog"
+        program.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = --list ]; then echo one; exit; fi\n'
+            "echo '{\"protocol\": 2}'\n"
+            'echo \'{"case": "one", "iterations": 1, "operations": 1, "ns": 5}\'\n'
+        )
+        program.chmod(0o755)
+        (self.dir / "nbench_conf.py").write_text(
+            textwrap.dedent(f"""
+            from nbench import *
+
+            built = []
+
+            def step(ctx, values):
+                return {{"made": "m" + values["scale"]}}
+
+            def binary(variant):
+                built.append(variant.name)
+                return "{program}"
+
+            def measure(case, variant):
+                return {{"v": int(variant.values["scale"]),
+                         "m": len(variant.resolve("{{made}}{{root}}"))}}
+
+            SHARED = [Variant("a", prepare=[step], scale="2")]
+            config = Config(
+                default_variants=lambda run: SHARED, repetitions=1,
+                suites=[
+                    Python("py", ["c"], measure, derive={{"w": "v * 2"}}),
+                    Native("nat", binary),
+                    Command("cmd", "echo {{made}}", parse=regex(r"m(?P<n>\\d+)"),
+                            derive={{"twice": "n * 2"}}),
+                ],
+                reports="reports", cache="cache")
+            """)
+        )
+        config = load(self.dir / "nbench_conf.py")
+        module = sys.modules["nbench_conf"]
+        documents = []
+        for i in range(2):
+            run = Run(config, out=self.dir / f"r{i}", verbose=False)
+            documents.append(run.execute())
+        first, second = documents
+        for document in documents:
+            for k in ("id", "date", "stamp", "started"):
+                del document["meta"][k]
+        self.assertEqual(first, second)
+        suites = {s["name"]: s["cases"] for s in first["suites"]}
+        self.assertEqual(suites["py"]["c"]["a"]["w"], 4)
+        self.assertEqual(suites["cmd"]["cmd"]["a"]["twice"], 4)
+        self.assertEqual(suites["nat"]["one"]["a"]["ns_per_op"], 5)
+        self.assertEqual(first["meta"]["variants"]["a"]["values"]["made"], "m2")
+        # binary(variant) once in each run; nothing written into the config
+        self.assertEqual(module.built, ["a", "a"])
+        (shared,) = module.SHARED
+        self.assertEqual((shared.subst, shared.values), ({"scale": "2"},) * 2)
+        self.assertFalse(any(hasattr(s, "expressions") for s in config.suites))
+
+    def test_errors_say_why(self):
+        config = self.dir / "nbench_conf.py"
+        config.write_text("from nbench import *\nconfig = Config(suites=[])\n")
+        for argv, said in (
+            (["list", "-v", "plain"], "nbench: -v NAME=VALUE, not 'plain'\n"),
+            (["list"], "nbench: no variants: give -v NAME=VALUE\n"),
+            (["run", "-v", "a=1", "-v", "a=2"], "nbench: variant names repeat: a a\n"),
+            (["report", str(self.dir)], f"nbench: no results in {self.dir}\n"),
+        ):
+            err = io.StringIO()
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(err),
+            ):
+                code = cli.main(
+                    [
+                        *argv[:1],
+                        *(["-C", str(config)] if argv[0] != "report" else []),
+                        *argv[1:],
+                    ]
+                )
+            self.assertEqual((code, err.getvalue()), (1, said), argv)
+
     def test_parser_of_every_suite(self):
         from nbench import Command, Native, Variant, regex
 
@@ -143,7 +233,7 @@ class Configs(unittest.TestCase):
         self.assertEqual(own.parser(named)(out, err, 0), {"y": 8})
         self.assertEqual(command.parser(Variant("none"))(out, err, 0), {})
         # so does the protocol the harness prints
-        line = '{"case": "c", "iterations": 1, "ns": 5}\n'
+        line = '{"protocol": 2}\n{"case": "c", "iterations": 1, "ns": 5}\n'
         self.assertEqual(Native("n", "b").parser(bare)(line, err, 0)["ns_per_op"], 5)
 
     def test_derive_lacking_a_key(self):
@@ -176,6 +266,46 @@ class Configs(unittest.TestCase):
         )
         self.assertIn("## Warnings", report)
         self.assertIn("- suite runs: no half under quiet", report)
+
+    def test_counters_a_program_lacked(self):
+        """What a native program says its counters lacked is a warning of
+        the run, once for the cases it was of; their results stay as they
+        are."""
+        program = self.dir / "prog"
+        program.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = --list ]; then printf "a\\nb\\nc\\n"; exit; fi\n'
+            "echo '{\"protocol\": 2}'\n"
+            'if [ "$2" = c ]; then\n'
+            '  echo \'{"case": "c", "operations": 1, "ns": 5}\'; exit\n'
+            "fi\n"
+            'echo \'{"case": "\'$2\'", "operations": 1, "ns": 5, '
+            '"per_op": {"cycles": 4}, '
+            '"uncounted": {"instructions": "Too many open files"}, '
+            '"scaled": {"cycles": 0.5}}\'\n'
+        )
+        program.chmod(0o755)
+        doc, report = self.run_config(f"""
+            config = Config(default_variants=lambda run: [("one", "x")],
+                            repetitions=2,
+                            suites=[Native("nat", "{program}")],
+                            reports="reports", cache="cache")
+        """)
+        self.assertEqual(
+            doc["warnings"],
+            [
+                "suite nat: the program did not count instructions: Too many "
+                "open files (each thread opens a file for each counter: raise "
+                "ulimit -n) (in a, b)",
+                "suite nat: the program counted cycles only part of the time "
+                "(the kernel multiplexed the core's counters) and scaled the "
+                "counts (in a, b)",
+            ],
+        )
+        cases = doc["suites"]["nat"]["cases"]
+        self.assertEqual(cases["a"]["one"]["cycles"], 4)
+        self.assertNotIn("warnings", cases["a"]["one"])
+        self.assertIn("- suite nat: the program did not count", report)
 
     def test_perf_events_in_groups(self):
         from unittest import mock

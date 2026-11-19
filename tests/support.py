@@ -1,12 +1,33 @@
 """What the tests share: documents made by hand, a project's config
-exercising every kind of suite, the data in an explorer page."""
+exercising every kind of suite, the data in an explorer page, the Windows
+build of the harness's programs."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
 from nbench.metrics import Metrics
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def windows_program(name):
+    """The Windows build of a harness program (windows/NAME.exe in the build
+    directory of NBENCH_EXAMPLE), when this host runs it as it runs its own
+    (WSL's interop, or Wine by binfmt): (its path, ""), else (None, why
+    not)."""
+    example = os.environ.get("NBENCH_EXAMPLE")
+    if not example:
+        return None, "NBENCH_EXAMPLE not set"
+    program = Path(example).parent / "windows" / f"{name}.exe"
+    if not program.exists():
+        return None, f"no {program} (no MinGW-w64 compiler?)"
+    try:
+        subprocess.run([program, "--list"], capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        return None, f"this host does not run Windows programs: {error}"
+    return str(program), ""
 
 
 def packed_data(page):

@@ -23,10 +23,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import store
+from .errors import NbenchError
 from .store import Document
 
 
-class HistoryError(Exception):
+class HistoryError(NbenchError):
     """A history that cannot be read or written; the message says why."""
 
 

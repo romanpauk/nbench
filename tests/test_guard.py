@@ -15,25 +15,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from nbench import Command, Native, cli
+from nbench import Command, Config, Native, cli
 from nbench.scheduler import Job, memory_limits, schedule
-from nbench.suites import Case, per_case, seconds, size
+from nbench.settings import Settings, per_case
+from nbench.suites import Case, seconds, size
 
 HOST = SimpleNamespace(cores=[[0]], groups=[[0]], order=[0], widest=1)
 LIMITS = memory_limits()
 
 
-def run_of(forced=None, **config):
-    """What limits_of and guard_of read of a run."""
-    defaults = dict.fromkeys(
-        ("max_wall", "min_iterations", "stable", "iterations", "timeout", "memory")
-    )
-    return SimpleNamespace(
-        forced=forced or {},
-        config=SimpleNamespace(**{**defaults, **config}),
-        quick=False,
-        min_time="0.1s",
-    )
+def settings_of(forced=None, **config):
+    """The settings of a run of a config made of `config`, the command
+    line setting `forced`."""
+    return Settings.of(Config(**config), limits=forced)
 
 
 def ran(argv, directory, **guard):
@@ -61,7 +55,7 @@ def ran(argv, directory, **guard):
     return found[0], time.monotonic() - start
 
 
-class Settings(unittest.TestCase):
+class Guards(unittest.TestCase):
     def test_sizes_and_times(self):
         self.assertEqual(size("4G"), 4 << 30)
         self.assertEqual(size("512MiB"), 512 << 20)
@@ -83,25 +77,25 @@ class Settings(unittest.TestCase):
 
     def test_command_line_replaces_suite_replaces_config(self):
         suite = Command("s", "true", timeout={"slow": "1h"}, memory="2G")
-        run = run_of(timeout="10m", memory="1G")
-        self.assertEqual(suite.guard_of(Case("slow/x"), run), (3600, 2 << 30))
-        self.assertEqual(suite.guard_of(Case("fast"), run), (600, 2 << 30))
-        forced = run_of({"timeout": "5s", "memory": "64M"}, timeout="10m")
+        settings = settings_of(timeout="10m", memory="1G")
+        self.assertEqual(suite.guard_of(Case("slow/x"), settings), (3600, 2 << 30))
+        self.assertEqual(suite.guard_of(Case("fast"), settings), (600, 2 << 30))
+        forced = settings_of({"timeout": "5s", "memory": "64M"}, timeout="10m")
         self.assertEqual(suite.guard_of(Case("slow"), forced), (5, 64 << 20))
-        unset = Command("s", "true").guard_of(Case("c"), run_of())
+        unset = Command("s", "true").guard_of(Case("c"), settings_of())
         self.assertEqual(unset, (None, None))
 
     def test_zero_is_no_limit(self):
         suite = Native("s", "prog", timeout=0, memory=0)
-        self.assertEqual(suite.guard_of(Case("c"), run_of()), (None, None))
+        self.assertEqual(suite.guard_of(Case("c"), settings_of()), (None, None))
 
     def test_native_gets_a_timeout_of_its_wall_time(self):
         suite = Native("s", "prog")
-        self.assertEqual(suite.guard_of(Case("c"), run_of())[0], 300)
-        long = run_of({"max_wall": "30s"})
+        self.assertEqual(suite.guard_of(Case("c"), settings_of())[0], 300)
+        long = settings_of({"max_wall": "30s"})
         self.assertEqual(suite.guard_of(Case("c"), long)[0], 600)
         self.assertEqual(suite.guard_of(Case("c"), long, 3)[0], 1800)
-        fixed = run_of({"iterations": 100})
+        fixed = settings_of({"iterations": 100})
         self.assertIsNone(suite.guard_of(Case("c"), fixed)[0])
 
 
@@ -144,13 +138,15 @@ class Required(unittest.TestCase):
     def test_a_memory_limit_that_cannot_hold_stops_the_run(self):
         from unittest import mock
 
+        from nbench.errors import NbenchError
         from nbench.runner import Run
 
         run: Any = SimpleNamespace(expand_environment=True, memory_limit=None)
-        phases = [[SimpleNamespace(memory=1 << 30)]]
+        here = Command("s", "true")
+        phases = [[SimpleNamespace(memory=1 << 30, suite=here, variant=None)]]
         with (
             mock.patch("nbench.runner.memory_limits", return_value=(False, "none")),
-            self.assertRaises(SystemExit) as stopped,
+            self.assertRaises(NbenchError) as stopped,
         ):
             Run.limit_memory(run, phases)
         self.assertIn("cannot be enforced here (none)", str(stopped.exception))
@@ -162,6 +158,16 @@ class Required(unittest.TestCase):
             Run.limit_memory(run, phases)
         self.assertEqual(run.memory_limit, "systemd-run")
         self.assertFalse(run.expand_environment)
+        # nor where the program runs out of the cgroup's reach
+        away = Command("w", "true")
+        away.foreign = lambda _variant, _run: "a Windows program"  # type: ignore[method-assign]
+        phases[0].append(SimpleNamespace(memory=1 << 30, suite=away, variant=None))
+        with (
+            mock.patch("nbench.runner.memory_limits", return_value=(True, False)),
+            self.assertRaises(NbenchError) as stopped,
+        ):
+            Run.limit_memory(run, phases)
+        self.assertIn("suite w, but cannot bind its program", str(stopped.exception))
 
 
 class EndToEnd(unittest.TestCase):

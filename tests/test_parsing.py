@@ -34,10 +34,14 @@ class Expand(unittest.TestCase):
         self.assertEqual(from_spec("p", "/a/b", plain, []).subst["build"], "/a/b")
 
 
+PROTOCOL_LINE = json.dumps({"protocol": parsers.PROTOCOL})
+
+
 class Parsers(unittest.TestCase):
     def test_native(self):
         out = "\n".join(
             [
+                PROTOCOL_LINE,
                 "noise",
                 json.dumps({"context": "lib", "value": "/x.so"}),
                 json.dumps(
@@ -60,11 +64,79 @@ class Parsers(unittest.TestCase):
         self.assertEqual(m["rss_mb"], 2)
         self.assertEqual(m["p50_ns"], 7.5)
         self.assertEqual(m["context"], {"lib": "/x.so"})
+        self.assertNotIn("warnings", m)
+        failed = PROTOCOL_LINE + "\n" + json.dumps({"case": "c", "error": "boom"})
+        self.assertEqual(parsers.native(failed, "", 1)["error"], "boom")
         self.assertEqual(
-            parsers.native(json.dumps({"case": "c", "error": "boom"}), "", 1)["error"],
-            "boom",
+            parsers.native("", "crashed\n", 139)["error"], "exit 139: crashed"
         )
-        self.assertIn("error", parsers.native("", "crashed\n", 139))
+
+    def test_native_counters_lacking(self):
+        """What a result says its counters lacked is the run's warnings:
+        counters not counted, by why, and counters scaled."""
+        line = {
+            "case": "c",
+            "operations": 1,
+            "ns": 5,
+            "per_op": {"cycles": 9},
+            "uncounted": {
+                "instructions": "Too many open files",
+                "l2_misses": "Too many open files",
+                "dtlb_misses": "No such file or directory",
+            },
+            "scaled": {"cycles": 0.5},
+        }
+        m = parsers.native(PROTOCOL_LINE + "\n" + json.dumps(line), "", 0)
+        self.assertEqual(m["cycles"], 9)
+        self.assertEqual(len(m["warnings"]), 3)
+        self.assertIn(
+            "did not count instructions, l2_misses: Too many open files",
+            m["warnings"][0],
+        )
+        self.assertIn("ulimit -n", m["warnings"][0])
+        self.assertIn("dtlb_misses: No such file or directory", m["warnings"][1])
+        self.assertIn("counted cycles only part of the time", m["warnings"][2])
+
+    def test_native_subcases_of_repetitions(self):
+        def result(repetition, ns):
+            return {"case": "c", "repetition": repetition, "operations": 1, "ns": ns}
+
+        def sub(value, **repetition):
+            return {"case": "c/x", "parent": "c", **repetition, "values": {"v": value}}
+
+        lines = [
+            {"protocol": 2},
+            result(0, 10),
+            sub(1, repetition=0),
+            result(1, 20),
+            sub(2, repetition=1),
+        ]
+        m = parsers.native("\n".join(map(json.dumps, lines)), "", 0)
+        self.assertEqual(m["subcases"], {"c/x": {"v": 1}})
+        self.assertEqual(m["repeated"][0]["subcases"], {"c/x": {"v": 2}})
+        once = [{"protocol": 2}, {"case": "c", "operations": 1, "ns": 5}, sub(3)]
+        m = parsers.native("\n".join(map(json.dumps, once)), "", 0)
+        self.assertEqual(m["subcases"], {"c/x": {"v": 3}})
+
+    def test_native_protocol_versions(self):
+        line = json.dumps({"case": "c", "operations": 1, "ns": 5})
+        newer = json.dumps({"protocol": parsers.PROTOCOL + 1}) + "\n" + line
+        error = parsers.native(newer, "", 0)["error"]
+        self.assertIn(f"protocol {parsers.PROTOCOL + 1}", error)
+        self.assertIn("update nbench", error)
+        self.assertEqual(
+            parsers.native(PROTOCOL_LINE + "\n" + line, "", 0)["ns_per_op"], 5
+        )
+        # nbench reads its own version only: a program of an older header
+        # says an older one, or none
+        older = json.dumps({"protocol": parsers.PROTOCOL - 1}) + "\n" + line
+        self.assertIn("rebuild it", parsers.native(older, "", 0)["error"])
+        error = parsers.native(line, "", 0)["error"]
+        self.assertIn("says no nbench protocol version", error)
+        self.assertIn("older nbench header", error)
+        # a program of an older header rejects a flag with its usage only
+        usage = "usage: [--list] [--run NAME] [--filter TEXT] [--json]\n"
+        self.assertIn("older nbench header", parsers.native("", usage, 2)["error"])
 
     def test_gbench(self):
         report: dict[str, Any] = {

@@ -68,6 +68,13 @@ class Variant:
                that must succeed, or a callable returning true, for the
                variant to take part
     **subst    substitutions into commands: Variant("old", build="b/old")
+
+    A run prepares a copy of each variant, its own (prepared): what a
+    suite's measure(case, variant), binary(variant) and verify are handed.
+    Its subst then holds what the prepare steps made ({tree}, {build}), and
+    values every substitution its commands get ({root}, {out}, the
+    config's); a variant no run prepared has its own substitutions as
+    values.
     """
 
     def __init__(
@@ -101,11 +108,19 @@ class Variant:
         self.resources = frozenset(resources)
         self.requires = requires
         self.subst = {k: str(v) for k, v in subst.items()}
+        self.values = dict(self.subst)
 
     def resolve(self, text):
-        """text with this variant's substitutions, once the run has prepared
-        it (variant.values)."""
-        return expand(text, getattr(self, "values", self.subst))
+        """text with this variant's values (substitutions)."""
+        return expand(text, self.values)
+
+    def prepared(self, made, values):
+        """This variant as a run prepared it: `made` the substitutions its
+        steps made, `values` every one its commands get."""
+        ready = copy.copy(self)
+        ready.subst = {**self.subst, **made}
+        ready.values = dict(values)
+        return ready
 
     def in_cell(self, cell):
         """This variant in one cell of the config's matrix."""
@@ -113,6 +128,7 @@ class Variant:
         crossed.cell = dict(cell)
         crossed.dims = {**self.dims, **{k: str(v) for k, v in cell.items()}}
         crossed.subst = {**self.subst, **cell}
+        crossed.values = {**self.values, **cell}
         crossed.name = f"{self.base}[{','.join(map(str, cell.values()))}]"
         return crossed
 

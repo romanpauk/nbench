@@ -1,6 +1,20 @@
 """From repetitions to one result per case and variant."""
 
+import re
 import statistics
+from collections.abc import Iterable
+
+# what aggregate adds of the primary metric: statistics of it, not metrics
+# of their own
+STATISTICS = ("_median", "_worst", "_spread", "_noise")
+STATISTIC = re.compile(f"({'|'.join(STATISTICS)})$")
+# what a result holds besides its metrics: its error, its repetitions' values
+NOT_METRICS = ("error", "reps")
+
+
+def metric_keys(results: Iterable[dict]) -> set[str]:
+    """The metric keys of results."""
+    return {k for result in results for k in result if k not in NOT_METRICS}
 
 
 def numeric(run):

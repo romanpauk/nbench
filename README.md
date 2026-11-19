@@ -228,9 +228,9 @@ config, each replacing the one after it:
 |---|---|
 | `--min-time 5ms` | once it ran this long, unpaused |
 | `--max-wall 50ms` | once it ran this long in wall time, paused or not (default: ten times its minimum time) |
-| `--stable 2%` | once two spans in a row of a millisecond agree on its time per iteration within this: a steady case ends in milliseconds |
+| `--stable 2%` | once two spans in a row of a millisecond agree on its time per iteration within this (to a part per million: `0.1%`): a steady case ends in milliseconds; of a case of several threads, two attempts in a row |
 | `--min-iterations 1000` | after these iterations, whatever its time: counts (instructions) need no more |
-| `--iterations N` | after N iterations, not calibrated |
+| `--iterations N` | after N iterations, not calibrated: the limits above mean nothing then, and nbench passes none |
 | `--budget 30s` | the programs' runs in all take about this long: each gets its share of the cores' time, half of it its minimum time, most of it its wall time |
 | `-r N` | N repetitions, in place of the suite's |
 | `--in-process` | the repetitions of a native case in one process, one after another, rather than a process each interleaved with the other variants' |
@@ -250,6 +250,33 @@ A run is a session of its own, so a timeout kills what it started too, and so
 does stopping nbench. The memory limit is a cgroup's (`systemd-run --user
 --scope`, cgroup v2): where there is none, a run with a memory limit stops
 before it starts, as its results would not be of what was asked.
+
+### Windows programs, from WSL
+
+nbench in WSL runs a Native suite's Windows build (a MinGW-w64 build of the
+harness, below) as it runs a Linux one: a program whose file is a Windows
+image (`MZ`), where WSL's interop runs it, is one. WSL starts it on Windows,
+outside WSL's Linux, so what reaches a Linux process does not reach it:
+
+- taskset: the program pins itself to the CPUs the scheduler chose
+  (`--cpus 4`); and setarch -R: its address randomization is its image's,
+  so build it with `-Wl,--disable-dynamicbase` (its image and stack are then
+  where they were the last time; the heap is not quite);
+- a cgroup: a memory limit for its suite stops the run before it starts;
+- the environment: a suite's or variant's variables reach it only as
+  `WSLENV` names them.
+
+A timeout kills it: killing the WSL process that started it ends it. It runs
+from any path of WSL's (its working directory is then `\\wsl.localhost\...`)
+or of Windows' (`/mnt/c/...`), and takes some 60 ms more to start. The CPU
+numbers are WSL's, given to Windows as its own: WSL's virtual machine has as
+many CPUs as Windows has logical processors (unless `.wslconfig` gives it
+fewer), but its CPUs are not pinned to them, and its topology in /sys (cores,
+caches) is the VM's, which says one cache of all; on a Ryzen 9 9950X both
+number a core's two siblings alike (2k, 2k+1) and nbench's groups of eight
+cores are the chiplets, but check your host's (Sysinternals coreinfo). The
+VM's CPUs float over all of Windows', so a Linux program run beside a
+Windows one may share its core: compare the two with `--serial`.
 
 A run's directory (`build/nbench/reports/DATE-COMMIT/`, `-2`, `-3`... after
 the name of a run of the same second; `latest` links the last full run) holds `report.md`, `report.html` (the explorer of that run),
@@ -438,27 +465,37 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
   analyzer reports the first as a dead store, so a project that runs it uses the
   second.
 - `--list`, `--run NAME [--min-time-ns N] [--max-wall-ns N]
-  [--min-iterations N] [--stable-pct N] [--iterations N] [--repetitions N]
-  [--no-counters]`; without `--run`, every case whose name contains
-  `--filter TEXT` runs in the process and prints a table. `--repetitions` prints
-  a result line of each, with `"repetition"`.
+  [--min-iterations N] [--stable-ppm N] [--iterations N] [--repetitions N]
+  [--no-counters] [--cpus LIST]`; without `--run`, every case whose name
+  contains `--filter TEXT` runs in the process and prints a table. `--cpus
+  0-3,8` pins the process before any case runs. The comment at the top of
+  `bench.hpp` specifies each, and every line `--run` prints.
 - A case of one thread calibrates within its loop, in one attempt: the harness
   reads the clock after 1, 2, 4 ... iterations, at most twice as many as it ran,
   and as near as the time per iteration so far puts the minimum time, and stops
   at the minimum time, the wall time, the iterations of `--min-iterations`, or,
-  with `--stable-pct`, a steady time per iteration; nothing it ran is thrown
+  with `--stable-ppm`, a steady time per iteration; nothing it ran is thrown
   away. `s.iterations()` is then known once the loop ended. A case of several
-  threads runs attempts of more iterations each until one reaches the minimum
-  time or the wall time, and reports the last. Every
+  threads runs attempts of more iterations each until one has run enough, by
+  the same rules (its spans for `--stable-ppm` are the attempts), or the next
+  would not fit the wall time left, and reports the last. Neither runs much
+  past the wall time: the next check, or attempt, is no further than the
+  wall time per iteration so far puts it. A loop left early (`break`) reports the iterations it ran. Every
   thread of a case runs the same iterations between barriers; time is wall time
   from the first start to the last finish (or the longest `set_ns`). Each thread
   counts its own user-mode instructions, cycles, branch misses, L1d, L2 and dTLB
-  misses with `perf_event_open`, and its minor faults; they are summed. Resident
-  and peak memory are read after the case returned on every thread.
+  misses with `perf_event_open`, as one group (all on the core's counters at
+  once; a host that cannot hold the group counts the last events each on its
+  own, multiplexed and scaled), and its minor faults; they are summed. A
+  thread holds a file for each counter, so a case of many threads may need
+  `ulimit -n` raised; a counter not counted is said, with why. Resident and peak
+  memory are read after the case returned on every thread.
 - `s.operations(n)` per iteration or `s.total_operations(n)`; `s.add(name, n)`
   counts summed over threads and reported per operation; `s.counter(name, x)`
   values as they are, and `s.counter(sub, name, x)` values of the sub-case
   `NAME/SUB`, a case of its own; `s.fail("literal")`; `while (s.keep_running())`.
+  A name that is one of nbench's own keys (`cycles`, `rss_kb`, `iterations`
+  ...), or of both `add` and `counter`, fails the case with an error naming it.
 - A case that starts threads of its own gives each an `nbench::Counters` and
   adds what they counted with `s.add_counts(counts, faults)`, times itself with
   `s.set_ns(ns)`, and names its argument with `nbench::arg_names{"threads"}`:
@@ -470,27 +507,51 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
 - `s.pause()` and `s.resume()` stop and start the thread's clock and counters
   around work of an iteration the case does not measure: a batch of objects
   made new for the measured part, which uses them up. A case that pauses is
-  timed by the time it ran unpaused, as with `set_ns`. A pause costs a few
-  system calls, so a case pauses once for a batch of operations.
+  timed by the time it ran unpaused, as with `set_ns`. A pause and resume read
+  the counters (one system call), the thread's CPU time and faults, a few
+  microseconds of wall time that are not measured; the counters count the
+  two clock reads of each pair (about 200 instructions), so a case pauses once
+  for a batch of operations.
 - `nbench::Histogram` (buckets of eight per power of two) and `nbench::ticks()`
   for the latency of single calls: `h.report(s, "malloc", nbench::ticks_per_ns())`
   reports the sub-case `latency/malloc` with `p50_ns` … `max_ns`.
 - `nbench/counters.hpp` alone (`Counters`, and `Line` for JSON lines) serves a
   program that measures its own operations without the harness.
-- `NBENCH_FREESTANDING`: no libc; the program supplies `nbench_now_ns` and
-  `nbench_write`, and may supply `nbench_cycles` and `nbench_instret`. One
-  thread.
+- `NBENCH_FREESTANDING` (with `-ffreestanding`): no C library; the program
+  supplies `nbench_now_ns` and `nbench_write`, and may supply `nbench_cycles`
+  and `nbench_instret`, and `memset` and the like, as any freestanding program
+  of GCC or Clang does (the headers are for those two). One thread.
+  `tests/freestanding.cpp` is one, which the `freestanding` test builds and
+  runs.
+- Windows, with MinGW-w64's GCC or Clang (not MSVC): Win32 alone, without
+  winpthreads or the C++ library, and without `<windows.h>`, which a program
+  may include before or after the harness. It gives time
+  (`QueryPerformanceCounter`), threads, `cpu_ns`, resident and peak memory
+  (the working set) and `--cpus` (of one processor group: a system of more
+  than 64 logical processors is refused), and of the counters `cycles` only:
+  the time-stamp counter's ticks while the thread ran, kernel mode included
+  (`QueryThreadCycleTime`), not the core's cycles in user mode, so they are
+  fewer than Linux's where the core runs faster than the counter. It has no
+  other counter (the results warn of them once, "not counted on Windows")
+  and no `minor_faults` (Windows counts a process's faults, hard ones
+  among them, not a thread's). Link with `-nostdlib++ -static
+  -Wl,--disable-dynamicbase`: no C++ library, no runtime DLL beside the
+  program, and no address randomization. A thread's stack is the image's
+  default, 2 MiB with MinGW (`-Wl,--stack,N`).
 
 Nothing in the harness allocates: under a counting `LD_PRELOAD`, `--list` and a
 single-thread `--run` make no allocation call beyond an empty program's. Starting
-threads does: glibc allocates each new thread's TLS vector.
+threads does: glibc allocates each new thread's TLS vector. On Windows there is
+no `LD_PRELOAD` to count with: the Windows build's object calls no allocator.
 
 ### Protocol
 
 `--run` prints JSON lines; a program that is not built with the harness can
-print them too:
+print them too. The comment at the top of `include/nbench/bench.hpp` is the
+specification, of version 2:
 
 ```
+{"protocol": 2}
 {"context": "allocation_provider", "value": "/usr/lib64/libjemalloc.so.2"}
 {"case": "sum/4096", "threads": 1, "iterations": 361000, "operations": 1478656000, "ns": 140570577,
  "per_op": {"instructions": 1855180061, "cycles": 745556483, "minor_faults": 0},
@@ -500,7 +561,15 @@ print them too:
 ```
 
 `per_op` holds totals that nbench divides by `operations`; `values` are kept as
-they are (`rss_kb` and `peak_rss_kb` become `rss_mb` and `peak_rss_mb`).
+they are (`rss_kb` and `peak_rss_kb` become `rss_mb` and `peak_rss_mb`). With
+`--repetitions`, each result line and its sub-cases' carry `"repetition"`. A
+result line says which counters it did not count and why (`"uncounted":
+{"instructions": "Too many open files"}`), and which it counted only part of the
+time and scaled (`"scaled": {"l2_misses": 0.83}`, the share of the time): the
+run's warnings say so, once for the cases they were of. nbench reads this
+version only: a program that says another, or none (built with an older
+header), fails its runs with an error saying so, and one that rejects a flag
+nbench passes with a hint to rebuild it.
 
 ## Tests
 
@@ -511,8 +580,16 @@ python3 -m unittest discover -s tests
 
 `harness` builds the example with `-fno-exceptions -fno-rtti -nostdlib++` and
 strict warnings, checks its undefined symbols and counts its allocations;
+`freestanding` builds a program with `-ffreestanding -DNBENCH_FREESTANDING`
+and runs it; where `x86_64-w64-mingw32-g++` is found, the build makes the
+example and `tests/protocol.cpp` for Windows too (`build/windows/*.exe`, the
+example also after `<windows.h>`), and `harness_windows` checks the example's
+undefined symbols and the DLLs it imports, and runs it where the host runs
+Windows programs (WSL, Wine), else is skipped; the Python tests run the Windows
+builds as they run the Linux ones, and `nbench run` of them from WSL;
 `python` runs the runner end to end on commands, a Python suite and the example,
-and checks the results packed in its pages.
+checks the results packed in its pages, and runs the cases at the protocol's
+edges of `tests/protocol.cpp`.
 
 The development tools are pinned in `pyproject.toml` (the `dev` group; nbench
 itself needs only the standard library):

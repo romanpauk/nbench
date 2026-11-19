@@ -1,8 +1,10 @@
 """nbench run, report, diff, import, query, mcp and jobs on a project of
 commands (NBENCH_EXAMPLE, when set, is the example harness program, run
-through a Native suite)."""
+through a Native suite; its Windows build, and that of tests/protocol.cpp,
+where this host runs them, run from WSL)."""
 
 import contextlib
+import csv
 import io
 import json
 import os
@@ -16,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import CONFIG, ROOT, packed_data
+from support import CONFIG, ROOT, packed_data, windows_program
 
 from nbench import analysis, cli
 from nbench.query import QueryError
@@ -544,6 +546,12 @@ class EndToEnd(unittest.TestCase):
         )
         with self.assertRaisesRegex(JobError, "NAME=VALUE"):
             jobs.start_ab(["one", "two=2"], ["n3"])
+        # a run that cannot start fails, saying why
+        nothing = jobs.start_run(suites="^nothing$")
+        self.assertEqual(wait(jobs, nothing["id"])["state"], "failed")
+        answer = jobs.job(nothing["id"])
+        self.assertEqual((answer["exit"], answer["run"]), (1, None))
+        self.assertIn("nbench: nothing to run", answer["log"])
 
         # without --allow-run there is no measuring
         done = subprocess.run(
@@ -556,6 +564,30 @@ class EndToEnd(unittest.TestCase):
             timeout=60,
         )
         self.assertIn("--allow-run", json.loads(done.stdout)["error"]["message"])
+
+    @unittest.skipUnless(os.environ.get("NBENCH_EXAMPLE"), "NBENCH_EXAMPLE not set")
+    def test_subcases_of_repetitions_in_one_process(self):
+        code, _, _ = self.nbench(
+            "run",
+            "-C",
+            str(self.config),
+            "--out",
+            str(self.dir / "r"),
+            "-s",
+            "cases",
+            "-f",
+            "^latency$",
+            "-r",
+            "2",
+            "--in-process",
+        )
+        self.assertEqual(code, 0)
+        with open(self.dir / "r" / "results.csv") as file:
+            rows = list(csv.DictReader(file))
+        self.assertEqual(
+            sorted(r["repetition"] for r in rows if r["case"] == "latency/mix"),
+            ["0", "1"],
+        )
 
     def test_verify_and_variants(self):
         code, out, _ = self.nbench("list", "-C", str(self.config), "-v", "solo=3")
@@ -583,3 +615,88 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(
                 doc["suites"][0]["cases"]["hash"]["one"], {"error": "not ok"}
             )
+
+
+WINDOWS_EXAMPLE, NO_WINDOWS = windows_program("nbench_example")
+WINDOWS_PROTOCOL, _ = windows_program("nbench_protocol")
+
+
+@unittest.skipUnless(WINDOWS_EXAMPLE and WINDOWS_PROTOCOL, NO_WINDOWS)
+class Windows(unittest.TestCase):
+    """nbench run, from WSL, of Windows builds of the harness: each pinned
+    to the CPUs the scheduler gives it, by the program itself (--cpus);
+    killed at its timeout; refused a memory limit it cannot be held to."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="nbench-test-"))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.config = self.dir / "nbench_conf.py"
+        self.config.write_text(
+            textwrap.dedent(
+                f"""
+                from nbench import *
+                config = Config(
+                    name="w",
+                    variant=lambda name, value: Variant(name),
+                    default_variants=lambda run: [("one", "1")],
+                    suites=[
+                        Native("work", {WINDOWS_EXAMPLE!r}, min_time="10ms",
+                               include="^(hash|sum/4096)$"),
+                        Native("edges", {WINDOWS_PROTOCOL!r},
+                               include="^(affinity|sleep)$",
+                               timeout={{"sleep": "1s"}}),
+                    ],
+                    reports="reports", cache="cache",
+                )
+                """
+            )
+        )
+
+    def run_(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(
+                ["run", "-C", str(self.config), "--out", str(self.dir / "r"), *args]
+            )
+        return code, err.getvalue()
+
+    def rows(self):
+        with open(self.dir / "r" / "results.csv") as file:
+            return {r["case"]: r for r in csv.DictReader(file)}
+
+    def test_runs_pinned_with_cycles_and_time(self):
+        code, err = self.run_("-f", "^(hash|sum/4096|affinity)$", "-r", "1")
+        self.assertEqual(code, 0, err)
+        rows = self.rows()
+        for case in ("hash", "sum/4096"):
+            self.assertFalse(rows[case].get("error"), case)
+            self.assertGreater(float(rows[case]["ns_per_op"]), 0)
+            self.assertGreater(float(rows[case]["cycles"]), 0)
+            self.assertFalse(rows[case].get("instructions"))
+        pinned = rows["affinity"]
+        self.assertEqual(float(pinned["cpus"]), 1)
+        self.assertIn(int(float(pinned["first_cpu"])), os.sched_getaffinity(0))
+        doc = json.loads((self.dir / "r" / "results.json").read_text())
+        self.assertIn("not counted on Windows", json.dumps(doc["warnings"]))
+
+    def test_a_run_past_its_timeout_is_killed(self):
+        start = time.monotonic()
+        self.run_("-f", "^sleep$", "-r", "1")
+        self.assertLess(time.monotonic() - start, 30)
+        self.assertIn("timed out after 1 s", self.rows()["sleep"]["error"])
+        # the Windows process with the WSL process that started it
+        if shutil.which("tasklist.exe"):
+            time.sleep(0.5)
+            left = subprocess.run(
+                ["tasklist.exe", "/FI", "IMAGENAME eq nbench_protocol.exe", "/NH"],
+                capture_output=True,
+                text=True,
+            ).stdout
+            self.assertNotIn("nbench_protocol.exe", left)
+
+    def test_a_memory_limit_stops_the_run(self):
+        code, err = self.run_("-f", "^hash$", "-r", "1", "--memory", "1G")
+        self.assertEqual(code, 1)
+        self.assertIn("suite work, but cannot bind its program", err)
+        self.assertIn("a Windows program", err)
+        self.assertFalse((self.dir / "r" / "results.json").exists())

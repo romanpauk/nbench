@@ -4,8 +4,8 @@ import itertools
 import re
 import shutil
 import subprocess
-import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from . import parsers
@@ -20,6 +20,7 @@ class Case:
 
 
 def threads_of(name):
+    """The threads a case runs, of its name's threads:N part (1 without)."""
     found = re.search(r"threads:(\d+)", name)
     return int(found.group(1)) if found else 1
 
@@ -57,14 +58,6 @@ def size(spec):
     return int(float(found.group(1)) * 1024**power)
 
 
-def per_case(spec, name):
-    """A suite's setting of one case: the value, or of {regex: value} the
-    first whose regex the name matches (None when none does)."""
-    if isinstance(spec, dict):
-        return next((v for k, v in spec.items() if re.search(k, name)), None)
-    return spec
-
-
 def fraction(spec):
     """0.02 or "2%" as a fraction."""
     if isinstance(spec, (int, float)):
@@ -90,6 +83,22 @@ def default_group(name):
         name = stripped
 
 
+def on_windows(program):
+    """Why a program runs out of reach of taskset, setarch and a cgroup: a
+    Windows program (a PE image, "MZ"), which WSL's interop runs on the
+    Windows host, outside WSL's Linux; None for any other (Wine runs one as
+    a Linux process)."""
+    if not any(Path("/proc/sys/fs/binfmt_misc").glob("WSLInterop*")):
+        return None
+    try:
+        with open(shutil.which(program) or program, "rb") as file:
+            if file.read(2) != b"MZ":
+                return None
+    except OSError:
+        return None
+    return "a Windows program, which WSL runs on Windows"
+
+
 def posix_escape(text):
     """text matched literally by a POSIX extended regular expression, which
     Google Benchmark's filter is: only the special characters escaped."""
@@ -111,9 +120,9 @@ class Suite:
                  (default: ten times min_time)
     min_iterations  the iterations after which a case has run enough
                  whatever its time: for counts, which a short run gives
-    stable       a fraction (0.02, "2%"): a case has run enough once two
-                 spans in a row of a millisecond agree on its time per
-                 iteration within it
+    stable       a fraction (0.02, "2%", "0.1%"): a case has run enough once
+                 two spans in a row of a millisecond agree on its time per
+                 iteration within it; nothing with fixed iterations
     iterations   iterations every case runs, in place of calibrating
     in_process   the repetitions of a case in one process of a native
                  program, one after the other, not each in a process of
@@ -266,81 +275,60 @@ class Suite:
             return "alone"
         return host.placement(case.threads)
 
-    def limits_of(self, case, run):
-        """How long a case runs: its minimum time and wall time in seconds,
-        the iterations after which it ran enough, the stability that ends it
-        (a fraction) and fixed iterations, each 0 or None when not set; of
-        the command line (run.forced), else the suite, else the config."""
-        forced = getattr(run, "forced", {}) or {}
-        config = getattr(run, "config", None)
+    def limits_of(self, case, settings):
+        """How long a case runs: its minimum time and wall time in seconds
+        (by default ten times the minimum time: nbench owns this default,
+        and passes it), the iterations after which it ran enough, the
+        stability that ends it (a fraction) and fixed iterations, each 0 or
+        None when not set; of the command line, else the suite, else the
+        config (settings.pick). A minimum time of (full, quick) is one of
+        each."""
 
-        def pick(key, own):
-            if forced.get(key) is not None:
-                return forced[key]
-            if own is not None:
-                return own
-            return getattr(config, key, None) if config is not None else None
+        def pick(key):
+            return settings.pick(key, getattr(self, key), case.name)
 
-        if forced.get("min_time") is not None:
-            min_time = seconds(forced["min_time"])
-        else:
-            min_time = self.min_time_of(case, run.quick, run.min_time)
-        max_wall = pick("max_wall", self.max_wall)
-        stable = pick("stable", self.stable)
+        min_time = pick("min_time")
+        if isinstance(min_time, tuple):
+            min_time = min_time[1] if settings.quick else min_time[0]
+        min_time = seconds(min_time)
+        max_wall, stable = pick("max_wall"), pick("stable")
         return {
             "min_time": min_time,
-            "max_wall": seconds(max_wall) if max_wall is not None else None,
-            "min_iterations": pick("min_iterations", self.min_iterations),
+            "max_wall": seconds(max_wall) if max_wall is not None else 10 * min_time,
+            "min_iterations": pick("min_iterations"),
             "stable": fraction(stable) if stable is not None else None,
-            "iterations": pick("iterations", self.iterations),
+            "iterations": pick("iterations"),
         }
 
-    def guard_of(self, case, run, repetitions=1):
+    def guard_of(self, case, settings, repetitions=1):
         """What a run of a case may take before it is killed: its time in
         seconds and its memory in bytes, None for no limit; of the command
         line, else the suite, else the config, else the suite's default
         time. `repetitions` is how many repetitions the process runs."""
-        forced = getattr(run, "forced", {}) or {}
-        config = getattr(run, "config", None)
-
-        def pick(key):
-            for spec in (
-                forced.get(key),
-                per_case(getattr(self, key), case.name),
-                per_case(getattr(config, key, None), case.name),
-            ):
-                if spec is not None:
-                    return spec
-            return None
-
-        timeout = pick("timeout")
+        timeout = settings.pick("timeout", self.timeout, case.name)
         if timeout is None:
-            timeout = self.default_timeout(case, run, repetitions)
-        memory = pick("memory")
+            timeout = self.default_timeout(case, settings, repetitions)
+        memory = settings.pick("memory", self.memory, case.name)
         return (
             (seconds(timeout) or None) if timeout is not None else None,
             (size(memory) or None) if memory is not None else None,
         )
 
-    def default_timeout(self, case, run, repetitions):
+    def default_timeout(self, case, settings, repetitions):
         """The time a run of a case gets when nothing sets one: none, as
         the suite does not say how long its program runs."""
         return None
 
-    def in_process_of(self, run):
+    def in_process_of(self, settings):
         """Whether the repetitions of a case run in one process."""
-        forced = getattr(run, "forced", {}) or {}
-        return bool(forced.get("in_process") or self.in_process)
+        return bool(settings.pick("in_process", self.in_process, ""))
 
-    def min_time_of(self, case, quick, default):
-        spec = self.min_time
-        if isinstance(spec, dict):
-            spec = next((v for k, v in spec.items() if re.search(k, case.name)), None)
-        if spec is None:
-            return seconds(default)
-        if isinstance(spec, tuple):
-            spec = spec[1] if quick else spec[0]
-        return seconds(spec)
+    def together(self, settings):
+        """How many repetitions of a case one process runs: every one when
+        in_process asks it of a program that can, in one pass; else one."""
+        if self.repeats and self.passes() == 1 and self.in_process_of(settings):
+            return settings.repetitions_of(self.repetitions)
+        return 1
 
     def in_quick(self, name):
         if self.quick is None:
@@ -391,12 +379,32 @@ class Suite:
     # harness', Google Benchmark's), which a variant's parser of every
     # suite does not replace
     protocol = False
+    # whether its runs are programs the scheduler runs, each a process of
+    # its own (argv); else the nbench process measures them (measure)
+    scheduled = True
+    # whether one process of its program can run every repetition of a
+    # case, one after another (the protocol's --repetitions)
+    repeats = False
 
     def list_cases(self, run, variant):
         raise NotImplementedError
 
-    def argv(self, case, variant, run, part=0):
+    def argv(self, case, variant, run, part=0, repetitions=1):
+        """The command of pass `part` of a run of a case, of `repetitions`
+        repetitions (more than one only when the suite repeats)."""
         raise NotImplementedError
+
+    def foreign(self, variant, run):
+        """Why a variant's program runs out of reach of taskset, setarch -R
+        and a cgroup (a Windows program, which WSL runs on Windows); None
+        when it runs here."""
+        return None
+
+    def pin(self, variant, run):
+        """The flag by which a variant's program pins itself to the CPUs
+        that follow it (a taskset list), when taskset does not reach it;
+        None: the scheduler pins it."""
+        return None
 
 
 class Native(Suite):
@@ -406,26 +414,30 @@ class Native(Suite):
     binary   the program: a path with {name} substitutions, or
              binary(variant) -> path, called once for each variant before
              its cases are listed, which may build the program (of sources
-             a project generates for each variant)"""
+             a project generates for each variant)
+
+    A Windows program, which WSL runs on Windows, pins itself to the CPUs
+    the scheduler gives it (--cpus), as taskset does not reach it; it takes
+    no memory limit, as a cgroup does not either."""
 
     kind = "native"
     protocol = True
+    repeats = True
     default_parse = staticmethod(parsers.native)
 
     def __init__(self, name, binary, *, args=(), **options):
         super().__init__(name, **options)
         self.binary, self.args = binary, list(args)
-        self.programs, self.programs_lock = {}, threading.Lock()
 
     def program(self, run, variant):
-        """The program of a variant: binary(variant) once, when binary is
-        a function; else binary with the variant's substitutions."""
+        """The program of a variant: binary(variant) once in a run, when
+        binary is a function; else binary with the variant's
+        substitutions."""
         if not callable(self.binary):
             return run.expand(self.binary, variant)
-        with self.programs_lock:
-            if variant.name not in self.programs:
-                self.programs[variant.name] = str(self.binary(variant))
-            return self.programs[variant.name]
+        return run.once(
+            ("program", self.name, variant.name), lambda: str(self.binary(variant))
+        )
 
     def list_cases(self, run, variant):
         binary = self.program(run, variant)
@@ -441,33 +453,37 @@ class Native(Suite):
             )
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
 
-    def default_timeout(self, case, run, repetitions):
+    def foreign(self, variant, run):
+        program = self.program(run, variant)
+        return run.once(("foreign", program), lambda: on_windows(program))
+
+    def pin(self, variant, run):
+        return "--cpus" if self.foreign(variant, run) else None
+
+    def default_timeout(self, case, settings, repetitions):
         """Twenty times the wall time the harness stops a case at, at least
         five minutes (for what a case does around its loop); none when
         the iterations are fixed, as they take what they take."""
-        limits = self.limits_of(case, run)
+        limits = self.limits_of(case, settings)
         if limits["iterations"]:
             return None
-        wall = limits["max_wall"] or 10 * limits["min_time"]
-        return max(300.0, 20 * wall * repetitions)
+        return max(300.0, 20 * limits["max_wall"] * repetitions)
 
     def argv(self, case, variant, run, part=0, repetitions=1):
-        limits = self.limits_of(case, run)
-        argv = [
-            self.program(run, variant),
-            "--run",
-            case.name,
-            "--min-time-ns",
-            str(int(limits["min_time"] * 1e9)),
-        ]
-        if limits["max_wall"]:
-            argv += ["--max-wall-ns", str(int(limits["max_wall"] * 1e9))]
-        if limits["min_iterations"]:
-            argv += ["--min-iterations", str(int(limits["min_iterations"]))]
-        if limits["stable"]:
-            argv += ["--stable-pct", str(max(1, round(limits["stable"] * 100)))]
+        """The flags of the protocol (bench.hpp); with fixed iterations, of
+        no limit, which means nothing then."""
+        limits = self.limits_of(case, run.settings)
+        argv = [self.program(run, variant), "--run", case.name]
         if limits["iterations"]:
             argv += ["--iterations", str(int(limits["iterations"]))]
+        else:
+            argv += ["--min-time-ns", str(int(limits["min_time"] * 1e9))]
+            argv += ["--max-wall-ns", str(int(limits["max_wall"] * 1e9))]
+            if limits["min_iterations"]:
+                argv += ["--min-iterations", str(int(limits["min_iterations"]))]
+            if limits["stable"]:
+                ppm = max(1, round(limits["stable"] * 1e6))
+                argv += ["--stable-ppm", str(ppm)]
         if repetitions > 1:
             argv += ["--repetitions", str(repetitions)]
         return self.wrap(argv + [run.expand(a, variant) for a in self.args], part)
@@ -500,7 +516,7 @@ class GoogleBenchmark(Suite):
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
 
     def argv(self, case, variant, run, part=0, repetitions=1):
-        limits = self.limits_of(case, run)
+        limits = self.limits_of(case, run.settings)
         # Google Benchmark takes a time or a number of iterations ("100x").
         count = limits["iterations"] or limits["min_iterations"]
         least = f"{int(count)}x" if count else f"{limits['min_time']:g}s"
@@ -573,7 +589,9 @@ class Command(Suite):
                     continue
                 cases.append(Case(title, self.threads_value({}), template=template))
             return cases
-        params = self.quick_grid if run.quick and self.quick_grid else self.grid
+        params = (
+            self.quick_grid if run.settings.quick and self.quick_grid else self.grid
+        )
         if isinstance(params, list):
             bindings = [{n: str(v) for n, v in b.items()} for b in params]
         else:
@@ -597,7 +615,7 @@ class Command(Suite):
     def threads_value(self, bound):
         return int(expand(str(self.threads), bound))
 
-    def argv(self, case, variant, run, part=0):
+    def argv(self, case, variant, run, part=0, repetitions=1):
         command = run.expand(case.template, variant, case.params)
         if self.discard_output:
             command += " > /dev/null"
@@ -632,6 +650,7 @@ class Python(Suite):
 
     kind = "python"
     default_primary = None
+    scheduled = False
 
     def __init__(self, name, cases, measure, *, jobs=None, **options):
         options.setdefault("repetitions", 1)

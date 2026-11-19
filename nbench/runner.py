@@ -11,79 +11,25 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
 from typing import Any
 
 from . import derive as derived
-from .aggregate import aggregate, disagreements
+from . import document as results
 from .collectors import Time
+from .errors import NbenchError
 from .meta import describe, host_meta
-from .metrics import FALLBACK, Metrics
 from .scheduler import Job, memory_limits, schedule
-from .store import SCHEMA, save
-from .suites import Native, Python, flatten, seconds
+from .settings import Settings
+from .store import save
+from .suites import flatten
 from .topology import Host
 from .variants import Context, Missing, PrepareError, Variant, expand, from_spec, plain
 
 PREPARED = {"tree", "build", "commit", "value"}
-
-
-def per_operation(described, operation):
-    """Units per operation named by what an operation is."""
-    if operation:
-        for m in described.values():
-            m["unit"] = re.sub(r"/op$", f" per {operation}", m["unit"]).strip()
-    return described
-
-
-def case_like_keys(name, table, metrics):
-    """A warning when a suite's metric keys look like cases: many keys,
-    most of them in few of the cases (an operation's or a phase's name in
-    the key, where it should name a case)."""
-    seen: dict[str, int] = {}
-    for by_variant in table.values():
-        keys = {
-            k
-            for result in by_variant.values()
-            for k in result
-            if k not in ("error", "reps")
-            and metrics.get(k).section != "run"
-            and not re.search(r"_(median|worst|spread|noise)$", k)
-        }
-        for key in keys:
-            seen[key] = seen.get(key, 0) + 1
-    if len(seen) < 24 or len(table) < 2:
-        return None
-    share = sorted(n / len(table) for n in seen.values())
-    if share[len(share) // 2] >= 0.5:
-        return None
-    return (
-        f"suite {name}: {len(seen)} metric keys, most of them in few "
-        "cases; if a key names what was measured (an operation, a "
-        "phase), make it a case"
-    )
-
-
-def lacking(wanted, have, say):
-    """Warnings of keys no result of a variant has: wanted {name: keys},
-    have {variant: keys its results have}; say(name, missing, under)
-    words one."""
-    found: dict[tuple[str, tuple[str, ...]], list[str]] = {}
-    for variant, keys in have.items():
-        for name, needs in wanted.items():
-            missing = sorted(set(needs) - keys)
-            if missing:
-                found.setdefault((name, tuple(missing)), []).append(variant)
-    return [
-        say(
-            name,
-            ", ".join(missing),
-            "" if len(variants) == len(have) else f" under {', '.join(variants)}",
-        )
-        for (name, missing), variants in found.items()
-    ]
 
 
 def merged(passes, agree):
@@ -134,6 +80,15 @@ def safe(text):
     return f"{plain[:140]}-{digest}"
 
 
+def scheduled_runs(plans, settings):
+    """How many runs of programs the plans make (what a budget divides)."""
+    return sum(
+        len(p.cases) * len(p.variants) * settings.repetitions_of(p.suite.repetitions)
+        for p in plans
+        if p.suite.scheduled
+    )
+
+
 class Plan:
     """One suite's part of a run: its cases, the variants it runs under, and
     which variant has which case."""
@@ -147,18 +102,17 @@ class Plan:
 
 
 class Run:
+    """A run of the config under its settings (how cases run: the command
+    line's over the suites' over the config's)."""
+
     def __init__(
         self,
         config,
+        settings=None,
         *,
         specs=(),
-        quick=False,
         filter=None,
         suites=None,
-        repetitions=None,
-        min_time=None,
-        limits=None,
-        budget=None,
         serial=False,
         cpus=None,
         out=None,
@@ -169,20 +123,8 @@ class Run:
         verbose=True,
     ):
         self.config, self.root = config, Path(config.root)
-        self.quick, self.serial, self.verbose = quick, serial, verbose
-        self.repetitions = repetitions or (
-            config.quick_repetitions if quick else config.repetitions
-        )
-        # The command line's repetitions replace a suite's.
-        self.forced_repetitions = repetitions
-        self.min_time = min_time or config.min_time
-        # What the command line sets of how long a case runs, which replaces
-        # what a suite and the config set: min_time, max_wall,
-        # min_iterations, stable, iterations and in_process.
-        self.forced = {k: v for k, v in (limits or {}).items() if v is not None}
-        if min_time is not None:
-            self.forced["min_time"] = min_time
-        self.budget = seconds(budget) if budget else None
+        self.settings = settings or Settings.of(config)
+        self.serial, self.verbose = serial, verbose
         # how jobs' memory is limited (limit_memory), and whether
         # systemd-run takes --expand-environment
         self.memory_limit: str | None = None
@@ -192,7 +134,7 @@ class Run:
         self.host = Host(cpus)
         self.cache = self.root / config.cache
         self.threshold = config.threshold if threshold is None else threshold
-        self.meta = host_meta(
+        self.host_meta = host_meta(
             self.root, self.host, machine or config.machine, tags, config.commit_url
         )
         # the run's directory: the one given, else one of the reports,
@@ -204,14 +146,27 @@ class Run:
             else (
                 self.root
                 / config.reports
-                / f"{self.meta['stamp']}-{self.meta['commit'] or 'nogit'}"
-                f"{'-quick' if quick else ''}"
+                / f"{self.host_meta['stamp']}-{self.host_meta['commit'] or 'nogit'}"
+                f"{'-quick' if self.quick else ''}"
             )
         )
         self.skipped, self.skip_seen = [], set()
         self.variants = self.resolve(specs)
         self.reference_name = reference
         self.runs, self.rows, self.parents = {}, [], {}
+        # what programs warned of: {suite: {warning: the cases it was of}}
+        self.warned: dict[str, dict[str, set[str]]] = {}
+        # each suite's derive, parsed as the run starts
+        self.expressions: dict[str, dict[str, derived.Expression]] = {}
+        # what a run makes once and keeps: programs of binary(variant)
+        self.kept: dict[Any, Any] = {}
+        self.keeping = threading.Lock()
+
+    @property
+    def quick(self):
+        """Whether the run is of the suites' quick cases (what
+        default_variants(run) may read)."""
+        return self.settings.quick
 
     @property
     def work(self):
@@ -250,10 +205,10 @@ class Run:
                 for item in config.default_variants(self)
             ]
         else:
-            sys.exit("nbench: no variants: give -v NAME=VALUE")
+            raise NbenchError("no variants: give -v NAME=VALUE")
         names = [v.name for v in variants]
         if len(set(names)) != len(names):
-            sys.exit(f"nbench: variant names repeat: {' '.join(names)}")
+            raise NbenchError(f"variant names repeat: {' '.join(names)}")
         if config.matrix:
             keys = list(config.matrix)
             cells = [
@@ -278,7 +233,9 @@ class Run:
             names |= set(variant.subst)
         return names
 
-    def values(self, variant):
+    def values(self, variant, made=None):
+        """Every substitution a variant's commands get; `made` what its
+        prepare steps made, while they run."""
         values = {
             "root": str(self.root),
             "out": str(self.out),
@@ -287,6 +244,7 @@ class Run:
         values.update({n: str(self.work / n) for n in self.config.fixtures})
         values.update(self.config.subst)
         values.update(variant.subst)
+        values.update(made or {})
         values["variant"] = variant.name
         return values
 
@@ -306,6 +264,14 @@ class Run:
             else:
                 env[key] = self.expand(value, variant)
         return env
+
+    def once(self, key, make):
+        """make() the first time key is asked for in this run; what it made
+        after."""
+        with self.keeping:
+            if key not in self.kept:
+                self.kept[key] = make()
+            return self.kept[key]
 
     def say(self, text):
         if self.verbose:
@@ -345,22 +311,35 @@ class Run:
             return f"{command}: exit {done.returncode}"
         return None
 
-    def prepare(self):
+    def made(self):
+        """What each variant's prepare steps made: {variant name:
+        substitutions}, each step given those of the steps before."""
         steps = [v for v in self.variants if v.prepare]
-        if steps:
-            self.out.mkdir(parents=True, exist_ok=True)
-            with open(self.out / "prepare.log", "a") as log:
-                ctx = Context(self.root, self.cache, log)
-                for variant in steps:
-                    self.say(f"preparing {variant.name}")
-                    for step in variant.prepare:
-                        try:
-                            made = step(ctx, self.values(variant))
-                        except PrepareError as error:
-                            sys.exit(f"nbench: {variant.name}: {error}")
-                        variant.subst.update(
-                            {k: str(v) for k, v in (made or {}).items()}
-                        )
+        made: dict[str, dict[str, str]] = {}
+        if not steps:
+            return made
+        self.out.mkdir(parents=True, exist_ok=True)
+        with open(self.out / "prepare.log", "a") as log:
+            ctx = Context(self.root, self.cache, log)
+            for variant in steps:
+                self.say(f"preparing {variant.name}")
+                own = made.setdefault(variant.name, {})
+                for step in variant.prepare:
+                    try:
+                        found = step(ctx, self.values(variant, own))
+                    except PrepareError as error:
+                        raise NbenchError(f"{variant.name}: {error}") from error
+                    own.update({k: str(v) for k, v in (found or {}).items()})
+        return made
+
+    def prepare(self):
+        """The run's own copy of each variant, prepared; those whose
+        requirement holds."""
+        made = self.made()
+        self.variants = [
+            v.prepared(made.get(v.name, {}), self.values(v, made.get(v.name)))
+            for v in self.variants
+        ]
         usable = []
         for variant in self.variants:
             why = self.satisfied(variant.requires, variant)
@@ -370,10 +349,8 @@ class Run:
             else:
                 usable.append(variant)
         if not usable:
-            sys.exit("nbench: no variant is usable")
+            raise NbenchError("no variant is usable")
         self.variants = usable
-        for variant in self.variants:
-            variant.values = self.values(variant)
         names = [v.name for v in self.variants]
         bases = [v.base for v in self.variants]
         wanted = self.reference_name or self.config.reference
@@ -409,7 +386,7 @@ class Run:
                 self.skip(suite.name, "*", None, why)
                 continue
             if any(isinstance(c, Time) and not c.available() for c in suite.collectors):
-                sys.exit(f"nbench: suite {suite.name} needs /usr/bin/time")
+                raise NbenchError(f"suite {suite.name} needs /usr/bin/time")
             listed: dict[str, Any] = {}
             cases: dict[str, Any] = {}
             for variant in variants:
@@ -433,52 +410,31 @@ class Run:
                 plans.append(Plan(suite, chosen, variants, listed))
         return plans
 
-    def repetitions_of(self, suite):
-        """The repetitions of a suite of programs: the command line's, else
-        the suite's, else the config's. A Python suite repeats as it says."""
-        return self.forced_repetitions or suite.repetitions or self.repetitions
-
-    def apply_budget(self, plans):
-        """With a budget, the time of each run: the budget over the runs the
-        cores take side by side (one at a time when serial), half of it the
-        minimum time and most of it the wall time, at least a millisecond.
-        The command line's own --min-time and --max-wall stay."""
-        if not self.budget:
-            return
-        runs = sum(
-            len(p.cases) * len(p.variants) * self.repetitions_of(p.suite)
-            for p in plans
-            if not isinstance(p.suite, Python)
-        )
-        if not runs:
-            return
+    def budgeted(self, plans):
+        """The settings with the budget's share of each run of the plans
+        (one at a time when serial)."""
+        settings = self.settings
+        runs = scheduled_runs(plans, settings)
+        if not settings.budget or not runs:
+            return settings
         slots = 1 if self.serial else max(1, len(self.host.cores))
-        share = self.budget * slots / runs
-        self.forced.setdefault("min_time", max(0.001, share / 2))
-        self.forced.setdefault("max_wall", max(0.002, share * 0.8))
+        settings = settings.shared(runs, slots)
         self.say(
-            f"budget {self.budget:g}s: {runs} runs on {slots} cores, "
-            f"{self.forced['min_time'] * 1000:.1f} ms each"
+            f"budget {settings.budget:g}s: {runs} runs on {slots} cores, "
+            f"{settings.forced['min_time'] * 1000:.1f} ms each"
         )
+        return settings
 
     def jobs(self, plans):
         buckets: dict[str, list[Any]] = {"core": [], "group": [], "alone": []}
-        self.apply_budget(plans)
         for plan in plans:
             suite = plan.suite
-            if isinstance(suite, Python):
+            if not suite.scheduled:
                 continue
-            repetitions = self.repetitions_of(suite)
+            repetitions = self.settings.repetitions_of(suite.repetitions)
             parts = suite.passes()
             # Repetitions in one process: one job runs them all.
-            together = (
-                repetitions
-                if parts == 1
-                and suite.protocol
-                and isinstance(suite, Native)
-                and suite.in_process_of(self)
-                else 1
-            )
+            together = suite.together(self.settings)
             for index, case in enumerate(plan.cases):
                 for repetition in range(1 if together > 1 else repetitions):
                     shift = (repetition + index) % len(plan.variants)
@@ -491,16 +447,15 @@ class Run:
                         try:
                             argvs = [
                                 suite.argv(case, variant, self, part, together)
-                                if together > 1
-                                else suite.argv(case, variant, self, part)
                                 for part in range(parts)
                             ]
                             env = self.env(variant, suite)
+                            pin = suite.pin(variant, self)
                         except Missing as missing:
                             self.skip(suite.name, case.name, variant, str(missing))
                             continue
                         placement = suite.placement_of(case, self.host)
-                        timeout, memory = suite.guard_of(case, self, together)
+                        timeout, memory = suite.guard_of(case, self.settings, together)
                         # a repetition is every pass of the command
                         for part, argv in enumerate(argvs):
                             raw = (
@@ -528,6 +483,7 @@ class Run:
                                     parts,
                                     timeout,
                                     memory,
+                                    pin,
                                 )
                             )
         return [buckets["core"], buckets["group"], buckets["alone"]]
@@ -535,13 +491,23 @@ class Run:
     def limit_memory(self, phases):
         """The memory limits of jobs hold, or nothing runs: a limit asked
         for is part of the run, so where systemd-run cannot start a scope
-        with it the run stops before it starts."""
-        if not any(job.memory for jobs in phases for job in jobs):
+        with it, or the scope cannot hold the program (a Windows program),
+        the run stops before it starts."""
+        limited = [job for jobs in phases for job in jobs if job.memory]
+        if not limited:
             return
+        for job in limited:
+            why = job.suite.foreign(job.variant, self)
+            if why:
+                raise NbenchError(
+                    f"a memory limit is set for suite {job.suite.name}, but "
+                    f"cannot bind its program: {why}, out of reach of the "
+                    "cgroup that would limit it; --memory 0 runs without"
+                )
         works, how = memory_limits()
         if not works:
-            sys.exit(
-                f"nbench: a memory limit is set, but cannot be enforced here "
+            raise NbenchError(
+                f"a memory limit is set, but cannot be enforced here "
                 f"({how}): it needs systemd's user manager and cgroup v2; "
                 "--memory 0 runs without"
             )
@@ -572,7 +538,7 @@ class Run:
                     "error": verdict if isinstance(verdict, str) else "verify failed"
                 }
         if "error" not in metrics and suite.derive:
-            derived.apply(suite.expressions, metrics)
+            derived.apply(self.expressions[suite.name], metrics)
         return metrics
 
     def record(self, suite, case, variant, repetition, metrics):
@@ -582,7 +548,7 @@ class Run:
         subcases = metrics.pop("subcases", {})
         for name, sub in subcases.items():
             if "error" not in sub and suite.derive:
-                derived.apply(suite.expressions, sub)
+                derived.apply(self.expressions[suite.name], sub)
             self.parents.setdefault(suite.name, {})[name] = case
             self.store(suite, name, variant, repetition, sub)
         own = [
@@ -608,6 +574,17 @@ class Run:
                 **metrics,
             }
         )
+
+    def note(self, job, metrics):
+        """Keeps what a run's program warned of (its parser's "warnings":
+        counters it lacked), of each repetition it ran, by case."""
+        if not isinstance(metrics, dict):
+            return
+        for run in [metrics, *metrics.get("repeated", ())]:
+            for warning in run.pop("warnings", ()):
+                self.warned.setdefault(job.suite.name, {}).setdefault(
+                    warning, set()
+                ).add(job.case.name)
 
     def measure(self, suite, case, variant, repetition):
         raw = (
@@ -640,20 +617,21 @@ class Run:
     def execute(self):
         self.claim()
         self.prepare()
-        for suite in self.config.suites:
-            suite.expressions = {
-                k: derived.Expression(v) for k, v in suite.derive.items()
-            }
+        self.expressions = {
+            s.name: {k: derived.Expression(v) for k, v in s.derive.items()}
+            for s in self.config.suites
+        }
         plans = self.plan()
         if not plans:
-            sys.exit("nbench: nothing to run")
+            raise NbenchError("nothing to run")
+        self.settings = self.budgeted(plans)
         phases = self.jobs(plans)
         self.limit_memory(phases)
         self.fixtures(phases)
         python = [
             (p, case, v, r)
             for p in plans
-            if isinstance(p.suite, Python)
+            if not p.suite.scheduled
             for r in range(p.suite.repetitions or 1)
             for case in p.cases
             for v in p.variants
@@ -683,6 +661,7 @@ class Run:
 
         def finished(job, metrics):
             progress(f"{job.suite.name}/{job.case.name}")
+            self.note(job, metrics)
             repeated = (
                 metrics.pop("repeated", None) if isinstance(metrics, dict) else None
             )
@@ -705,7 +684,7 @@ class Run:
 
         schedule(phases, self.host, self.serial, finished, self.expand_environment)
         for plan in plans:
-            if not isinstance(plan.suite, Python):
+            if plan.suite.scheduled:
                 continue
             suite = plan.suite
             work = [w for w in python if w[0] is plan]
@@ -726,228 +705,16 @@ class Run:
 
     # ---- results ----
 
-    def suite_metrics(self, suite_metrics):
-        return Metrics(list(suite_metrics) + self.config.metrics.configured)
-
-    def document(self, plans):
-        suites, disagreed, warnings = [], [], []
-        view: dict[str, Any] = {}
-        mixed: dict[str, Any] = {}
-        for plan in plans:
-            suite = plan.suite
-            if not isinstance(suite, Python):
-                warnings += [
-                    f"suite {suite.name}: {w}"
-                    for c in suite.collectors
-                    for w in c.warnings()
-                ]
-            metrics = self.suite_metrics(suite.metrics)
-            primary = suite.primary
-            better = metrics.get(primary).better if primary else None
-            recorded = self.runs.get(suite.name, {})
-
-            def keep(key, metrics=metrics, primary=primary):
-                """Repetitions kept: the primary metric's and those the
-                suite, the config or the defaults define, not a family."""
-                m = metrics.get(key)
-                return key == primary or (
-                    m is not FALLBACK and "*" not in m.key and m.section != "run"
-                )
-
-            children: dict[str, Any] = {}
-            for sub, parent in self.parents.get(suite.name, {}).items():
-                children.setdefault(parent, []).append(sub)
-            table, params, groups, threads = {}, {}, {}, {}
-            for case in plan.cases:
-                names = (
-                    [case.name]
-                    if case.name in recorded or case.name not in children
-                    else []
-                )
-                names += children.get(case.name, [])
-                for name in names:
-                    by_variant = recorded.get(name, {})
-                    variants = (
-                        plan.variants
-                        if name == case.name
-                        else [v for v in plan.variants if v.name in by_variant]
-                    )
-                    table[name] = {
-                        v.name: aggregate(
-                            by_variant.get(v.name, []),
-                            primary,
-                            better,
-                            suite.aggregate,
-                            metrics,
-                            keep,
-                        )
-                        for v in variants
-                        if name != case.name or plan.has(case.name, v)
-                    }
-                    params[name] = suite.params_of(name, case.params)
-                    groups[name] = suite.group(name)
-                    threads[name] = case.threads
-                    for key, seen in disagreements(suite.agree, by_variant):
-                        disagreed.append(
-                            {
-                                "suite": suite.name,
-                                "case": name,
-                                "key": key,
-                                "values": seen,
-                            }
-                        )
-            keys = {
-                k
-                for by_variant in table.values()
-                for result in by_variant.values()
-                for k in result
-                if k not in ("error", "reps")
-            }
-            suites.append(
-                {
-                    "name": suite.name,
-                    "title": suite.title,
-                    "description": suite.description,
-                    "kind": suite.kind,
-                    "primary": primary,
-                    "groups": groups,
-                    "threads": threads,
-                    "params": params,
-                    "metrics": per_operation(metrics.describe(keys), suite.operation),
-                    "cases": table,
-                }
-            )
-            warning = case_like_keys(suite.name, table, metrics)
-            if warning:
-                warnings.append(warning)
-            # an expression whose keys a variant's runs lack yields nothing
-            have: dict[str, set[str]] = {}
-            for by_variant in recorded.values():
-                for name, runs in by_variant.items():
-                    for r in runs:
-                        if "error" not in r:
-                            have.setdefault(name, set()).update(r)
-            prefix = f"suite {suite.name}"
-            warnings += lacking(
-                {k: e.names for k, e in suite.expressions.items()},
-                have,
-                lambda key, missing, under, prefix=prefix: (
-                    f"{prefix}: no {key}{under}: no run has {missing}"
-                ),
-            )
-            for case, by_variant in table.items():
-                for variant, result in by_variant.items():
-                    if "error" in result:
-                        continue
-                    runs = [
-                        r
-                        for r in recorded.get(case, {}).get(variant, [])
-                        if "error" not in r
-                    ]
-                    if len(runs) > 1 and not (
-                        primary and all(primary in r for r in runs)
-                    ):
-                        # no repetition is best: each metric is its own
-                        mixed.setdefault(suite.name, primary)
-                    elif suite.aggregate == "best-each":
-                        # derivations read one repetition's metrics, so that
-                        # a difference of two is of the same run
-                        result = aggregate(runs, primary, better, "best-run", metrics)
-                    view.setdefault(variant, {}).setdefault(suite.name, {})[case] = (
-                        result
-                    )
-        for d in self.config.derive:
-            for source in {*d.reads, d.into} & set(mixed):
-                warnings.append(
-                    f"derive {d.name}: "
-                    + (
-                        f"not every run of {source} has its primary {mixed[source]}"
-                        if mixed[source]
-                        else f"{source} has no primary"
-                    )
-                    + ", so a case's metrics come from different "
-                    "repetitions"
-                )
-            for source, needs in d.reads.items():
-                have = {
-                    v: {k for result in cases.values() for k in result}
-                    for v, by_suite in view.items()
-                    for cases in [by_suite.get(source)]
-                    if cases
-                }
-                warnings += lacking(
-                    {source: needs},
-                    have,
-                    lambda source,
-                    missing,
-                    under,
-                    d=d: f"derive {d.name}: no case of {source} has {missing}{under}",
-                )
-            table = {}
-            for variant in self.variants:
-                made = d.fn(view.get(variant.name, {}), variant) or {}
-                for case, row in made.items():
-                    table.setdefault(case, {})[variant.name] = row
-            if not table:
-                continue
-            # the config's definitions name what a derivation made
-            metrics = Metrics(self.config.metrics.configured + d.metrics)
-            keys = {
-                k
-                for by_variant in table.values()
-                for row in by_variant.values()
-                for k in row
-            }
-            into = next((s for s in suites if s["name"] == d.into), None)
-            if into is not None:
-                # more metrics of cases the suite has
-                for case, by_variant in table.items():
-                    for variant, row in by_variant.items():
-                        result = into["cases"].get(case, {}).get(variant)
-                        if result is not None and "error" not in result:
-                            result.update(row)
-                        # and of what later derivations read
-                        read = view.get(variant, {}).get(d.into, {}).get(case)
-                        if read is not None and read is not result:
-                            read.update(row)
-                into["metrics"].update(metrics.describe(keys))
-                continue
-            suites.append(
-                {
-                    "name": d.name,
-                    "title": d.title,
-                    "description": d.description,
-                    "kind": "derived",
-                    "primary": d.primary,
-                    "groups": dict.fromkeys(table, d.name),
-                    "threads": dict.fromkeys(table, 1),
-                    "params": {c: (d.params(c) if d.params else {}) for c in table},
-                    "metrics": metrics.describe(keys),
-                    "cases": table,
-                }
-            )
-        for warning in warnings:
-            self.say(f"warning: {warning}")
-        keys = {
-            k
-            for s in suites
-            for by_variant in s["cases"].values()
-            for result in by_variant.values()
-            for k in result
-            if k not in ("error", "reps")
-        }
-        metrics = self.config.metrics
-        meta = dict(self.meta)
+    def meta(self):
+        """What the results say of the run: the host's, the settings, the
+        variants'."""
+        meta = dict(self.host_meta)
         meta.update(
             {
                 "project": self.config.name,
                 "reference": self.reference,
-                "repetitions": self.repetitions,
-                "min_time": str(self.forced.get("min_time", self.min_time)),
-                "limits": dict(self.forced),
-                "budget": self.budget,
+                **self.settings.meta(),
                 "memory_limit": self.memory_limit,
-                "quick": self.quick,
                 "serial": self.serial,
                 "filter": self.filter.pattern if self.filter else "",
                 "threshold": self.threshold,
@@ -970,16 +737,26 @@ class Run:
                 },
             }
         )
-        return {
-            "schema": SCHEMA,
-            "meta": meta,
-            "metrics": metrics.describe(keys),
-            "suites": suites,
-            "disagreements": disagreed,
-            "skipped": self.skipped,
-            "warnings": warnings,
-            "renamed": self.config.renamed,
-        }
+        return meta
+
+    def document(self, plans):
+        """The results of what the run recorded (document.py)."""
+        made = results.document(
+            results.Recorded(
+                config=self.config,
+                plans=plans,
+                variants=self.variants,
+                runs=self.runs,
+                parents=self.parents,
+                expressions=self.expressions,
+                warned=self.warned,
+                skipped=self.skipped,
+                meta=self.meta(),
+            )
+        )
+        for warning in made["warnings"]:
+            self.say(f"warning: {warning}")
+        return made
 
     def in_reports(self):
         """Whether the report is one of the reports directory's, which

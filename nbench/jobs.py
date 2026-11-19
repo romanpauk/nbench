@@ -20,14 +20,17 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 import uuid
 from pathlib import Path
+
+from .errors import NbenchError
 
 JOBS = ".jobs"
 TAIL = 30  # lines of a job's log in its answer
 
 
-class JobError(Exception):
+class JobError(NbenchError):
     """A job that cannot be started or found; the message says why."""
 
 
@@ -308,21 +311,34 @@ class Jobs:
         return arguments
 
 
+def measure(command):
+    """Runs nbench run or ab in this process, its output going to the
+    log: (exit status, the run's directory, None when it made none)."""
+    from . import cli
+
+    try:
+        args = cli.parser().parse_args(command)
+        done = cli.MEASURES[args.command](args)
+        return done.status, done.run.out
+    except NbenchError as error:
+        return cli.failed(error), None
+    except SystemExit as error:  # arguments it does not take
+        return error.code if isinstance(error.code, int) else 2, None
+    except Exception:
+        traceback.print_exc()
+        return 1, None
+    finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+
+
 def finish(where):
     """The job's own process: runs its command, then records how it ended,
     where its results are, and for an ab keeps them."""
     path = where / "job.json"
     job = {**json.loads(path.read_text()), "pid": os.getpid()}
     write(path, job)
-    # its output goes on into the log as it comes
-    done = subprocess.run([sys.executable, "-m", "nbench", *job["command"]])
-    out = None
-    log = (where / "log.txt").read_text(errors="replace")
-    for line in log.splitlines():
-        if job["kind"] == "run" and line.endswith("report.md"):
-            out = Path(line).parent
-        elif job["kind"] == "ab" and line.startswith("raw output: "):
-            out = Path(line[len("raw output: ") :].strip())
+    status, out = measure(job["command"])
     run = None
     if out is not None and (out / "results.json").exists():
         document = json.loads((out / "results.json").read_text())
@@ -335,7 +351,7 @@ def finish(where):
         # (the exit status says whether something did)
         job.update(
             state="done" if run else "failed",
-            exit=done.returncode,
+            exit=status,
             finished=now(),
             out=str(out) if out else None,
             run=run if job["kind"] == "run" else None,

@@ -57,7 +57,16 @@ strict_equality = true
 
 # the core every reader goes through: typed throughout
 [[tool.mypy.overrides]]
-module = ["nbench.store", "nbench.model", "nbench.analysis", "nbench.query", "nbench.history"]
+module = [
+    "nbench.store",
+    "nbench.model",
+    "nbench.analysis",
+    "nbench.query",
+    "nbench.history",
+    "nbench.errors",
+    "nbench.settings",
+    "nbench.document",
+]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_any_generics = true

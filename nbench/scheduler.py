@@ -21,6 +21,9 @@ class Job:
     part       which of a run's `parts` passes it is (perf events in groups)
     timeout    seconds after which it is killed, None for never
     memory     bytes it may use, in a cgroup of its own, None for no limit
+    pin        the flag by which the program pins itself to the CPUs that
+               follow it, in place of taskset and setarch -R, which do not
+               reach it (a Windows program run from WSL); None: they pin it
     """
 
     def __init__(
@@ -40,13 +43,14 @@ class Job:
         parts=1,
         timeout=None,
         memory=None,
+        pin=None,
     ):
         self.suite, self.case, self.variant = suite, case, variant
         self.repetition, self.part, self.parts = repetition, part, parts
         self.argv, self.env, self.parse, self.raw = argv, env, parse, raw
         self.threads, self.placement = threads, placement
         self.resources = frozenset(resources)
-        self.timeout, self.memory = timeout, memory
+        self.timeout, self.memory, self.pin = timeout, memory, pin
 
 
 def prefix(cpus):
@@ -144,8 +148,10 @@ def schedule(phases, host, serial, progress, expand=True):
     it some cache and memory bandwidth. A group job takes a whole cache group,
     so its threads share that cache and no other job runs there. An alone
     job, and one with more threads than a group, gets the machine. Serial
-    runs one job at a time, pinned to the first cores. progress(job, metrics)
-    is called as each job ends.
+    runs one job at a time, pinned to the first cores. A job is pinned with
+    taskset, address randomization off (setarch -R); one whose program pins
+    itself (Job.pin) is given its CPUs by that flag instead. progress(job,
+    metrics) is called as each job ends.
 
     A job runs in a session of its own: one still running after its timeout
     is killed with every process it started, and so is every job when the
@@ -210,12 +216,18 @@ def run_phases(phases, host, serial, progress, expand, running):
                 errors = job.raw.with_name(job.raw.name + ".stderr")
                 events = job.raw.with_name(job.raw.name + ".memory")
                 guard = scope(job.memory, events, expand) if job.memory else []
+                listed = ",".join(map(str, cpus))
+                command = (
+                    [*job.argv, job.pin, listed]
+                    if job.pin
+                    else prefix(listed) + job.argv
+                )
                 # the process's own files, closed when it ends (below)
                 out = open(job.raw, "w")  # noqa: SIM115
                 err = open(errors, "w")  # noqa: SIM115
                 try:
                     process = subprocess.Popen(
-                        guard + prefix(",".join(map(str, cpus))) + job.argv,
+                        guard + command,
                         env=job.env,
                         stdout=out,
                         stderr=err,

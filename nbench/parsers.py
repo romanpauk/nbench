@@ -1,8 +1,9 @@
 """Parsers turn one run's output into metrics.
 
 A parser is a function (stdout, stderr, returncode) -> dict of metrics.
-The dict holds numbers by key, and may hold "error" (the run failed) and
-"context" (strings the program reported about itself, for Variant.verify).
+The dict holds numbers by key, and may hold "error" (the run failed),
+"context" (strings the program reported about itself, for Variant.verify)
+and "warnings" (what the run lacked, which the results warn of).
 """
 
 import json
@@ -17,6 +18,9 @@ GBENCH_BOOKKEEPING = {
     "repetition_index",
 }
 TIME_UNITS = {"ns": 1, "us": 1e3, "ms": 1e6, "s": 1e9}
+# The version of the nbench protocol (bench.hpp) native reads.
+PROTOCOL = 2
+REBUILD = f"rebuild it with this nbench's include/nbench (protocol {PROTOCOL})"
 
 
 def last_line(text, limit=120):
@@ -43,23 +47,23 @@ def values_of(record):
 
 
 def native(stdout, stderr, returncode):
-    """The nbench protocol (bench.hpp): JSON lines on stdout.
-
-    {"context": KEY, "value": TEXT}
-    {"case": NAME, "threads": N, "iterations": N, "operations": N, "ns": N,
-     "per_op": {KEY: TOTAL}, "values": {KEY: VALUE}}
-    {"case": NAME/SUB, "parent": NAME, "values": {KEY: VALUE}}
-    {"case": NAME, "error": TEXT}
+    """The nbench protocol, whose specification is the comment at the top
+    of include/nbench/bench.hpp: JSON lines on stdout, of version PROTOCOL
+    (a program that says another, or none, fails with an error saying so).
 
     Totals in per_op are divided by operations; values are kept as they
     are, but rss_kb and peak_rss_kb become rss_mb and peak_rss_mb. A line
-    with a parent is a sub-case of the run, a case of its own in results.
-    A program that ran several repetitions (--repetitions) prints a result
-    line of each, with "repetition": the metrics of the first, with those
-    of the others under "repeated"."""
+    with a parent is a sub-case of the run, a case of its own in results,
+    under "subcases" of the run of its repetition. A program that ran
+    several repetitions (--repetitions) prints a result line of each, with
+    "repetition": the metrics of the first, with those of the others under
+    "repeated", each with its context and sub-cases. What a result line
+    says its counters lacked (uncounted, scaled) is the run's "warnings"."""
     context: dict[str, str] = {}
     results: list[dict[str, Any]] = []
-    subcases: dict[str, Any] = {}
+    # sub-cases by the repetition of their run (None: the program ran once)
+    subcases: dict[Any, dict[str, Any]] = {}
+    version = None
     for line in stdout.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -68,27 +72,85 @@ def native(stdout, stderr, returncode):
             record = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if "context" in record:
+        if "protocol" in record and "case" not in record:
+            version = record["protocol"]
+            if version != PROTOCOL:
+                newer = isinstance(version, int) and version > PROTOCOL
+                return {
+                    "error": f"the program speaks nbench protocol {version}, "
+                    f"this nbench reads {PROTOCOL}: "
+                    + ("update nbench" if newer else REBUILD),
+                    "context": context,
+                }
+        elif "context" in record:
             context[str(record["context"])] = str(record.get("value", ""))
         elif "case" in record and "parent" in record:
-            subcases[str(record["case"])] = values_of(record)
+            subcases.setdefault(record.get("repetition"), {})[str(record["case"])] = (
+                values_of(record)
+            )
         elif "case" in record and (not results or "repetition" in record):
             results.append(record)
     if not results:
+        if returncode == 2 and "usage:" in stderr:
+            # the harness's answer to an argument it does not take
+            said = last_line(stderr.split("usage:")[0])
+            return {
+                "error": "the program does not take its arguments"
+                + (f" ({said})" if said else "")
+                + f": built with an older nbench header? {REBUILD}",
+                "context": context,
+            }
         return {"error": failure(stderr, returncode, "no result"), "context": context}
+    if version is None:
+        return {
+            "error": "the program says no nbench protocol version: built "
+            f"with an older nbench header? {REBUILD}",
+            "context": context,
+        }
     for result in results:
         if "error" in result:
             return {"error": str(result["error"]), "context": context}
     if returncode != 0:
         return {"error": failure(stderr, returncode), "context": context}
-    runs = [result_metrics(result) for result in results]
+    runs = []
+    for result in results:
+        run = result_metrics(result)
+        run["context"] = dict(context)
+        own = subcases.get(result.get("repetition"), {})
+        if own:
+            run["subcases"] = own
+        warnings = counter_warnings(result)
+        if warnings:
+            run["warnings"] = warnings
+        runs.append(run)
     metrics = runs[0]
-    metrics["context"] = context
-    if subcases:
-        metrics["subcases"] = subcases
     if len(runs) > 1:
         metrics["repeated"] = runs[1:]
     return metrics
+
+
+def counter_warnings(result):
+    """What a result line says its counters lacked: those it did not count,
+    by why, and those it scaled from part of the run."""
+    why: dict[str, list[str]] = {}
+    for event, reason in result.get("uncounted", {}).items():
+        why.setdefault(str(reason), []).append(str(event))
+    found = [
+        f"the program did not count {', '.join(events)}: {reason}"
+        + (
+            " (each thread opens a file for each counter: raise ulimit -n)"
+            if "open files" in reason
+            else ""
+        )
+        for reason, events in why.items()
+    ]
+    scaled = result.get("scaled", {})
+    if scaled:
+        found.append(
+            f"the program counted {', '.join(scaled)} only part of the time "
+            "(the kernel multiplexed the core's counters) and scaled the counts"
+        )
+    return found
 
 
 def result_metrics(result):
@@ -180,11 +242,12 @@ def combine(parsers):
     parsers = [p for p in parsers if p]
 
     def parse(stdout, stderr, returncode):
-        merged, context, subcases = {}, {}, {}
+        merged, context, subcases, warnings = {}, {}, {}, []
         for parser in parsers:
             found = parser(stdout, stderr, returncode)
             context.update(found.pop("context", {}))
             subcases.update(found.pop("subcases", {}))
+            warnings += found.pop("warnings", [])
             if "error" in found:
                 found["context"] = context
                 return found
@@ -193,6 +256,8 @@ def combine(parsers):
             merged["subcases"] = subcases
         if context:
             merged["context"] = context
+        if warnings:
+            merged["warnings"] = warnings
         return merged
 
     return parse
