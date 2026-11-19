@@ -18,7 +18,7 @@ import shutil
 import statistics
 import sys
 import tarfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from compression import zstd
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, cast
@@ -116,20 +116,15 @@ def parse(data: bytes, where: str | Path) -> Document | None:
     return upgrade(document)
 
 
-def archived(path: Path) -> list[tuple[str, Document]]:
-    """(name, document) of an archive's runs."""
-    found = []
-    with tarfile.open(path, "r:*") as archive:
-        for member in archive:
-            if member.isfile() and member.name.endswith(".json"):
-                document = parse(
-                    # a file member always has its contents
-                    cast(IO[bytes], archive.extractfile(member)).read(),
-                    f"{path}:{member.name}",
-                )
-                if document is not None:
-                    found.append((member.name, document))
-    return found
+def meta_of(data: bytes, where: str | Path) -> Document | None:
+    """A document's meta: from the start of its text, else (it is not
+    where nbench writes it) of the whole of it; None when it is not a
+    results document."""
+    meta = peek(data)
+    if meta is None:
+        document = parse(data, where)
+        meta = document["meta"] if document is not None else None
+    return meta
 
 
 def upgrade(document: Any) -> Document | None:
@@ -331,94 +326,80 @@ class Store:
         """What changes when its runs do (a reader reloads on it)."""
         return [(str(p), p.stat().st_mtime_ns) for p in self.files()]
 
-    def runs(self, limit: int | None = None) -> list[tuple[Path | None, Document]]:
-        """(directory, document) of every run, oldest first: the directory
-        of a run directory, None of a run file or an archive's run. A run
-        there twice (by its id) is there once, a run directory before a
-        run file; links (latest) are skipped."""
-        # (directory, document, name): a run directory's or file's name
-        # orders runs of the same time
-        candidates: list[tuple[Path | None, Document, str]]
-        if self.archive:
-            candidates = [
-                (None, d, name)
-                for name, d in (
-                    archived(self.directory) if self.directory.is_file() else []
-                )
-            ]
-        else:
-            candidates = []
-            for path in self.files():
-                document = load(path)
-                if document is None:
-                    continue
-                if path.name == "results.json":
-                    candidates.append((path.parent, document, path.parent.name))
-                else:
-                    candidates.append((None, document, path.name))
-        found, seen = [], set()
-        for directory, document, name in candidates:
-            key = key_of(document)
-            if key in seen:
-                continue
-            seen.add(key)
-            found.append((directory, document, name))
-        found.sort(key=lambda r: (started(r[1]["meta"]), r[2]))
-        pairs = [(directory, document) for directory, document, _ in found]
-        return pairs[-limit:] if limit else pairs
+    def listed(self, limit: int | None = None) -> list[tuple[Path | None, str]]:
+        """Where each run is read from, oldest first, the last `limit`:
+        (file, name), the file None and the name a member's in an archive.
+        A run's place comes from its meta alone, without the rest of it:
+        when it started, then its directory's or file's name. A run there
+        twice (by its id) is there once, read from the first found (a run
+        directory before a run file)."""
+        # (when and name, what the run is, file, name)
+        found: list[tuple[tuple[str, str], str, Path | None, str]] = []
 
-    def history(self, limit: int | None = None) -> History:
-        """The runs as one model (model.History), the last `limit`: read
-        one at a time, each document dropped once the model has it (a
-        large project's runs together are many times the model). A run's
-        place comes from its meta alone; an archive's runs are in their
-        order already."""
-        from .model import History
+        def add(meta: Document | None, path: Path | None, name: str) -> None:
+            if meta is not None:
+                ident = meta.get("id") or json.dumps(meta, sort_keys=True, default=str)
+                found.append(((started(meta), name), ident, path, name))
 
-        h = History()
         if self.archive:
-            names = []
             if self.directory.is_file():
                 with tarfile.open(self.directory, "r:*") as archive:
-                    names = sorted(m.name for m in archive if m.name.endswith(".json"))
-            wanted = set(names[-limit:] if limit else names)
-            seen: set[str] = set()
-            with tarfile.open(self.directory, "r:*") as archive:
-                for member in archive:
-                    if member.name not in wanted:
-                        continue
-                    data = cast(IO[bytes], archive.extractfile(member)).read()
-                    document = parse(data, f"{self.directory}:{member.name}")
-                    if document is not None and key_of(document) not in seen:
-                        seen.add(key_of(document))
-                        h.add(None, document)
-            h.rename()
-            return h
-        listed: list[tuple[tuple[str, str], str, Path]] = []
-        for path in self.files():
-            text = read(path)
-            meta = peek(text) if text is not None else None
-            if meta is None:  # not where nbench writes it: the whole of it
-                document = load(path)
-                meta = document["meta"] if document is not None else None
-            if meta is None:
-                continue
-            directory = path.parent if path.name == "results.json" else None
-            name = directory.name if directory else path.name
-            when = started(meta)
-            ident = meta.get("id") or json.dumps(meta, sort_keys=True, default=str)
-            listed.append(((when, name), ident, path))
-        # a run there twice is read from the first found (its directory)
-        first: dict[str, tuple[tuple[str, str], str, Path]] = {}
-        for item in listed:
+                    for member in archive:
+                        if member.isfile() and member.name.endswith(".json"):
+                            # a file member always has its contents
+                            data = cast(IO[bytes], archive.extractfile(member)).read()
+                            where = f"{self.directory}:{member.name}"
+                            add(meta_of(data, where), None, member.name)
+        else:
+            for path in self.files():
+                text = read(path)
+                run = path.name == "results.json"
+                add(
+                    None if text is None else meta_of(text, path),
+                    path,
+                    path.parent.name if run else path.name,
+                )
+        first: dict[str, tuple[tuple[str, str], str, Path | None, str]] = {}
+        for item in found:
             first.setdefault(item[1], item)
-        ordered = sorted(first.values())
-        for _, _, path in ordered[-limit:] if limit else ordered:
-            document = load(path)
-            if document is not None:
-                h.add(path.parent if path.name == "results.json" else None, document)
-        h.rename()
-        return h
+        ordered = [(path, name) for _, _, path, name in sorted(first.values())]
+        return ordered[-limit:] if limit else ordered
+
+    def documents(
+        self, limit: int | None = None
+    ) -> Iterator[tuple[Path | None, Document]]:
+        """(directory, document) of every run, oldest first, the last
+        `limit`, read one at a time: the directory of a run directory,
+        None of a run file or an archive's run. An archive's runs are in
+        the order of their names, so reading them in order reads it once
+        more."""
+        wanted = self.listed(limit)
+        if not self.archive:
+            for path, _ in wanted:
+                document = None if path is None else load(path)
+                if path is not None and document is not None:
+                    run = path.name == "results.json"
+                    yield (path.parent if run else None), document
+        elif wanted:
+            with tarfile.open(self.directory, "r:*") as archive:
+                for _, name in wanted:
+                    member = archive.extractfile(archive.getmember(name))
+                    data = cast(IO[bytes], member).read()
+                    document = parse(data, f"{self.directory}:{name}")
+                    if document is not None:
+                        yield None, document
+
+    def runs(self, limit: int | None = None) -> list[tuple[Path | None, Document]]:
+        """(directory, document) of every run (documents), together."""
+        return list(self.documents(limit))
+
+    def history(self, limit: int | None = None) -> History:
+        """The runs as one model (model.History), the last `limit`: each
+        document dropped once the model has it (a large project's runs
+        together are many times the model)."""
+        from .model import History
+
+        return History.of(self.documents(limit))
 
     def import_runs(self, paths: Iterable[str | Path]) -> list[Path]:
         """Copies runs in: a run's directory or its results.json, a run
