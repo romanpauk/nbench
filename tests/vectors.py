@@ -50,6 +50,7 @@ def of(h, data):
         "reference": [e.reference for e in h.entries],
         "changes": [],
         "failed": [],
+        "order": [],
         "explain": [],
         "trends": [],
         "pivots": [],
@@ -60,6 +61,10 @@ def of(h, data):
         if p is None:
             continue
         for x in analysis.changes(h, r.index, p):
+            # everything that changed, failures among it, as it is listed
+            out["order"].append(
+                f"{r.index}/{x.suite.name}/{x.suite.cases[x.case]}/{x.entry}/{x.key}"
+            )
             if x.key == "error":  # the page lists failures apart
                 out["failed"].append(
                     {

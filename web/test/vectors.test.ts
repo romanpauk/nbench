@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { unpack } from "../src/data/load";
 import { Model } from "../src/data/model";
 import { defaultHeld, pivot, varying, type CompareMode } from "../src/analysis/compare";
-import { changes, failed, floor, inOrder, tolerance, type Change } from "../src/analysis/changes";
+import { between, changes, failed, floor, inOrder, tolerance, type Change } from "../src/analysis/changes";
 import { explain } from "../src/analysis/explain";
 import { FlagIndex } from "../src/analysis/flags";
 import { band } from "../src/analysis/noise";
@@ -81,6 +81,16 @@ for (const [name, v] of Object.entries(VECTORS) as [string, any][]) {
       const key = (x: any) => `${x.run}/${x.suite}/${x.case}/${x.entry}`;
       expect([...found].sort((a, b) => key(a).localeCompare(key(b))))
         .toEqual([...v.failed].sort((a: any, b: any) => key(a).localeCompare(key(b))));
+    });
+
+    it("lists what changed, failures among it, as nbench does", () => {
+      const found: string[] = [];
+      for (let r = 0; r < m.runs.length; r++) {
+        const p = m.previous(r);
+        if (p === null) continue;
+        for (const x of between(m, r, p)) found.push(`${r}/${x.suite.name}/${x.suite.cases[x.c]}/${x.entry}/${x.key}`);
+      }
+      expect(found).toEqual(v.order);
     });
 
     it("ranks the changes as nbench does", () => {

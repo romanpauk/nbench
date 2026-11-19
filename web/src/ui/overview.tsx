@@ -1,4 +1,4 @@
-import { changes, inOrder, tolerance, type Change } from "../analysis/changes";
+import { between, isFailure, tolerance, type Change } from "../analysis/changes";
 import { pct } from "../analysis/explain";
 import { gmean, ratio } from "../analysis/stats";
 import type { Suite } from "../data/model";
@@ -105,19 +105,15 @@ function Changes({ v }: { v: View }) {
       <p class="note">{r.vs === "none" ? "Not compared with another run: choose one under Against." : "No earlier run in scope to compare with: widen the scope (machine, branch, quick runs) or choose one under Against."}</p>
     </Panel>
   );
-  const all: Change[] = [];
-  for (const s of m.suites) {
-    if (!m.entriesOf(s, run).length) continue;
-    for (let c = 0; c < s.cases.length; c++) all.push(...changes(m, s, c, run, vs));
-  }
+  const all = between(m, run, vs);
   const worse = all.filter(x => x.verdict === "worse").length, better = all.filter(x => x.verdict === "better").length;
-  const shown = (r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind)).sort(inOrder);
+  const shown = r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind);
   const page = paged(shown, r.chPage);
   // a scale per metric: one metric, and its unit is the columns'
-  const cs = scalesOf(page, x => `${x.suite.metric(x.key).label}\u0000${x.suite.metric(x.key).unit}`, x => x.suite.metric(x.key).unit, x => [x.was, x.now]);
+  const cs = scalesOf(page.filter((x): x is Change => !isFailure(x)), x => `${x.suite.metric(x.key).label}\u0000${x.suite.metric(x.key).unit}`, x => x.suite.metric(x.key).unit, x => [x.was, x.now]);
   return (
     <Panel title={<>Changes since <RunLabel run={m.runs[vs]} /> <span class="count">{worse} worse, {better} better{all.length > worse + better ? `, ${all.length - worse - better} other` : ""}</span></>}
-      note="Each metric of each case and variant that moved past its noise. Times of different sessions move with the host; a case shows whether its counters moved with them.">
+      note="Each metric of each case and variant that moved past its noise, and each case that newly failed. Times of different sessions move with the host; a case shows whether its counters moved with them.">
       <div class="controls">
         <Seg label="Changes" value={r.chKind} options={[["worse", `worse (${worse})`], ["better", `better (${better})`], ["all", "all"]]}
           onChange={x => navigate({ chKind: x, chPage: 0 })} />
@@ -126,6 +122,10 @@ function Changes({ v }: { v: View }) {
         <div class="scroll"><table>
           <thead><tr><th>case</th><th>variant</th><th class="plain">metric</th><th>was<Under>{cs.one?.unit}</Under></th><th>now<Under>{cs.one?.unit}</Under></th></tr></thead>
           <tbody>{page.map((x, i) => {
+            if (isFailure(x)) return (
+              <tr key={i}><td class="name"><CaseLink s={x.suite} name={x.suite.cases[x.c]} text={`${x.suite.name} · ${x.suite.cases[x.c]}`} /></td>
+                <td>{m.label(x.entry)}</td><td class="text">failed</td><td class="text" colSpan={2}>{x.error}</td></tr>
+            );
             const def = x.suite.metric(x.key), sc = cs.of(x);
             return (
               <tr key={i}><td class="name"><CaseLink s={x.suite} name={x.suite.cases[x.c]} text={`${x.suite.name} · ${x.suite.cases[x.c]}`} /></td>

@@ -40,13 +40,35 @@ export function floor(s: Suite, c: number, key: string, ...entries: (number | nu
   return ops.length ? Math.max(tol, events / Math.min(...ops)) : tol;
 }
 
-/** The order of changes: the largest first, and changes from 0, which have
- *  no size relative to what was, after those that have one, the largest
- *  difference first (nbench/analysis.py rank). */
-export function byRank(a: Change, b: Change): number {
-  const za = a.was === 0, zb = b.was === 0;
-  if (za !== zb) return za ? 1 : -1;
-  return za ? Math.abs(b.now) - Math.abs(a.now) : moved(b.was, b.now) - moved(a.was, a.now);
+/** A case that newly failed under an entry, having had a result under the
+ *  entry it is compared with: worse, as nbench/analysis.py changes has it
+ *  (its Change of key "error"). */
+export interface Failure {
+  suite: Suite;
+  c: number;
+  entry: number;
+  before: number;
+  key: "error";
+  verdict: "worse";
+  error: string;
+}
+
+/** What changes lists: a metric that moved, or a case that newly failed. */
+export type Moved = Change | Failure;
+
+export const isFailure = (x: Moved): x is Failure => "error" in x;
+
+/** Where a change goes among those of its verdict: the largest first, a
+ *  failure after them, and changes from 0, which have no size relative to
+ *  what was, last, the largest difference first (nbench/analysis.py rank). */
+function rank(x: Moved): [number, number] {
+  if (isFailure(x)) return [0, 0];
+  return x.was === 0 ? [1, -Math.abs(x.now)] : [0, -moved(x.was, x.now)];
+}
+
+export function byRank(a: Moved, b: Moved): number {
+  const ra = rank(a), rb = rank(b);
+  return ra[0] - rb[0] || ra[1] - rb[1];
 }
 
 const VERDICTS = { worse: 0, better: 1, changed: 2 };
@@ -55,7 +77,7 @@ const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** The order nbench/analysis.py changes lists them in: worse first, then
  *  better, then the rest, each by rank, then by suite, case, metric and
  *  entry. */
-export function inOrder(a: Change, b: Change): number {
+export function inOrder(a: Moved, b: Moved): number {
   return VERDICTS[a.verdict] - VERDICTS[b.verdict] || byRank(a, b) || cmp(a.suite.name, b.suite.name)
     || cmp(a.suite.cases[a.c], b.suite.cases[b.c]) || cmp(a.key, b.key) || a.entry - b.entry;
 }
@@ -78,9 +100,24 @@ function matched(m: Model, s: Suite, to: number, from: number): [number, number]
 /** The entries under which a case newly failed from run `from` to run
  *  `to`: it failed, and had a result under the entry it is compared with
  *  (nbench/analysis.py changes, of key "error": worse). */
-export function failed(m: Model, s: Suite, c: number, to: number, from: number): { entry: number; before: number }[] {
+export function failed(m: Model, s: Suite, c: number, to: number, from: number): Failure[] {
   return matched(m, s, to, from).filter(([b, a]) => s.error(c, a) !== null && s.error(c, b) === null && s.holds(c, b))
-    .map(([before, entry]) => ({ entry, before }));
+    .map(([before, entry]) => ({ suite: s, c, entry, before, key: "error", verdict: "worse", error: s.error(c, entry)! }));
+}
+
+/** Everything that changed from run `from` to run `to`, in order: every
+ *  metric of every case that moved, and every case that newly failed
+ *  (nbench/analysis.py changes of two runs). */
+export function between(m: Model, to: number, from: number): Moved[] {
+  const all: Moved[] = [];
+  for (const s of m.suites) {
+    if (!m.entriesOf(s, to).length) continue;
+    for (let c = 0; c < s.cases.length; c++) {
+      const fails = failed(m, s, c, to, from), gone = new Set(fails.map(x => x.entry));
+      all.push(...fails, ...changes(m, s, c, to, from).filter(x => !gone.has(x.entry)));
+    }
+  }
+  return all.sort(inOrder);
 }
 
 /** The metrics (of `keys`, else every one shown) of a case that moved past
