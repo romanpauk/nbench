@@ -6,12 +6,13 @@ const STATISTIC = /_(noise|spread)$/;
 
 /** Where x is in a sorted array between lo and hi, or -1. */
 function find(sorted: Int32Array, x: number, lo = 0, hi = sorted.length): number {
+  const end = hi;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (sorted[mid] < x) lo = mid + 1;
     else hi = mid;
   }
-  return lo < sorted.length && sorted[lo] === x ? lo : -1;
+  return lo < end && sorted[lo] === x ? lo : -1;
 }
 
 /** A suite: its cases and each case's results under each entry, compact as
@@ -92,6 +93,10 @@ export class Suite {
     if (at < 0) return null;
     const offsets = r.offsets as Int32Array;
     return (r.values as Float64Array).subarray(offsets[at], offsets[at + 1]);
+  }
+  /** Whether a case has a result (values or an error) under an entry. */
+  holds(c: number, entry: number): boolean {
+    return this.cell(c, entry) >= 0;
   }
   error(c: number, entry: number): string | null {
     if (!this.errors.size) return null;

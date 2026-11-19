@@ -5,7 +5,7 @@ import { change, worseBy } from "./stats";
  *  else the run's threshold. */
 export function tolerance(m: Model, s: Suite, key: string, run: number): number {
   const noise = s.metric(key).noise;
-  return noise === null || noise === undefined ? m.runs[run].threshold || 0.03 : noise;
+  return noise === null || noise === undefined ? m.runs[run].threshold ?? 0.03 : noise;
 }
 
 export interface Change {
@@ -49,15 +49,49 @@ export function byRank(a: Change, b: Change): number {
   return za ? Math.abs(b.now) - Math.abs(a.now) : moved(b.was, b.now) - moved(a.was, a.now);
 }
 
-/** The metrics of a case that moved past their noise from run `from` to
- *  run `to`, variant by variant (matched by name): nbench/analysis.py
- *  changes, without failures (the page lists those apart). */
+const VERDICTS = { worse: 0, better: 1, changed: 2 };
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The order nbench/analysis.py changes lists them in: worse first, then
+ *  better, then the rest, each by rank, then by suite, case, metric and
+ *  entry. */
+export function inOrder(a: Change, b: Change): number {
+  return VERDICTS[a.verdict] - VERDICTS[b.verdict] || byRank(a, b) || cmp(a.suite.name, b.suite.name)
+    || cmp(a.suite.cases[a.c], b.suite.cases[b.c]) || cmp(a.key, b.key) || a.entry - b.entry;
+}
+
+/** (earlier entry, later entry) of two runs: by name, else the only two
+ *  (nbench/analysis.py pairs). */
+export function pairs(m: Model, before: number, after: number): [number, number][] {
+  const byName = (run: number) => new Map(m.byRun[run].map(e => [m.label(e), e]));
+  const old = byName(before), now = byName(after);
+  const common = [...now].filter(([n]) => old.has(n)).map(([n, e]): [number, number] => [old.get(n)!, e]);
+  if (common.length) return common;
+  return old.size === 1 && now.size === 1 ? [[[...old.values()][0], [...now.values()][0]]] : [];
+}
+
+/** The pairs of two runs that both ran a suite. */
+function matched(m: Model, s: Suite, to: number, from: number): [number, number][] {
+  return pairs(m, from, to).filter(([b, a]) => s.has(a) && s.has(b));
+}
+
+/** The entries under which a case newly failed from run `from` to run
+ *  `to`: it failed, and had a result under the entry it is compared with
+ *  (nbench/analysis.py changes, of key "error": worse). */
+export function failed(m: Model, s: Suite, c: number, to: number, from: number): { entry: number; before: number }[] {
+  return matched(m, s, to, from).filter(([b, a]) => s.error(c, a) !== null && s.error(c, b) === null && s.holds(c, b))
+    .map(([before, entry]) => ({ entry, before }));
+}
+
+/** The metrics (of `keys`, else every one shown) of a case that moved past
+ *  their noise from run `from` to run `to`, variant by variant (matched as
+ *  pairs does): nbench/analysis.py changes, without failures (failed has
+ *  those; the page lists them apart). */
 export function changes(m: Model, s: Suite, c: number, to: number, from: number, keys?: string[]): Change[] {
   const out: Change[] = [];
-  for (const e of m.entriesOf(s, to)) {
-    const before = m.entryIn(from, m.label(e));
-    if (before === null || !s.has(before)) continue;
-    for (const key of keys ?? s.shown) {
+  const shown = keys ? s.shown.filter(k => keys.includes(k)) : s.shown;
+  for (const [before, e] of matched(m, s, to, from)) {
+    for (const key of shown) {
       const def = s.metric(key), was = s.value(c, key, before), now = s.value(c, key, e);
       if (was === null || now === null) continue;
       if (Math.abs(now - was) <= floor(s, c, key, e, before)) continue;

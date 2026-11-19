@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { unpack } from "../src/data/load";
 import { Model } from "../src/data/model";
 import { defaultHeld, pivot, varying, type CompareMode } from "../src/analysis/compare";
-import { byRank, changes, floor, tolerance, type Change } from "../src/analysis/changes";
+import { changes, failed, floor, inOrder, tolerance, type Change } from "../src/analysis/changes";
 import { explain } from "../src/analysis/explain";
 import { FlagIndex } from "../src/analysis/flags";
 import { band } from "../src/analysis/noise";
@@ -39,6 +39,13 @@ for (const [name, v] of Object.entries(VECTORS) as [string, any][]) {
       expect(m.entries.map((_, e) => m.reference(e))).toEqual(v.reference);
     });
 
+    it("each entry's reference, found as data packed before references were given", async () => {
+      const data = await unpack(readFileSync(new URL(`${name}.b64`, FIXTURES), "utf8"));
+      for (const e of data.entries) delete e.ref;
+      const old = new Model(data);
+      expect(old.entries.map((_, e) => old.reference(e))).toEqual(v.reference);
+    });
+
     it("what changed past its noise", () => {
       const found = [];
       for (let r = 0; r < m.runs.length; r++) {
@@ -60,9 +67,23 @@ for (const [name, v] of Object.entries(VECTORS) as [string, any][]) {
       close(sorted(found), sorted(v.changes), "changes");
     });
 
+    it("what newly failed", () => {
+      const found = [];
+      for (let r = 0; r < m.runs.length; r++) {
+        const p = m.previous(r);
+        if (p === null) continue;
+        for (const s of m.suites) {
+          for (let c = 0; c < s.cases.length; c++) {
+            for (const x of failed(m, s, c, r, p)) found.push({ run: r, suite: s.name, case: s.cases[c], entry: x.entry, before: x.before });
+          }
+        }
+      }
+      const key = (x: any) => `${x.run}/${x.suite}/${x.case}/${x.entry}`;
+      expect([...found].sort((a, b) => key(a).localeCompare(key(b))))
+        .toEqual([...v.failed].sort((a: any, b: any) => key(a).localeCompare(key(b))));
+    });
+
     it("ranks the changes as nbench does", () => {
-      const verdicts = { worse: 0, better: 1, changed: 2 };
-      const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
       for (let r = 0; r < m.runs.length; r++) {
         const p = m.previous(r);
         if (p === null) continue;
@@ -71,8 +92,7 @@ for (const [name, v] of Object.entries(VECTORS) as [string, any][]) {
           if (!m.entriesOf(s, r).length) continue;
           for (let c = 0; c < s.cases.length; c++) found.push(...changes(m, s, c, r, p));
         }
-        found.sort((a, b) => verdicts[a.verdict] - verdicts[b.verdict] || byRank(a, b) || cmp(a.suite.name, b.suite.name)
-          || cmp(a.suite.cases[a.c], b.suite.cases[b.c]) || cmp(a.key, b.key) || a.entry - b.entry);
+        found.sort(inOrder);
         const key = (x: { suite: string; case: string; entry: number; key: string }) => `${x.suite}/${x.case}/${x.entry}/${x.key}`;
         expect(found.map(x => key({ suite: x.suite.name, case: x.suite.cases[x.c], entry: x.entry, key: x.key })), `run ${r}`)
           .toEqual(v.changes.filter((x: any) => x.run === r).map(key));

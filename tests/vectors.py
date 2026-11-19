@@ -1,6 +1,7 @@
 """Test vectors for the explorer: what nbench/analysis.py computes from each
-fixture's data (web/public/fixtures), which web/test/analysis.test.ts
-requires the page's own analysis (web/src/analysis) to compute too.
+fixture's data (web/public/fixtures; synthetic.b64 is tests/synthetic.py's),
+which web/test/vectors.test.ts requires the page's own analysis
+(web/src/analysis) to compute too.
 
     python3 tests/vectors.py        writes web/test/vectors.json, and
                                     web/test/scales.json: how
@@ -48,6 +49,7 @@ def of(h, data):
         "previous": [h.previous(r.index) for r in h.runs],
         "reference": [e.reference for e in h.entries],
         "changes": [],
+        "failed": [],
         "explain": [],
         "trends": [],
         "pivots": [],
@@ -58,8 +60,17 @@ def of(h, data):
         if p is None:
             continue
         for x in analysis.changes(h, r.index, p):
-            if x.key == "error":
-                continue  # the page lists failures, not as changes
+            if x.key == "error":  # the page lists failures apart
+                out["failed"].append(
+                    {
+                        "run": r.index,
+                        "suite": x.suite.name,
+                        "case": x.suite.cases[x.case],
+                        "entry": x.entry,
+                        "before": x.before,
+                    }
+                )
+                continue
             out["changes"].append(
                 {
                     "run": r.index,

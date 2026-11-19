@@ -1,4 +1,4 @@
-import { byRank, changes, tolerance, type Change } from "../analysis/changes";
+import { changes, inOrder, tolerance, type Change } from "../analysis/changes";
 import { pct } from "../analysis/explain";
 import { gmean, ratio } from "../analysis/stats";
 import type { Suite } from "../data/model";
@@ -111,7 +111,7 @@ function Changes({ v }: { v: View }) {
     for (let c = 0; c < s.cases.length; c++) all.push(...changes(m, s, c, run, vs));
   }
   const worse = all.filter(x => x.verdict === "worse").length, better = all.filter(x => x.verdict === "better").length;
-  const shown = (r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind)).sort(byRank);
+  const shown = (r.chKind === "all" ? all : all.filter(x => x.verdict === r.chKind)).sort(inOrder);
   const page = paged(shown, r.chPage);
   // a scale per metric: one metric, and its unit is the columns'
   const cs = scalesOf(page, x => `${x.suite.metric(x.key).label}\u0000${x.suite.metric(x.key).unit}`, x => x.suite.metric(x.key).unit, x => [x.was, x.now]);

@@ -1,5 +1,5 @@
 import type { Model, Suite } from "../data/model";
-import { changes, tolerance } from "./changes";
+import { changes, failed, tolerance } from "./changes";
 
 export interface Flags {
   gap?: boolean;
@@ -38,7 +38,7 @@ export class FlagIndex {
     if (this.gaps.has(`${s.name}\u0000${name}`)) f.gap = true;
     if (this.vs !== null && p) {
       const ch = changes(this.m, s, c, this.run, this.vs, [p]);
-      if (ch.some(x => x.verdict === "worse")) f.worse = true;
+      if (ch.some(x => x.verdict === "worse") || failed(this.m, s, c, this.run, this.vs).length) f.worse = true;
       else if (ch.some(x => x.verdict === "better")) f.better = true;
     }
     for (const e of entries) {

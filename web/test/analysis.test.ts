@@ -155,6 +155,22 @@ describe("the run shown", () => {
   });
 });
 
+describe("a variant that did not run a case", () => {
+  it("has no value of it, not the next entry's", () => {
+    // entry A ran only case a, entry B only case b: their frames are cells 0 and 1
+    const m = small({ ns_per_op: [10, 20, 30, 40] });
+    const raw = m.data.suites[0];
+    m.data.entries.splice(2);
+    const data: Dataset = { ...m.data, runs: m.data.runs.slice(0, 1), suites: [{ ...raw, cases: ["a", "b"], groups: ["", ""], threads: [1, 1],
+      params: [{}, {}], entries: [0, 1], frames: Int32Array.from([0, 1, 2]), cell_case: Int32Array.from([0, 1]),
+      values: { ns_per_op: { values: Float64Array.from([10, 20]) } }, reps: {} }] };
+    const two = new Model(data), s = two.suites[0], [a, b] = [s.index("a"), s.index("b")];
+    expect([s.value(a, "ns_per_op", 0), s.value(b, "ns_per_op", 1)]).toEqual([10, 20]);
+    expect([s.value(b, "ns_per_op", 0), s.value(a, "ns_per_op", 1)]).toEqual([null, null]);
+    expect([s.holds(b, 0), s.ran(b, [0]), s.ran(b, [0, 1])]).toEqual([false, false, true]);
+  });
+});
+
 describe("sorting a table", () => {
   const rows = [{ n: "b", x: 2 }, { n: "a", x: null }, { n: "c", x: 0.5 }, { n: "d", x: NaN }, { n: "e", x: 1 }];
   const key = (r: { n: string; x: number | null }, col: number) => (col === -1 ? r.n : r.x);
