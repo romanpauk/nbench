@@ -35,7 +35,7 @@ from .config import load
 from .errors import NbenchError
 from .meta import relation
 from .model import Run as Recorded
-from .model import covers
+from .model import covers, failed_after
 from .query import Query, QueryError, of_documents
 from .report import explorer
 from .runner import Run
@@ -197,8 +197,17 @@ def baseline_of(path, name, document):
     the run named (as queries name runs: branch:main, a commit...), else
     the latest of the new run's machine whose selection covers the new
     run's (model.covers: a run of every suite and case it asks for), else
-    the latest of its machine, else the latest. `document` is the new
-    run's, or as much of it as its meta."""
+    the latest of its machine, else the latest; a failed gate's run only
+    when named (baseline_choice). `document` is the new run's, or as much
+    of it as its meta."""
+    where, before, _ = baseline_choice(path, name, document)
+    return where, before
+
+
+def baseline_choice(path, name, document):
+    """baseline_of, and the ids of the runs of failed gates of the machine
+    that the choice left out (a run named, or a run's directory, is taken
+    as it is: that is how a failed gate's run is accepted)."""
     path = Path(path)
     if (path / "results.json").exists() or (
         path.is_file() and not store.is_archive(path)
@@ -206,28 +215,31 @@ def baseline_of(path, name, document):
         before = store.load(path)
         if before is None:
             raise QueryError(f"{path} holds no results nbench reads")
-        return path, before
+        return path, before, []
     ours = document["meta"].get("id")
     runs = [
         (d, doc) for d, doc in history.runs_of(path) if doc["meta"].get("id") != ours
     ]
     q = of_documents(runs)
     if name:
-        index = q.run(name)
-    else:
-        mine = Recorded(len(runs), None, {"meta": document["meta"]})
-        machine = [r for r in q.h.runs if r.machine == mine.machine]
-        found = next((r for r in reversed(machine) if covers(r, mine)), None) or (
-            machine[-1] if machine else None
-        )
-        index = found.index if found is not None else q.run("latest")
-    return runs[index]
+        return (*runs[q.run(name)], [])
+    mine = Recorded(len(runs), None, {"meta": document["meta"]})
+    accepted = [r for r in q.h.runs if not r.failed_gate]
+    machine = [r for r in accepted if r.machine == mine.machine]
+    found = next((r for r in reversed(machine) if covers(r, mine)), None) or (
+        machine[-1] if machine else None
+    )
+    if found is None:
+        found = accepted[-1] if accepted else q.h.runs[q.run("latest")]
+    skipped = [r.id for r in failed_after(q.h.runs, found, mine)]
+    return (*runs[found.index], skipped)
 
 
-def baseline_line(before, after, root):
+def baseline_line(before, after, root, skipped=()):
     """Which run a run was compared with: its id, quick or full, its
     commit and how that commit stands to the run's (meta.relation), and
-    whether it was asked for all that the run was (model.covers)."""
+    whether it was asked for all that the run was (model.covers); then the
+    runs of failed gates left out, each on a line of its own."""
     meta, mine = before["meta"], after["meta"]
     kind = "quick" if meta.get("quick") else "full"
     commit = meta.get("commit", "")
@@ -246,7 +258,10 @@ def baseline_line(before, after, root):
         if said is False
         else ", recorded before runs kept what they were asked for"
     )
-    return f"the baseline: run {meta.get('id', '')}, a {kind} run {where}{scope}"
+    return "\n".join(
+        [f"the baseline: run {meta.get('id', '')}, a {kind} run {where}{scope}"]
+        + [f"skipped {ident}: its gate failed" for ident in skipped]
+    )
 
 
 def compared(q, threshold, failing, judge, mapping=None, calibrated=(), limit=60):
@@ -317,64 +332,89 @@ def measure_run(args):
         baseline = latest_of(config)
         if baseline is None:
             print("nbench: no latest report to compare with yet", file=sys.stderr)
+    elif args.baseline == "previous":
+        # the run query changes compares with: of the reports, by default
+        baseline = Path(config.root) / config.reports
+        if not baseline.is_dir():
+            raise NbenchError(f"no earlier run in {baseline} to compare with")
     elif args.baseline:
         baseline = Path(args.baseline)
         if not baseline.exists():
             raise NbenchError(f"no baseline {baseline}")
     run = run_of(args, config)
+    skipped = []
     if baseline is not None:
         # found before the run: its cases run the baseline's iterations
-        run.baseline = baseline_of(
+        where, before, skipped = baseline_choice(
             baseline, args.baseline_run, {"meta": run.own_meta()}
         )
+        run.baseline = (where, before)
     document = run.execute()
     document = run.write(document)
-    paths = report.write(run.out, document)
-    for path in paths:
-        print(path)
-    if run.in_reports():
-        print(explorer.write_directory(run.out.parent, config.name))
     failed = has_errors(document)
     worse = gone = 0
+    lines = []
     if run.baseline is not None:
         where, before = run.baseline
         q = of_documents([(where, before), (run.out, document)])
         failing = fail_metrics(args, config)
         meta = before["meta"]
         summary = present.summary(q.changes(1, 0, limit=0, threshold=run.threshold))
-        print(
+        lines.append(
             f"against {baseline} ({meta.get('date', '')} "
             f"{meta.get('commit', '')} {meta.get('branch', '')} "
             f"{meta.get('machine', '')}): {summary}"
         )
-        print(baseline_line(before, document, config.root))
-        lines, worse, gone = compared(
+        lines.append(baseline_line(before, document, config.root, skipped))
+        found, worse, gone = compared(
             q,
             run.threshold,
             failing,
             args.fail_on == "regression",
             calibrated=document.get("calibrated", ()),
         )
-        print("\n".join(lines))
+        lines += found
         if failing:
-            print(
+            lines.append(
                 f"{worse} worse of "
                 f"{', '.join(failing)}, which --fail-on regression "
                 "judges"
             )
         if gone and args.fail_gone:
-            print(f"{gone} gone, which --fail-gone fails")
-    if not (args.filter or args.quick or args.suite or args.out):
+            lines.append(f"{gone} gone, which --fail-gone fails")
+    status = 0
+    if args.fail_on == "error" and failed:
+        status = 1
+    if args.fail_on == "regression" and (failed or worse or (gone and args.fail_gone)):
+        status = 1
+    if args.fail_on != "never":
+        # what the gate decided: the run of a failed one is never the run
+        # another is compared with, unless named (model.previous_of)
+        document["meta"]["gate"] = {
+            "fail_on": args.fail_on,
+            "failed": bool(status),
+            "against": (run.baseline[1]["meta"].get("id", "") if run.baseline else ""),
+        }
+        document = store.save(run.out / "results.json", document)
+    paths = report.write(run.out, document)
+    for path in paths:
+        print(path)
+    if run.in_reports():
+        print(explorer.write_directory(run.out.parent, config.name))
+    if lines:
+        print("\n".join(lines))
+    if status:
+        print(
+            f"nbench: the gate failed: run {document['meta'].get('id', '')} is "
+            "not a baseline unless named (--baseline-run, or its directory)"
+        )
+    if not (args.filter or args.quick or args.suite or args.out or status):
         link = Path(config.root) / config.reports / "latest"
         if link.is_symlink() or not link.exists():
             if link.is_symlink():
                 link.unlink()
             link.symlink_to(os.path.relpath(run.out, link.parent))
-    if args.fail_on == "error" and failed:
-        return Measured(1, run)
-    if args.fail_on == "regression" and (failed or worse or (gone and args.fail_gone)):
-        return Measured(1, run)
-    return Measured(0, run)
+    return Measured(status, run)
 
 
 def command_ab(args):
@@ -636,9 +676,11 @@ def judging(q, answer, args):
     """Adds to a changes answer what a gate judges of it, every change of
     the config's fail_metrics (when the answer is not of chosen metrics
     already), and how the earlier run's commit stands to the later's in
-    the config's repository; with the config (no --dir) only."""
-    config = load(args.config) if not args.dir else None
-    if config is None:
+    the config's repository; with the config: --config, else the one
+    found from here (with --dir too), else none."""
+    try:
+        config = load(args.config)
+    except NbenchError:
         return
     runs = answer["runs"]
     found = relation(
@@ -761,8 +803,10 @@ def parser():
     run.add_argument("--out", type=Path, help="the report directory")
     run.add_argument(
         "--baseline",
-        metavar="latest|PATH",
-        help="compare with a previous run: latest, a run's "
+        metavar="previous|latest|PATH",
+        help="compare with a previous run: previous (the run of the reports "
+        "that query changes compares with: the latest of this machine that "
+        "covers this run's selection, not a failed gate's), latest, a run's "
         "directory or results.json, or a run of a "
         "reports directory, history or archive (see "
         "--baseline-run)",
@@ -771,9 +815,10 @@ def parser():
         "--baseline-run",
         metavar="RUN",
         help="the run of a --baseline with many, as queries "
-        "name runs: branch:main, a commit, an id "
-        "(default: the latest of this machine, else the "
-        "latest)",
+        "name runs: branch:main, a commit, an id; a failed gate's run "
+        "too, which is a baseline only when named "
+        "(default: the latest of this machine that covers this run's "
+        "selection and is no failed gate's, else the latest)",
     )
     run.add_argument(
         "--fail-metrics",

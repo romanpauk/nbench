@@ -229,16 +229,14 @@ def resized(
     h: History, s: Suite, c: int, before: int, after: int
 ) -> tuple[float, float] | None:
     """(iterations before, after) of a case whose iterations differ between
-    two entries, or that one calibrated and the other was given, where
-    either run kept iterations between runs (a run recorded before nbench
-    kept them calibrated every case anew, and its pairs compare as they
-    always did); None when they ran alike, or either is not known. A
-    case's per-operation values hold what it does once (a first fill of a
-    cache, a table built lazily) over its iterations: of other iterations
-    they do not compare. Nor do they of the same iterations calibrated and
-    given: the harness's loop of given iterations runs two instructions an
-    iteration more than its calibrating one, and the command lines differ,
-    which moves where the stack starts."""
+    two entries, where either run kept iterations between runs (a run
+    recorded before nbench kept them calibrated every case anew, and its
+    pairs compare as they always did); None when they are the same, or
+    either is not known. A case's per-operation values hold what it does
+    once (a first fill of a cache, a table built lazily) over its
+    iterations: of other iterations they do not compare. Calibrated or
+    given, the same iterations run the same loop of the harness, its frame
+    where it always is (nbench::entry), and so compare."""
     if (
         h.runs[h.entries[before].run].sizing is None
         and h.runs[h.entries[after].run].sizing is None
@@ -246,13 +244,7 @@ def resized(
         return None
     was = s.value(c, "iterations", before)
     now = s.value(c, "iterations", after)
-    if was is None or now is None:
-        return None
-    # one calibrated, the other given its iterations: another loop of the
-    # harness, another command line
-    if was == now and (s.value(c, "calibrated", before) or 0) == (
-        s.value(c, "calibrated", after) or 0
-    ):
+    if was is None or now is None or was == now:
         return None
     return was, now
 
@@ -269,9 +261,6 @@ class Uncompared:
     kind: str  # "new", "gone" or "resized"
     was: float | None = None  # the iterations of a resized case
     now: float | None = None
-    # whether a resized case calibrated them, before and now
-    was_calibrated: bool = False
-    now_calibrated: bool = False
 
 
 def asks_all(later: Run, earlier: Run) -> bool:
@@ -326,18 +315,7 @@ def uncompared(
                 elif now_holds:
                     sizes = resized(h, s, c, b, a)
                     if sizes is not None:
-                        found.append(
-                            Uncompared(
-                                s,
-                                c,
-                                a,
-                                b,
-                                "resized",
-                                *sizes,
-                                bool(s.value(c, "calibrated", b)),
-                                bool(s.value(c, "calibrated", a)),
-                            )
-                        )
+                        found.append(Uncompared(s, c, a, b, "resized", *sizes))
     return found
 
 

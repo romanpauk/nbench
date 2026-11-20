@@ -13,7 +13,8 @@ fixtures are of projects elsewhere; this one has what they lack:
     a variant renamed between two runs of a single variant each
     runs that kept iterations between runs and their selection: a case of
     other iterations (not compared per operation), a run of chosen suites
-    between two of every suite (the later compared with the earlier)
+    between two of every suite (the later compared with the earlier), a
+    failed gate's run that the run after it is not compared with
 
     python3 tests/synthetic.py      writes web/public/fixtures/synthetic.b64
                                     (then python3 tests/vectors.py)
@@ -69,7 +70,6 @@ METRICS = {
     "max_rss": metric("Peak memory", "KiB", None, "memory", 13),
     "off_cpu": metric("Off CPU", "share of wall time", "lower", "process", 23),
     "iterations": metric("Iterations", "", None, "run", 32),
-    "calibrated": metric("Calibrated", "", None, "run", 32),
     "operations": metric("Operations", "", None, "run", 33),
     "repetitions": metric("Repetitions", "", None, "run", 35),
     "ns_per_op_spread": metric("ns_per_op_spread", "", None, "run", 40),
@@ -177,7 +177,7 @@ COMPILER = {v: {"compiler": v.split("[")[1][:-1]} for v in MATRIX}
 def documents():
     """The runs, oldest first: main (r0, r1), a matrix (r2, r3), a
     renamed single variant (r4, r5), main again (r6), runs that kept
-    iterations (r7, r8, r9)."""
+    iterations (r7 ... r11, r10 a failed gate's)."""
     r0 = run(
         0,
         "main",
@@ -383,12 +383,15 @@ def documents():
     r7 = kept(7, every, (10, 100, 1000), (20, 200, 500), 100)
     r8 = kept(8, {**every, "suites": "^s$"}, (14, 130, 400), (20, 220, 500), 100)
     del r8["suites"][1]
-    # a: other iterations than r7's (calibrated anew), its time and count
-    # per operation not compared; b: the same, its count worse
+    # a: other iterations than r7's, its time and count per operation not
+    # compared; b: the same, its count worse
     r9 = kept(9, every, (14, 130, 400), (20, 220, 500), 120)
-    # calibrated anew: not compared per operation with r7's given ones
-    r9["suites"][0]["cases"]["a"]["kept"]["calibrated"] = 1
-    return [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9]
+    # r10, a gate that failed (b far worse), is no run's baseline: r11 is
+    # compared with r9
+    r10 = kept(10, every, (14, 130, 400), (20, 400, 500), 120)
+    r10["meta"]["gate"] = {"fail_on": "regression", "failed": True, "against": "r9"}
+    r11 = kept(11, every, (14, 130, 400), (20, 230, 500), 120)
+    return [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11]
 
 
 def packed():

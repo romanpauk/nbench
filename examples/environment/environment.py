@@ -5,8 +5,8 @@ main's frame, so a byte more of any moves where the stack starts (address
 randomization off, as nbench runs every case).
 
     g++ -O2 -std=c++17 -Iinclude examples/environment/stack.cpp -o stack
-    g++ -O2 -std=c++17 -Iinclude -DPLACED examples/environment/stack.cpp \
-        -o stack_placed
+    g++ -O2 -std=c++17 -Iinclude -DUNPLACED examples/environment/stack.cpp \
+        -o stack_unplaced
     python3 environment.py OUT PROGRAM@CASE@ITERATIONS...
 
 runs each case (one thread, pinned to one CPU, setarch -R, fixed

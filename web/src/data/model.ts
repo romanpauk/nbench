@@ -189,14 +189,14 @@ export class Model {
   }
   /** The run a run is compared with by default: the latest earlier one on
    *  the same machine (and branch) that shares a suite, full runs before
-   *  quick; of those, the latest whose selection covers the run's, else the
-   *  latest (nbench/model.py previous_of). */
+   *  quick, not a failed gate's; of those, the latest whose selection covers
+   *  the run's, else the latest (nbench/model.py previous_of). */
   previous(run: number): number | null {
     const r = this.runs[run];
     let found: number | null = null;
     for (let p = run - 1; p >= 0; p--) {
       const q = this.runs[p];
-      if (q.machine !== r.machine || (r.branch && q.branch && q.branch !== r.branch) || (q.quick && !r.quick)) continue;
+      if (q.failed_gate || q.machine !== r.machine || (r.branch && q.branch && q.branch !== r.branch) || (q.quick && !r.quick)) continue;
       if (!this.suites.some(s => this.entriesOf(s, p).length && this.entriesOf(s, run).length)) continue;
       if (covers(q, r)) return p;
       if (found === null) found = p;

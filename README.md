@@ -266,18 +266,36 @@ runs share iterations (a minimum time of `(full, quick)` is one limit as
 given): a quick run after a full one runs the full one's, which a quick
 run's wall time holds. The run says how many cases ran the iterations of
 which run; its results list the cases that calibrated anew though that run
-had them, with why (`calibrated`), and a result of iterations its program
-calibrated has `calibrated: 1`.
+had them, with why (`calibrated`, and report.md's "Calibrated anew").
 
-Which runs compare: per operation, two results of the same iterations, both
-given them or both calibrated. A case of other iterations, or calibrated in
-one run and given in the other (the harness's loop of given iterations
-runs two instructions an iteration more than its calibrating loop, a small
-case's count moving by up to 8% with it; and the command line differs,
-which moves where the stack starts), is not compared per operation; its
-other values (memory, a program's own counts) are, and changes lists it as
-resized. A run of an nbench before this, which calibrated every case, is
-compared as it always was, its changes saying so (`counts_kept` false).
+Which runs compare: per operation, two results of the same iterations. The
+harness runs one loop for iterations it is given and for those it
+calibrates, the same instructions an iteration (calibrating adds a clock
+read at each of its few checks), and places main's frame where it always
+is whatever the command line holds (below), so a count of calibrated
+iterations compares with one of the same iterations given. A program built
+with an older header ran two loops (the given one an instruction or two an
+iteration more): rebuild it. A case of other iterations is not compared per
+operation; its other values (memory, a program's own counts) are, and
+changes lists it as resized. A run of an nbench before this, which
+calibrated every case, is compared as it always was, its changes saying so
+(`counts_kept` false). A case of several threads runs attempts until one
+has run enough and reports the last, warm; given its iterations it runs
+one attempt: their counts of what the threads do once differ by the noise
+of such a case.
+
+A gate's run (`--fail-on`) records what the gate decided (`gate`: its
+`fail_on`, whether it `failed`, the run it was compared with). The run of a
+gate that failed is never the run another is compared with by default (the
+previous run of `query changes`, `--baseline previous` or a reports
+directory, the iterations a run keeps, the explorer's run compared with),
+so that a regression run again does not become the new normal: the
+baseline line names each it left out (`skipped ID: its gate failed`), and
+`latest` does not move to it. Named, it is used: `--baseline-run ID`, its
+directory as `--baseline`, `--against ID`, as any run named is (no option
+of its own: naming a run is how one is chosen). A later run without a gate,
+or a gate that passed, is a baseline as always; a run recorded before runs
+kept the gate's decision is taken as accepted.
 
 A run records what it was asked to run (`selection`: the suites of `-s`,
 the cases of `-f`, quick or full, the variants), and how its iterations
@@ -291,6 +309,27 @@ latest run of every suite, not with a run of other suites after it; and
 what a run lacks of another is gone only when it asked for it, else it is
 outside its selection. A run recorded before runs kept their selection is
 taken as the latest, as before, and its suites are not called gone.
+
+What a case's counts depend on, then: its code and its iterations (above);
+where its data and stack are, which the harness holds still for the main
+thread: the environment, the program's path, its arguments (and on Linux
+the working directory, as `PWD`) are on the stack above main's frame, and
+`NBENCH_MAIN` places main's frame at one offset in a page (`nbench::entry`)
+whatever they hold, so that a case whose work follows where its stack is
+in a line or a page (a buffer aligned on the way) counts the same under
+any of them (unplaced, one such case took four counts as the environment
+grew by 16 bytes at a time, and cases of a real project moved by 7
+instructions an operation with a period of 64 bytes). Address
+randomization is off (setarch -R), so the heap and the mappings start
+where they did. Not held: the stacks of threads (the harness's and a
+case's own, each mapped where nothing of the process's size moves them),
+what the program's own code places (a change of the code moves its
+layout: that is a change of the code), and a program with a main of its
+own, which calls `nbench::entry(argc, argv)` rather than `nbench::main` to
+have it. On Windows the environment and the command line are not on the
+stack; `nbench::entry` places the frame all the same (its variable
+`alloca` probes the stack through MinGW's `___chkstk_ms`, of libgcc,
+linked in).
 
 What a run of a program may take before nbench kills it is set the same way
 (`timeout` and `memory` in Config and Suite, a value or `{regex: value}`):
@@ -396,14 +435,16 @@ directory: run directories, `results.json` files, or another reports directory
 (another machine's, a CI artifact's), each once by its id, and rewrites the
 explorer.
 
-`nbench run --baseline latest` (or a report directory) lists what changed past
+`nbench run --baseline latest` (or `previous`: the run `query changes`
+would compare it with, or a report directory) lists what changed past
 each metric's noise since then; `--fail-on error|regression` sets the exit status
 for CI. `nbench diff A B [--pair OLD=NEW]` does the same for two reports.
 The lines, in order: how many metrics changed (`against BASELINE (...): N
 metrics changed past their noise: ...`); the baseline (`the baseline: run
 ID, a quick run of COMMIT, 3 commits before it (HEAD)`: the same commit, N
 commits before, or not before it, where the project is a git repository;
-and whether it was asked for less than this run); the changes of the
+and whether it was asked for less than this run; then `skipped ID: its
+gate failed` for each failed gate's run the choice left out); the changes of the
 metrics `--fail-on regression` judges, every one, each with the noise it
 moved past (`judged (instructions): 3 worse, 0 better, 0 other past their
 noise`); what was not compared, by name (`not compared: 1 new, 2 gone, 1 of
@@ -491,7 +532,8 @@ fails. `nbench query changes --metrics ...` and the agent interface's
 detached checkout takes its branch from the CI (GitHub's and GitLab's
 variables). Without `--baseline-run`, the baseline is the latest run of
 this machine whose selection covers the run's, else the latest of this
-machine, else the latest; its cases run the baseline's iterations.
+machine, else the latest, of runs not of a failed gate; its cases run the
+baseline's iterations.
 
 `examples/github/bench.yml` is a GitHub Actions workflow: each build of the
 kept branch (the default branch, or the repository variable `NBENCH_BRANCH`)
@@ -735,8 +777,8 @@ field of a definition, keeps the version: readers ignore what they do not
 know, and `store.fill` gives older documents what they lack (the page takes
 added fields as optional). A change of shape or meaning raises it, with a step
 in `store.STEPS` from the version before (a run's `selection`, `sizing`,
-`calibrated` and a result's `calibrated` were added so: a run without them
-is read as recorded before them); `tests/schemas` keeps a document of
+`gate` and `calibrated` were added so: a run without them is read as
+recorded before them); `tests/schemas` keeps a document of
 every version, and each must keep loading. A run of a newer version than
 nbench reads is left out with a warning; data of another version than the page
 reads is refused, saying to write the page again with `nbench explore`.

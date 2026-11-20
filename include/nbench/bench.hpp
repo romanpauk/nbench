@@ -702,14 +702,11 @@ public:
     }
     return more();
   }
-  // next() of a loop that started.
+  // next() of a loop that started: one loop of fixed iterations and of
+  // those it calibrates, the same instructions an iteration, so that counts
+  // of the two compare. Fixed iterations check once, at their end.
   bool more() {
-    if (!within) {
-      if (left != 0) {
-        --left;
-        return true;
-      }
-    } else if (done != check || !enough()) {
+    if (done != check || !enough()) {
       ++done;
       return true;
     }
@@ -741,7 +738,7 @@ private:
   // the minimum time, or the wall time per iteration the maximum wall time,
   // at most twice as many iterations as it ran.
   bool enough() {
-    if (failed()) {
+    if (!within || failed()) {
       return true;
     }
     const uint64_t now = platform::now_ns();
@@ -775,13 +772,14 @@ private:
 
   void start() {
     started = true;
-    left = failed() ? 0 : run.iterations;
+    // fixed iterations end at their count; a calibrating loop checks at
+    // its first iteration
+    check = within || failed() ? 0 : run.iterations;
     wall_start = platform::now_ns();
     run.barrier();
     if (failed()) {
-      left = 0;
+      check = 0;
     }
-    planned = left;
     restart();
     run.least(run.start, since);
   }
@@ -815,7 +813,7 @@ private:
     } else if (has_paused) {
       set_ns(measured_ns + (now - since));
     }
-    ran = run.policy != nullptr ? done : planned - left;
+    ran = done;
     if (run.policy != nullptr) {
       run.iterations = done;
     }
@@ -856,21 +854,19 @@ private:
   Run &run;
   int index;
   // Whether the run calibrates within the loop (run.policy), kept here so
-  // that the loop reads one byte for it, not two pointers.
+  // that its check reads one byte for it, not two pointers.
   bool within;
-  // Of a run of fixed iterations: those left, of those planned.
-  uint64_t left = 0, planned = 0;
   // The iterations this thread ran, once its loop ended.
   uint64_t ran = 0;
   uint64_t per_iteration_ops = 1, total_ops = 0;
   uint64_t since = 0, measured_ns = 0, wall_start = 0;
-  // Of a run that calibrates within its loop: the iterations it ran and the
-  // one it checks at next.
+  // The iterations it ran and the one it checks at next: of fixed
+  // iterations, their count.
   uint64_t done = 0, check = 0;
   int64_t faults = 0, cpu = 0;
   bool started = false, finished = false, has_total = false;
   bool paused = false, has_paused = false;
-  // Last, so that what the loop reads (done, check, left, started) is near
+  // Last, so that what the loop reads (done, check, started) is near
   // the start of the State and its loop's instructions short.
   Counters counters;
 };
@@ -1491,6 +1487,35 @@ using platform::ticks;
 #define NBENCH_CONCAT(a, b) NBENCH_CONCAT2(a, b)
 // NBENCH(function, "name", options...): a template with commas goes in
 // parentheses, NBENCH((f<int, long>), "f<int, long>").
+namespace nbench {
+
+// Where main's frame is placed in a page of the stack: the environment, the
+// program's path and its arguments are on the stack above main's frame (on
+// Linux; address randomization off, nothing else moves it), so a byte more
+// of any would move every frame of the main thread, and a case whose work
+// follows where its stack is in a cache line or a page (a buffer aligned on
+// the way, an access 4 KiB from another) would count other instructions.
+constexpr uintptr_t stack_page = 4096;
+constexpr uintptr_t stack_offset = 0x100;
+
+// The program's entry (NBENCH_MAIN): main's frame moved down to stack_offset
+// in a page, whatever is above it, then main called through a pointer, so
+// that it is not inlined into this frame, whose locals stay above the room
+// made. Threads the harness or a case starts have stacks of their own, which
+// nothing of the process's size moves.
+inline int entry(int argc, char **argv) {
+  char here = 0;
+  const uintptr_t at = reinterpret_cast<uintptr_t>(&here);
+  const uintptr_t room = (at - stack_offset) % stack_page;
+  volatile char *made =
+      static_cast<volatile char *>(__builtin_alloca(room + 1));
+  made[0] = here;
+  int (*volatile run)(int, char **) = main;
+  return run(argc, argv);
+}
+
+} // namespace nbench
+
 #define NBENCH(function, ...)                                                  \
   static ::nbench::Case NBENCH_CONCAT(nbench_case_, __LINE__)(function,        \
                                                               __VA_ARGS__)
@@ -1507,7 +1532,7 @@ using platform::ticks;
 #endif
 #define NBENCH_MAIN()                                                          \
   NBENCH_MAIN_LINKAGE int main(int argc, char **argv) {                        \
-    return ::nbench::main(argc, argv);                                         \
+    return ::nbench::entry(argc, argv);                                        \
   }                                                                            \
   static_assert(true, "")
 

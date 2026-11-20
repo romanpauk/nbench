@@ -8,7 +8,9 @@ this host runs them)."""
 import json
 import os
 import resource
+import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -374,6 +376,61 @@ class Protocol(unittest.TestCase):
         if "instructions" not in alone["per_op"]:
             self.skipTest(f"no counters here: {alone.get('uncounted')}")
         return alone
+
+    def per_op(self, case, *options, env=None, program=None):
+        """Instructions per operation of a run of a case."""
+        run = subprocess.run(
+            [program or self.program, "--run", case, *options],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        )
+        (found,) = [
+            json.loads(line)
+            for line in run.stdout.splitlines()
+            if '"case"' in line and '"per_op"' in line
+        ]
+        return found["per_op"]["instructions"] / found["operations"]
+
+    def test_a_count_moves_with_nothing_above_main(self):
+        """The environment, the program's path and its arguments are on the
+        stack above main's frame: the harness places main's frame at one
+        offset in a page whatever they hold, so a case whose work follows
+        where its stack is in a line counts the same under each (unplaced,
+        it took 4 counts, 155 to 397 an operation, in steps of 16 bytes)."""
+        self.counting()
+        if self.program.endswith(".exe"):
+            self.skipTest("a Windows program: its environment is not on its stack")
+        links = Path(tempfile.mkdtemp(prefix="nbench-test-"))
+        self.addCleanup(shutil.rmtree, links)
+        found = set()
+        for n in (0, 8, 16, 24, 32, 40, 48, 56):
+            env = {"PATH": os.environ.get("PATH", ""), "PAD": "x" * n}
+            found.add(
+                round(self.per_op("stack/align", "--iterations", "100000", env=env), 1)
+            )
+            link = links / ("p" * (1 + n)) / "program"
+            link.parent.mkdir()
+            link.symlink_to(Path(self.program).resolve())
+            found.add(
+                round(
+                    self.per_op(
+                        "stack/align", "--iterations", "100000", program=str(link)
+                    ),
+                    1,
+                )
+            )
+        self.assertEqual(len(found), 1, found)
+
+    def test_calibrated_and_given_iterations_count_alike(self):
+        """One loop of the harness for iterations it is given and those it
+        calibrates: the same instructions an iteration, so a count of one
+        compares with a count of the other."""
+        self.counting()
+        given = self.per_op("counters/alone", "--iterations", "2000000")
+        calibrated = self.per_op("counters/alone", "--min-time-ns", "20000000")
+        self.assertAlmostEqual(given, calibrated, delta=0.01)
 
     def test_counters_not_opened_are_said(self):
         self.counting()

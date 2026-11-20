@@ -113,6 +113,10 @@ class Run:
         # with (or were sized afresh, and said so): a run recorded before
         # runs kept them calibrated every case anew
         self.sizing: dict[str, Any] | None = meta.get("sizing")
+        # whether it was the run of a gate that failed (--fail-on): never
+        # the run another is compared with unless named; a run recorded
+        # before runs kept it is taken as accepted
+        self.failed_gate: bool = bool((meta.get("gate") or {}).get("failed"))
         self.meta: Document = meta
 
     def describe(self, href: str = "", commit_url: str = "") -> dict[str, Any]:
@@ -140,6 +144,7 @@ class Run:
             "serial": meta.get("serial", False),
             "selection": self.selection,
             "counts_kept": self.sizing is not None,
+            "failed_gate": self.failed_gate,
             "href": href,
             "variants": {
                 n: {
@@ -176,14 +181,16 @@ def previous_of(
 ) -> Run | None:
     """The run a run is compared with by default, of earlier runs (oldest
     first): the latest on the same machine (and branch) that shares a
-    suite with it (shares), full runs before quick; of those, the latest
-    whose selection covers the run's, else the latest. One rule for
-    History.previous and for the run that a new run takes its iterations
-    from (runner.py)."""
+    suite with it (shares), full runs before quick, and not the run of a
+    gate that failed (a regression run again is not the new normal); of
+    those, the latest whose selection covers the run's, else the latest.
+    One rule for History.previous and for the run that a new run takes its
+    iterations from (runner.py)."""
     found = None
     for q in reversed(runs):
         if (
-            q.machine != later.machine
+            q.failed_gate
+            or q.machine != later.machine
             or (later.branch and q.branch and q.branch != later.branch)
             or (q.quick and not later.quick)
             or not shares(q)
@@ -194,6 +201,18 @@ def previous_of(
         if found is None:
             found = q
     return found
+
+
+def failed_after(runs: list[Run], chosen: Run | None, later: Run) -> list[Run]:
+    """The runs of failed gates of the machine of `later` after `chosen`
+    (all of them for none), which the choice of the run compared with left
+    out: the ones a gate's line names."""
+    after = -1 if chosen is None else runs.index(chosen)
+    return [
+        q
+        for q in runs[after + 1 :]
+        if q.failed_gate and q.machine == later.machine and q is not later
+    ]
 
 
 class Entry:
@@ -553,6 +572,7 @@ class History:
                     )
                 },
                 **({"sizing": {}} if run.get("counts_kept") else {}),
+                **({"gate": {"failed": True}} if run.get("failed_gate") else {}),
                 "variant_order": [e["name"] for _, e in entries],
                 "variants": {
                     e["name"]: {

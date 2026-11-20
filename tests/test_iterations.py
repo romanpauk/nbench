@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 from support import CONFIG, document
 
-from nbench import Config, GoogleBenchmark, Native, analysis, cli
+from nbench import Config, GoogleBenchmark, Native, analysis, cli, present
 from nbench.meta import relation
 from nbench.metrics import Metrics
 from nbench.model import History
@@ -141,8 +141,6 @@ class Compared(unittest.TestCase):
                     "variant": "v",
                     "was": 1000,
                     "now": 500,
-                    "was_calibrated": False,
-                    "now_calibrated": False,
                 }
             ],
         )
@@ -247,6 +245,22 @@ class Previous(unittest.TestCase):
         # recorded before runs kept their selection: the latest, as before
         h = self.history(None, part, None)
         self.assertEqual(h.previous(2), 1)
+
+    def test_not_a_failed_gate(self):
+        full = dict(SELECTION, quick=False)
+        h = self.history(full, full, full)
+        h.runs[1].failed_gate = True
+        # the run of a failed gate is left out; named, it is the one
+        self.assertEqual(h.previous(2), 0)
+        q = Query(h)
+        answer = q.changes(2, "previous")
+        self.assertEqual((answer["against"], answer["skipped"]), ("r0", ["r1"]))
+        self.assertEqual(q.changes(2, "r1")["skipped"], [])
+        self.assertIn("skipped r1: its gate failed", "\n".join(present.changes(answer)))
+        # a failed gate's run before an accepted one is not between them
+        h = self.history(full, full, full, full)
+        h.runs[0].failed_gate = True
+        self.assertEqual(Query(h).changes(3, "previous")["skipped"], [])
 
     def test_the_baseline_of_a_reports_directory(self):
         work = Path(tempfile.mkdtemp(prefix="nbench-test-"))
@@ -379,6 +393,53 @@ class Gate(unittest.TestCase):
         )
         self.assertEqual(code, 1)
 
+    def test_a_failed_gate_is_no_baseline_unless_named(self):
+        config = self.dir / "nbench_conf.py"
+        config.write_text(
+            textwrap.dedent(CONFIG)
+            .replace("NATIVE", "")
+            .replace("{{", "{")
+            .replace("}}", "}")
+        )
+        reports = self.dir / "reports"
+
+        def run(*args):
+            # suite same: its variants disagree on a key of agree, which
+            # fails --fail-on error
+            code, out, _ = self.nbench(
+                "run", "-C", config, "-s", "same", "--quick", *args
+            )
+            latest = sorted(reports.glob("*/results.json"))[-1]
+            return code, out, json.loads(latest.read_text())["meta"]
+
+        code, _, plain = run()
+        self.assertEqual(code, 0)
+        self.assertNotIn("gate", plain)
+        code, out, failed = run("--fail-on", "error")
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            failed["gate"], {"fail_on": "error", "failed": True, "against": ""}
+        )
+        self.assertIn("the gate failed", out)
+        # the next one is compared with the run before the failed one
+        code, out, after = run("--baseline", "previous")
+        self.assertEqual(code, 0)
+        self.assertIn(f"the baseline: run {plain['id']}", out)
+        self.assertIn(f"skipped {failed['id']}: its gate failed", out)
+        self.assertEqual(after["sizing"]["from"], plain["id"])
+        # named, it is the baseline
+        code, out, _ = run("--baseline", "previous", "--baseline-run", failed["id"])
+        self.assertIn(f"the baseline: run {failed['id']}", out)
+        self.assertNotIn("skipped", out)
+        # a gate that passed records so, and is a baseline as any run
+        code, _, _ = self.nbench(
+            "run", "-C", config, "-s", "work", "--quick", "--fail-on", "error"
+        )
+        self.assertEqual(code, 0)
+        newest = max(reports.glob("*/results.json"), key=lambda p: p.parent.name)
+        gate = json.loads(newest.read_text())["meta"]["gate"]
+        self.assertFalse(gate["failed"])
+
     @unittest.skipUnless(os.environ.get("NBENCH_EXAMPLE"), "NBENCH_EXAMPLE not set")
     def test_a_run_takes_the_iterations_of_the_run_before(self):
         example = os.environ["NBENCH_EXAMPLE"]
@@ -420,9 +481,6 @@ class Gate(unittest.TestCase):
         self.assertEqual(second["meta"]["sizing"]["from"], first["meta"]["id"])
         hashed = second["suites"][0]["cases"]["hash"]["one"]
         self.assertEqual(hashed["iterations"], iterations)
-        # the first calibrated them; the second was given them
-        self.assertEqual(first["suites"][0]["cases"]["hash"]["one"]["calibrated"], 1)
-        self.assertNotIn("calibrated", hashed)
         self.assertEqual(second["calibrated"], [])
         # other limits: calibrated anew, and said why
         _, third = run("--min-time", "3ms", "--max-wall", "1s")

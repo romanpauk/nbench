@@ -16,7 +16,8 @@ A run is named the same way everywhere (the explorer's address, --run,
     latest          the latest run
     latest-full     the latest run that was not --quick
     previous        the run the other one is compared with by default: the
-                    latest earlier one on its machine (and branch)
+                    latest earlier one on its machine (and branch) that
+                    covers its selection, not a failed gate's
     -1, -2, ...     counted from the latest
     ID or a prefix  a run's id
     COMMIT prefix   the latest run of a commit
@@ -37,7 +38,7 @@ from urllib.parse import urlencode
 
 from . import analysis
 from .errors import NbenchError
-from .model import History, Suite
+from .model import History, Suite, failed_after
 from .store import Document, Store
 
 LIMIT = 50
@@ -301,6 +302,12 @@ class Query:
         h = self.h
         after = self.run(run)
         before = self.run(against, relative_to=after)
+        # the runs of failed gates the default choice left out
+        skipped = (
+            [r.id for r in failed_after(h.runs[:after], h.runs[before], h.runs[after])]
+            if against in (None, "previous")
+            else []
+        )
         if not analysis.pairs(h, before, after, mapping):
             raise QueryError(
                 "the runs share no variant name; pair them (mapping OLD=NEW)"
@@ -367,6 +374,7 @@ class Query:
             # whether either run kept iterations between runs, so that a case
             # of other iterations is told (resized) and not compared
             "counts_kept": a.sizing is not None or b.sizing is not None,
+            "skipped": skipped,
             "view": self.view(run=a.id, vs=b.id),
         }
 
@@ -385,8 +393,6 @@ class Query:
             item["cases"] = sum(1 for c in range(len(s.cases)) if s.holds(c, entry))
         if x.kind == "resized":
             item["was"], item["now"] = rounded(x.was), rounded(x.now)
-            item["was_calibrated"] = x.was_calibrated
-            item["now_calibrated"] = x.now_calibrated
         return item
 
     def metric_keys(self, patterns: str | Iterable[str], *runs: int) -> set[str]:

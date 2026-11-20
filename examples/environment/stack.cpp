@@ -2,9 +2,9 @@
 // process's environment and of its program's path moves (they are on the
 // stack, above main's frame; address randomization off, nothing else
 // moves it): environment.py measures them under environments of every
-// size. Built twice: as it is (stack), and with main's frame moved to one
-// place in a page whatever is above it (stack_placed, -DPLACED), which is
-// what the harness could do.
+// size. Built twice: as harness programs are (stack: NBENCH_MAIN, which
+// places main's frame at one offset in a page whatever is above it), and
+// with a main of its own that does not (stack_unplaced, -DUNPLACED).
 #include <nbench/bench.hpp>
 
 #include <stdint.h>
@@ -59,20 +59,11 @@ static void mix(nbench::State &s) {
 }
 NBENCH(mix, "registers/mix");
 
-#if defined(PLACED)
-// main's frame moved down to the same offset in a page whatever the
-// environment and the program's path hold, then the harness's main called
-// through a pointer (not inlined into this frame, whose locals stay above
-// the room made).
-int main(int argc, char **argv) {
-  char here;
-  const uintptr_t at = reinterpret_cast<uintptr_t>(&here);
-  const uintptr_t room = (at - 0x100) % 4096;
-  volatile char *made = static_cast<char *>(__builtin_alloca(room + 1));
-  made[0] = 0;
-  int (*volatile entry)(int, char **) = nbench::main;
-  return entry(argc, argv);
-}
+#if defined(UNPLACED)
+// main calling the harness's main itself: its frame where the environment
+// and the program's path leave it, as before the harness placed it.
+int main(int argc, char **argv) { return nbench::main(argc, argv); }
 #else
+// main's frame placed at one offset in a page (nbench::entry).
 NBENCH_MAIN();
 #endif

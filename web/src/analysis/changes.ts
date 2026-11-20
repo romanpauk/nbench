@@ -121,19 +121,15 @@ export function between(m: Model, to: number, from: number): Moved[] {
 }
 
 /** (iterations before, after) of a case whose iterations differ between two
- *  entries, or that one calibrated and the other was given, where either
- *  run kept iterations between runs; null when they ran alike or either is
- *  not known. Its per-operation values hold what
+ *  entries, where either run kept iterations between runs; null when they
+ *  are the same or either is not known. Its per-operation values hold what
  *  it does once over its iterations: of other iterations they do not
  *  compare (nbench/analysis.py resized). */
 export function resized(m: Model, s: Suite, c: number, before: number, after: number): [number, number] | null {
   const kept = (e: number) => !!m.runs[m.entries[e].run].counts_kept;
   if (!kept(before) && !kept(after)) return null;
   const was = s.value(c, "iterations", before), now = s.value(c, "iterations", after);
-  if (was === null || now === null) return null;
-  // one calibrated, the other given its iterations: their stacks start apart
-  const calibrated = (e: number) => s.value(c, "calibrated", e) ?? 0;
-  return was === now && calibrated(before) === calibrated(after) ? null : [was, now];
+  return was === null || now === null || was === now ? null : [was, now];
 }
 
 /** The metrics (of `keys`, else every one shown) of a case that moved past

@@ -340,6 +340,29 @@ def render(document, threshold=None):
                 text=4,
             )
         )
+    if document.get("calibrated"):
+        sized = (document["meta"].get("sizing") or {}).get("from", "")
+        lines.append("## Calibrated anew\n")
+        lines.append(
+            f"Cases that run {sized} had, which calibrated their iterations "
+            "anew rather than run its: their counts per operation are not "
+            "compared with it.\n"
+        )
+        lines.append(
+            table(
+                ["suite", "case", "variant", "why"],
+                [
+                    [
+                        k["suite"],
+                        f"`{k['case']}`",
+                        k["variant"] or "–",
+                        str(k["reason"]).replace("|", "\\|"),
+                    ]
+                    for k in document["calibrated"]
+                ],
+                text=4,
+            )
+        )
     return "\n".join(lines)
 
 

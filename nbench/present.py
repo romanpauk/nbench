@@ -62,11 +62,7 @@ def uncompared(items, reasons=None):
             continue
         line = f"  {x['kind']:7} {x['suite']}/{x['case']}{variant}"
         if x["kind"] == "resized":
-            how = {True: " calibrated", False: ""}
-            line += (
-                f": {x['was']:g} iterations{how[x.get('was_calibrated', False)]}, "
-                f"now {x['now']:g}{how[x.get('now_calibrated', False)]}"
-            )
+            line += f": {x['was']:g} iterations, now {x['now']:g}"
             why = (reasons or {}).get((x["suite"], x["case"], x.get("variant")))
             if why:
                 line += f" ({why})"
@@ -124,6 +120,7 @@ def changes(a):
     ]
     if a.get("relation"):
         lines.append(f"{a['against']} is of {a['relation']}")
+    lines += [f"skipped {ident}: its gate failed" for ident in a.get("skipped", ())]
     if "judged" in a:
         lines += judged(a["judged"], a["judged"]["metrics"])
     lines += uncompared(a.get("uncompared"))

@@ -56,6 +56,9 @@ export interface Run {
    *  so that a case of other iterations is not compared per operation;
    *  absent: packed before */
   counts_kept?: boolean;
+  /** whether it was the run of a gate that failed (--fail-on): never the
+   *  run another is compared with by default; absent: packed before */
+  failed_gate?: boolean;
   variants: Record<string, VariantInfo>;
   order: string[];
 }

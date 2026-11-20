@@ -707,7 +707,7 @@ class Run:
             for k, v in metrics.items()
             if isinstance(v, (int, float))
             and not isinstance(v, bool)
-            and k not in ("iterations", "operations", "threads", "calibrated")
+            and k not in ("iterations", "operations", "threads")
         ]
         if "error" in metrics or own or not subcases:
             self.store(suite, case, variant, repetition, metrics)
@@ -736,23 +736,6 @@ class Run:
                 self.warned.setdefault(job.suite.name, {}).setdefault(
                     warning, set()
                 ).add(job.case.name)
-
-    def mark(self, job, metrics):
-        """Marks the runs whose program calibrated their iterations
-        (calibrated: 1), of each repetition it ran: a run of iterations it
-        was given runs another loop of the harness (two instructions an
-        iteration more) and another command line (--iterations), which
-        moves where its stack starts, so the two do not compare per
-        operation (analysis.resized)."""
-        suite = job.suite
-        if not suite.calibrates or not isinstance(metrics, dict):
-            return
-        limits = suite.limits_of(job.case, self.settings)
-        if suite.iterations_of(job.case, job.variant, self, limits):
-            return
-        for run in [metrics, *metrics.get("repeated", ())]:
-            if "iterations" in run:
-                run["calibrated"] = 1
 
     def measure(self, suite, case, variant, repetition):
         raw = (
@@ -848,7 +831,6 @@ class Run:
         def finished(job, metrics):
             progress(f"{job.suite.name}/{job.case.name}")
             self.note(job, metrics)
-            self.mark(job, metrics)
             repeated = (
                 metrics.pop("repeated", None) if isinstance(metrics, dict) else None
             )

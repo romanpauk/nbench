@@ -1,7 +1,8 @@
 // Cases at the protocol's edges, which tests/test_limits.py runs: a line
 // longer than Line's buffer, keys a case may not take, values of every
 // size, loops left early, pauses, counters shared or not opened, the CPUs
-// the process runs on, and a run that outlives its timeout.
+// the process runs on, a run that outlives its timeout, and a count that
+// follows where the stack is.
 #include <nbench/bench.hpp>
 
 #include <stdint.h>
@@ -141,6 +142,30 @@ static void shared(nbench::State &s) {
   hash(s);
 }
 NBENCH(shared, "counters/shared");
+
+// A walk to the next line of 64 bytes from a buffer on the stack, a byte at a
+// time, then over a line: its instructions follow where the buffer is in its
+// line, so they stay the same only where main's frame is placed
+// (nbench::entry), whatever the environment and the program's path hold.
+static void align(nbench::State &s) {
+  char line[192];
+  for (char &c : line) {
+    c = 1;
+  }
+  for (auto _ : s) {
+    char *at = line;
+    nbench::keep(at);
+    uint64_t sum = 0;
+    while (reinterpret_cast<uintptr_t>(at) % 64 != 0) {
+      sum += static_cast<unsigned char>(*at++);
+    }
+    for (int i = 0; i < 64; ++i) {
+      sum += static_cast<unsigned char>(at[i]);
+    }
+    nbench::keep(sum);
+  }
+}
+NBENCH(align, "stack/align");
 
 // The CPUs the process may run on (--cpus): how many, and the first.
 static void affinity(nbench::State &s) {
