@@ -94,7 +94,11 @@ class Jobs:
                 found.append(json.loads(path.read_text()))
             except (OSError, json.JSONDecodeError):
                 continue
-        return sorted(found, key=lambda j: j["started"], reverse=True)
+        # by when each started, to the second, then (jobs of one second)
+        # to the nanosecond, which a job recorded before has not
+        return sorted(
+            found, key=lambda j: (j["started"], j.get("created", 0)), reverse=True
+        )
 
     def running(self):
         return next(
@@ -135,6 +139,8 @@ class Jobs:
             "command": command[3:],
             "state": "running",
             "started": now(),
+            # what orders the jobs of one second
+            "created": time.time_ns(),
             "finished": None,
             "exit": None,
             "pid": None,
