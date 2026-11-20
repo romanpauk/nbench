@@ -22,9 +22,11 @@ from . import document as results
 from .collectors import Time
 from .errors import NbenchError
 from .meta import describe, host_meta
+from .model import Run as Recorded
+from .model import previous_of
 from .scheduler import Job, memory_limits, schedule
 from .settings import Settings
-from .store import save
+from .store import Store, load, save
 from .suites import flatten
 from .topology import Host
 from .variants import Context, Missing, PrepareError, Variant, expand, from_spec, plain
@@ -121,6 +123,7 @@ class Run:
         machine=None,
         tags=None,
         verbose=True,
+        keep_iterations=True,
     ):
         self.config, self.root = config, Path(config.root)
         self.settings = settings or Settings.of(config)
@@ -152,7 +155,22 @@ class Run:
         )
         self.skipped, self.skip_seen = [], set()
         self.variants = self.resolve(specs)
+        # the variants asked for, before any is skipped (its selection)
+        self.asked = [v.name for v in self.variants]
         self.reference_name = reference
+        # (directory, document) of the run it is compared with (--baseline),
+        # which its calibrated cases take their iterations from; else the
+        # run compared with by default, of the reports (keep_iterations)
+        self.baseline: tuple[Path | None, dict[str, Any]] | None = None
+        self.keep_iterations = keep_iterations
+        # {(suite, case, variant): the iterations it runs, of that run}
+        self.sized: dict[tuple[str, str, str], int] = {}
+        # the cases that run had and that calibrate anew, with why
+        self.calibrated: list[dict[str, str]] = []
+        # where the iterations came from: that run's id ("" for none)
+        self.sized_from = ""
+        # what the meta records of it (execute)
+        self.sizing: dict[str, Any] | None = None
         self.runs, self.rows, self.parents = {}, [], {}
         # what programs warned of: {suite: {warning: the cases it was of}}
         self.warned: dict[str, dict[str, set[str]]] = {}
@@ -171,6 +189,23 @@ class Run:
     @property
     def work(self):
         return self.out / "fixtures"
+
+    def selection(self):
+        """What the run was asked to run, which its meta records: the
+        suites (-s) and cases (-f) it was given, whether quick, the
+        variants; a run whose selection covers another's has every case of
+        it (model.covers)."""
+        return {
+            "suites": self.suite_filter.pattern if self.suite_filter else "",
+            "filter": self.filter.pattern if self.filter else "",
+            "quick": self.quick,
+            "variants": list(self.asked),
+        }
+
+    def own_meta(self):
+        """Its meta as far as it is known before it runs: enough to find the
+        run it is compared with (model.previous_of)."""
+        return {**self.host_meta, "quick": self.quick, "selection": self.selection()}
 
     def claim(self):
         """Makes the run's directory. One of the reports is the run's own:
@@ -488,6 +523,122 @@ class Run:
                             )
         return [buckets["core"], buckets["group"], buckets["alone"]]
 
+    # ---- iterations ----
+
+    def compared_with(self, plans):
+        """(directory, document) of the run this one is compared with,
+        whose iterations its calibrated cases run: the baseline, else the
+        run `nbench query changes` compares it with, of the reports (the
+        latest of the machine that covers its selection, model.previous_of);
+        None with --calibrate, or when there is none."""
+        if self.settings.calibrate or not self.keep_iterations:
+            return None
+        if self.baseline is not None:
+            return self.baseline
+        reports = self.root / self.config.reports
+        if not reports.is_dir():
+            return None
+        found = Store(reports).metas()
+        runs = [
+            Recorded(i, path, {"meta": meta})
+            for i, (path, _, meta) in enumerate(found)
+            if meta.get("id") != self.host_meta["id"]
+        ]
+        names = {p.suite.name for p in plans}
+        documents = {}
+
+        def shares(q):
+            if q.index not in documents:
+                path = found[q.index][0]
+                documents[q.index] = load(path) if path is not None else None
+            document = documents[q.index]
+            return document is not None and bool(
+                names & {s["name"] for s in document["suites"]}
+            )
+
+        q = previous_of(
+            runs, Recorded(len(found), None, {"meta": self.own_meta()}), shares
+        )
+        if q is None:
+            return None
+        path = found[q.index][0]
+        directory = (
+            path.parent if path is not None and path.name == "results.json" else None
+        )
+        return directory, documents[q.index]
+
+    def size(self, plans, given):
+        """The iterations of each calibrated case under each variant: those it
+        ran in the run it is compared with (compared_with), so that its
+        counts per operation, which hold what it does once over its
+        iterations, compare. A case calibrates anew where that run has none
+        of it (a case new since, or one that failed there), where its
+        suite's limits changed since (given.sizing), or where that run's
+        took less than a tenth of its minimum time now or more than its wall
+        time (its code, or the host, sped up or slowed down that much); a
+        case of fixed iterations runs those."""
+        source = self.compared_with(plans)
+        if source is None:
+            return
+        _, document = source
+        self.sized_from = document["meta"].get("id", "")
+        then = (document["meta"].get("sizing") or {}).get("limits")
+        suites = {s["name"]: s for s in document["suites"]}
+        for plan in plans:
+            suite = plan.suite
+            other = suites.get(suite.name)
+            if not suite.calibrates or other is None:
+                continue
+            changed = then is not None and then.get(suite.name) not in (
+                None,
+                given.sizing(suite),
+            )
+            for case in plan.cases:
+                limits = suite.limits_of(case, self.settings)
+                if limits["iterations"]:
+                    continue
+                for variant in plan.variants:
+                    result = other["cases"].get(case.name, {}).get(variant.name)
+                    if not plan.has(case.name, variant) or not result:
+                        continue
+                    if "error" in result:  # it failed there: compared as failed
+                        continue
+                    why = None
+                    count = result.get("iterations")
+                    if changed:
+                        why = "the limits of its suite changed since"
+                    elif not count:
+                        why = "that run has no iterations of it"
+                    else:
+                        took = (
+                            (result.get("ns_per_op") or 0)
+                            * (result.get("operations") or 0)
+                            / 1e9
+                        )
+                        if took > limits["max_wall"]:
+                            why = (
+                                f"its {int(count)} iterations took {took * 1e3:.3g} ms "
+                                f"there, past its wall time of "
+                                f"{limits['max_wall'] * 1e3:.3g} ms"
+                            )
+                        elif 0 < took < limits["min_time"] / 10:
+                            why = (
+                                f"its {int(count)} iterations took {took * 1e3:.3g} ms "
+                                f"there, under a tenth of its minimum time of "
+                                f"{limits['min_time'] * 1e3:.3g} ms"
+                            )
+                    if why:
+                        self.calibrated.append(
+                            {
+                                "suite": suite.name,
+                                "case": case.name,
+                                "variant": variant.name,
+                                "reason": why,
+                            }
+                        )
+                    else:
+                        self.sized[(suite.name, case.name, variant.name)] = int(count)
+
     def limit_memory(self, phases):
         """The memory limits of jobs hold, or nothing runs: a limit asked
         for is part of the run, so where systemd-run cannot start a scope
@@ -556,7 +707,7 @@ class Run:
             for k, v in metrics.items()
             if isinstance(v, (int, float))
             and not isinstance(v, bool)
-            and k not in ("iterations", "operations", "threads")
+            and k not in ("iterations", "operations", "threads", "calibrated")
         ]
         if "error" in metrics or own or not subcases:
             self.store(suite, case, variant, repetition, metrics)
@@ -585,6 +736,23 @@ class Run:
                 self.warned.setdefault(job.suite.name, {}).setdefault(
                     warning, set()
                 ).add(job.case.name)
+
+    def mark(self, job, metrics):
+        """Marks the runs whose program calibrated their iterations
+        (calibrated: 1), of each repetition it ran: a run of iterations it
+        was given runs another loop of the harness (two instructions an
+        iteration more) and another command line (--iterations), which
+        moves where its stack starts, so the two do not compare per
+        operation (analysis.resized)."""
+        suite = job.suite
+        if not suite.calibrates or not isinstance(metrics, dict):
+            return
+        limits = suite.limits_of(job.case, self.settings)
+        if suite.iterations_of(job.case, job.variant, self, limits):
+            return
+        for run in [metrics, *metrics.get("repeated", ())]:
+            if "iterations" in run:
+                run["calibrated"] = 1
 
     def measure(self, suite, case, variant, repetition):
         raw = (
@@ -624,7 +792,25 @@ class Run:
         plans = self.plan()
         if not plans:
             raise NbenchError("nothing to run")
+        given = self.settings
         self.settings = self.budgeted(plans)
+        self.size(plans, given)
+        self.sizing = {
+            "from": self.sized_from,
+            "calibrate": given.calibrate,
+            "limits": {
+                p.suite.name: given.sizing(p.suite) for p in plans if p.suite.calibrates
+            },
+        }
+        if self.sized_from:
+            self.say(
+                f"{len(self.sized)} cases run the iterations of run {self.sized_from}"
+                + (
+                    f", {len(self.calibrated)} calibrate anew"
+                    if self.calibrated
+                    else ""
+                )
+            )
         phases = self.jobs(plans)
         self.limit_memory(phases)
         self.fixtures(phases)
@@ -662,6 +848,7 @@ class Run:
         def finished(job, metrics):
             progress(f"{job.suite.name}/{job.case.name}")
             self.note(job, metrics)
+            self.mark(job, metrics)
             repeated = (
                 metrics.pop("repeated", None) if isinstance(metrics, dict) else None
             )
@@ -717,6 +904,8 @@ class Run:
                 "memory_limit": self.memory_limit,
                 "serial": self.serial,
                 "filter": self.filter.pattern if self.filter else "",
+                "selection": self.selection(),
+                "sizing": self.sizing,
                 "threshold": self.threshold,
                 "variant_order": [v.name for v in self.variants],
                 "explorer": self.in_reports(),
@@ -751,6 +940,7 @@ class Run:
                 expressions=self.expressions,
                 warned=self.warned,
                 skipped=self.skipped,
+                calibrated=self.calibrated,
                 meta=self.meta(),
             )
         )

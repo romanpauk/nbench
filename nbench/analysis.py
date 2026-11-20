@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .aggregate import worse_by
-from .model import History, Suite
+from .model import History, Run, Suite, covers
 
 # Numbers of a few values -------------------------------------------------
 
@@ -169,6 +169,9 @@ def changes(
             for b, a in matched:
                 if not (s.has(a) and s.has(b)):
                     continue
+                # per-operation values of other iterations hold what the
+                # case does once over another count: not compared
+                other = resized(h, s, c, b, a) is not None
                 if (
                     s.error(c, a) is not None
                     and s.error(c, b) is None
@@ -185,6 +188,8 @@ def changes(
                     if was is None or now is None:
                         continue
                     d = s.metric(key)
+                    if other and d.get("per_op"):
+                        continue
                     if abs(now - was) <= floor(s, c, key, a, b):
                         continue
                     n = noise(h, s, key, after, threshold)
@@ -218,6 +223,122 @@ def changes(
             x.entry,
         ),
     )
+
+
+def resized(
+    h: History, s: Suite, c: int, before: int, after: int
+) -> tuple[float, float] | None:
+    """(iterations before, after) of a case whose iterations differ between
+    two entries, or that one calibrated and the other was given, where
+    either run kept iterations between runs (a run recorded before nbench
+    kept them calibrated every case anew, and its pairs compare as they
+    always did); None when they ran alike, or either is not known. A
+    case's per-operation values hold what it does once (a first fill of a
+    cache, a table built lazily) over its iterations: of other iterations
+    they do not compare. Nor do they of the same iterations calibrated and
+    given: the harness's loop of given iterations runs two instructions an
+    iteration more than its calibrating one, and the command lines differ,
+    which moves where the stack starts."""
+    if (
+        h.runs[h.entries[before].run].sizing is None
+        and h.runs[h.entries[after].run].sizing is None
+    ):
+        return None
+    was = s.value(c, "iterations", before)
+    now = s.value(c, "iterations", after)
+    if was is None or now is None:
+        return None
+    # one calibrated, the other given its iterations: another loop of the
+    # harness, another command line
+    if was == now and (s.value(c, "calibrated", before) or 0) == (
+        s.value(c, "calibrated", after) or 0
+    ):
+        return None
+    return was, now
+
+
+@dataclass
+class Uncompared:
+    """A case, or a whole suite (case None), that one of two runs holds and
+    the other does not, or that ran other iterations in each."""
+
+    suite: Suite
+    case: int | None
+    entry: int | None  # in the later run; None when gone
+    before: int | None  # in the earlier run; None when new
+    kind: str  # "new", "gone" or "resized"
+    was: float | None = None  # the iterations of a resized case
+    now: float | None = None
+    # whether a resized case calibrated them, before and now
+    was_calibrated: bool = False
+    now_calibrated: bool = False
+
+
+def asks_all(later: Run, earlier: Run) -> bool:
+    """Whether a later run asked for every case the earlier did, so that
+    a case it lacks is gone: its selection covers the other's; of a run
+    recorded before runs kept their selection, it ran without a filter,
+    and quick only if the earlier was (a quick run takes the quick cases);
+    its suite filter is not known, so a suite it lacks is not called
+    gone."""
+    known = covers(later, earlier)
+    if known is not None:
+        return known
+    return not later.meta.get("filter") and (not later.quick or earlier.quick)
+
+
+def uncompared(
+    h: History,
+    after: int,
+    before: int,
+    suites: Container[str] | None = None,
+    mapping: Iterable[tuple[str, str]] | None = None,
+) -> list[Uncompared]:
+    """What changes does not compare between run `before` and run `after`,
+    by name: suites and cases only the later holds (new), those only the
+    earlier holds where the later asked for them (gone; one outside the
+    later run's selection is neither), and cases that ran other iterations
+    (resized). Variants are paired as changes pairs them."""
+    found: list[Uncompared] = []
+    later, earlier = h.runs[after], h.runs[before]
+    every = asks_all(later, earlier)
+    whole = covers(later, earlier) is True
+    for s in h.suites:
+        if suites is not None and s.name not in suites:
+            continue
+        for b, a in pairs(h, before, after, mapping):
+            if s.has(a) and not s.has(b):
+                found.append(Uncompared(s, None, a, None, "new"))
+                continue
+            if s.has(b) and not s.has(a):
+                if whole:
+                    found.append(Uncompared(s, None, None, b, "gone"))
+                continue
+            if not s.has(a):
+                continue
+            for c in range(len(s.cases)):
+                now_holds, was_held = s.holds(c, a), s.holds(c, b)
+                if now_holds and not was_held:
+                    found.append(Uncompared(s, c, a, None, "new"))
+                elif was_held and not now_holds:
+                    if every:
+                        found.append(Uncompared(s, c, None, b, "gone"))
+                elif now_holds:
+                    sizes = resized(h, s, c, b, a)
+                    if sizes is not None:
+                        found.append(
+                            Uncompared(
+                                s,
+                                c,
+                                a,
+                                b,
+                                "resized",
+                                *sizes,
+                                bool(s.value(c, "calibrated", b)),
+                                bool(s.value(c, "calibrated", a)),
+                            )
+                        )
+    return found
 
 
 def rank(x: Change) -> tuple[int, float]:

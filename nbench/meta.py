@@ -21,6 +21,28 @@ def git(root, *arguments):
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def relation(root, earlier, later):
+    """How commit `earlier` stands to commit `later` in the repository at
+    root: "the same commit", "N commits before it", or "not before it"
+    (another line: its counts hold changes the later lacks, or lack its
+    own); "" when it is not known (no repository, or a commit it lacks)."""
+    if not earlier or not later:
+        return ""
+    if earlier.startswith(later) or later.startswith(earlier):
+        return "the same commit"
+    for commit in (earlier, later):
+        if not git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"):
+            return ""
+    ancestor = subprocess.run(
+        ["git", "-C", str(root), "merge-base", "--is-ancestor", earlier, later],
+        capture_output=True,
+    )
+    if ancestor.returncode != 0:
+        return "not before it"
+    count = git(root, "rev-list", "--count", f"{earlier}..{later}")
+    return f"{count} commit{'' if count == '1' else 's'} before it"
+
+
 def describe(path):
     """Hash and, where the package manager knows it, the package of a file."""
     if not path or not Path(path).is_file():

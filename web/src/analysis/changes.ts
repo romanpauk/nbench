@@ -120,17 +120,36 @@ export function between(m: Model, to: number, from: number): Moved[] {
   return all.sort(inOrder);
 }
 
+/** (iterations before, after) of a case whose iterations differ between two
+ *  entries, or that one calibrated and the other was given, where either
+ *  run kept iterations between runs; null when they ran alike or either is
+ *  not known. Its per-operation values hold what
+ *  it does once over its iterations: of other iterations they do not
+ *  compare (nbench/analysis.py resized). */
+export function resized(m: Model, s: Suite, c: number, before: number, after: number): [number, number] | null {
+  const kept = (e: number) => !!m.runs[m.entries[e].run].counts_kept;
+  if (!kept(before) && !kept(after)) return null;
+  const was = s.value(c, "iterations", before), now = s.value(c, "iterations", after);
+  if (was === null || now === null) return null;
+  // one calibrated, the other given its iterations: their stacks start apart
+  const calibrated = (e: number) => s.value(c, "calibrated", e) ?? 0;
+  return was === now && calibrated(before) === calibrated(after) ? null : [was, now];
+}
+
 /** The metrics (of `keys`, else every one shown) of a case that moved past
  *  their noise from run `from` to run `to`, variant by variant (matched as
  *  pairs does): nbench/analysis.py changes, without failures (failed has
- *  those; the page lists them apart). */
+ *  those; the page lists them apart). A case of other iterations is not
+ *  compared per operation (resized). */
 export function changes(m: Model, s: Suite, c: number, to: number, from: number, keys?: string[]): Change[] {
   const out: Change[] = [];
   const shown = keys ? s.shown.filter(k => keys.includes(k)) : s.shown;
   for (const [before, e] of matched(m, s, to, from)) {
+    const other = resized(m, s, c, before, e) !== null;
     for (const key of shown) {
       const def = s.metric(key), was = s.value(c, key, before), now = s.value(c, key, e);
       if (was === null || now === null) continue;
+      if (other && def.per_op) continue;
       if (Math.abs(now - was) <= floor(s, c, key, e, before)) continue;
       let noise = tolerance(m, s, key, to);
       if (key === s.primary) {

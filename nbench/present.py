@@ -9,7 +9,9 @@ def unit(x):
     return f" {x}" if x else ""
 
 
-def change_line(x):
+def change_line(x, noise=False):
+    """A change as a line: suite/case [variant] metric: before -> after
+    (percent); with noise, the noise it moved past at the end."""
     names = (
         x["variant"]
         if "was_variant" not in x
@@ -21,11 +23,59 @@ def change_line(x):
         )
     moved = f" ({pct(x['change'])})" if x["change"] is not None else ""
     s = scale(x["unit"], [x["was"], x["now"]])
+    past = f", past its noise of {x['noise'] * 100:.3g}%" if noise else ""
     return (
         f"  {x['verdict']:7} {x['suite']}/{x['case']} [{names}] "
         f"{x['metric']}: {s.text(x['was'])} -> {s.text(x['now'])}"
-        f"{unit(s.unit)}{moved}"
+        f"{unit(s.unit)}{moved}{past}"
     )
+
+
+def judged(answer, metrics):
+    """The changes of the metrics a gate judges, every one: a line of how
+    many, then each with the noise it moved past."""
+    s = answer["summary"]
+    named = ", ".join(metrics) if metrics else "every metric"
+    lines = [
+        f"judged ({named}): {s['worse']} worse, {s['better']} better, "
+        f"{s['changed']} other past their noise"
+    ]
+    return lines + [change_line(x, noise=True) for x in answer["items"]]
+
+
+def uncompared(items, reasons=None):
+    """The cases and suites that were not compared: a line of how many of
+    each kind, then each by name; a resized case with its iterations
+    before and now, and why it calibrated anew where reasons {(suite,
+    case, variant): why} says."""
+    if not items:
+        return []
+    counts = {k: sum(1 for x in items if x["kind"] == k) for k in KINDS}
+    lines = [
+        "not compared: " + ", ".join(f"{n} {KINDS[k]}" for k, n in counts.items() if n)
+    ]
+    for x in items:
+        variant = f" [{x['variant']}]" if x.get("variant") else ""
+        if x["case"] is None:
+            cases = x.get("cases", 0)
+            lines.append(f"  {x['kind']:7} suite {x['suite']}{variant}: {cases} cases")
+            continue
+        line = f"  {x['kind']:7} {x['suite']}/{x['case']}{variant}"
+        if x["kind"] == "resized":
+            how = {True: " calibrated", False: ""}
+            line += (
+                f": {x['was']:g} iterations{how[x.get('was_calibrated', False)]}, "
+                f"now {x['now']:g}{how[x.get('now_calibrated', False)]}"
+            )
+            why = (reasons or {}).get((x["suite"], x["case"], x.get("variant")))
+            if why:
+                line += f" ({why})"
+        lines.append(line)
+    return lines
+
+
+# what uncompared names each kind of
+KINDS = {"new": "new", "gone": "gone", "resized": "of other iterations"}
 
 
 def summary(answer):
@@ -65,7 +115,20 @@ def runs(a):
 
 
 def changes(a):
-    lines = [f"{run_name(a, a['run'])} against {run_name(a, a['against'])}", summary(a)]
+    """The changes answer as lines: the runs and how many changed, the
+    judged metrics' changes (every one) where it has them, what was not
+    compared, then the changes of every metric, the largest first."""
+    lines = [
+        f"{run_name(a, a['run'])} against {run_name(a, a['against'])}",
+        summary(a),
+    ]
+    if a.get("relation"):
+        lines.append(f"{a['against']} is of {a['relation']}")
+    if "judged" in a:
+        lines += judged(a["judged"], a["judged"]["metrics"])
+    lines += uncompared(a.get("uncompared"))
+    if "judged" in a and a["items"]:
+        lines.append("every metric, the largest first:")
     lines += [change_line(x) for x in a["items"]]
     return lines + more(a, len(a["items"])) + [a["view"]]
 

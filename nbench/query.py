@@ -235,6 +235,8 @@ class Query:
             "branch": r.branch,
             "machine": r.machine,
             "quick": r.quick,
+            # what it was asked to run; None: recorded before runs kept it
+            "selection": r.selection,
         }
 
     def table(self, *runs: int) -> dict[str, dict[str, Any]]:
@@ -356,8 +358,36 @@ class Query:
             "total": len(found),
             "offset": offset,
             "items": items,
+            "uncompared": [
+                self.uncompared(x)
+                for x in analysis.uncompared(
+                    h, after, before, [suite] if suite else None, mapping
+                )
+            ],
+            # whether either run kept iterations between runs, so that a case
+            # of other iterations is told (resized) and not compared
+            "counts_kept": a.sizing is not None or b.sizing is not None,
             "view": self.view(run=a.id, vs=b.id),
         }
+
+    def uncompared(self, x: analysis.Uncompared) -> dict[str, Any]:
+        """A case, or a whole suite, that changes did not compare: new, gone,
+        or resized (with its iterations before and after)."""
+        h, s = self.h, x.suite
+        entry = x.entry if x.entry is not None else x.before
+        item: dict[str, Any] = {
+            "kind": x.kind,
+            "suite": s.name,
+            "case": s.cases[x.case] if x.case is not None else None,
+            "variant": h.label(entry) if entry is not None else None,
+        }
+        if x.case is None and entry is not None:
+            item["cases"] = sum(1 for c in range(len(s.cases)) if s.holds(c, entry))
+        if x.kind == "resized":
+            item["was"], item["now"] = rounded(x.was), rounded(x.now)
+            item["was_calibrated"] = x.was_calibrated
+            item["now_calibrated"] = x.now_calibrated
+        return item
 
     def metric_keys(self, patterns: str | Iterable[str], *runs: int) -> set[str]:
         """The metric keys of runs' suites that patterns name; a pattern

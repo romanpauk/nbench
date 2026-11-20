@@ -49,8 +49,24 @@ export interface Run {
   href: string;
   /** the commit's page in its repository; "" or absent: none known */
   commit_url?: string;
+  /** what it was asked to run (nbench/model.py covers); null or absent:
+   *  recorded before runs kept it */
+  selection?: Selection | null;
+  /** whether its cases ran the iterations of the run it is compared with,
+   *  so that a case of other iterations is not compared per operation;
+   *  absent: packed before */
+  counts_kept?: boolean;
   variants: Record<string, VariantInfo>;
   order: string[];
+}
+
+/** What a run was asked to run: the suites (-s) and cases (-f) it was
+ *  given, quick or full, its variants. */
+export interface Selection {
+  suites: string;
+  filter: string;
+  quick: boolean;
+  variants: string[];
 }
 
 /** A variant in a run, with its dimensions. */

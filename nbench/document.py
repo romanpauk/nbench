@@ -36,6 +36,8 @@ class Recorded:
     expressions  {suite: {key: derive.Expression}}: each suite's derive
     warned       {suite: {warning: cases}}: what its programs warned of
     skipped      what did not run, and why
+    calibrated   the cases that calibrated anew though the run they took
+                 iterations from had them, and why
     meta         the run's meta"""
 
     config: Any
@@ -47,6 +49,7 @@ class Recorded:
     warned: dict[str, dict[str, set[str]]]
     skipped: list[dict[str, str]]
     meta: dict[str, Any]
+    calibrated: list[dict[str, str]] = dataclasses.field(default_factory=list)
 
 
 def document(recorded: Recorded) -> Document:
@@ -92,6 +95,7 @@ def document(recorded: Recorded) -> Document:
         "suites": suites,
         "disagreements": disagreed,
         "skipped": recorded.skipped,
+        "calibrated": recorded.calibrated,
         "warnings": warnings,
         "renamed": config.renamed,
     }

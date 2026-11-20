@@ -181,6 +181,10 @@ DEFAULTS = [
     Metric("real_time", "Real time", better="lower", section="time"),
     Metric("cpu_time", "CPU time", better="lower", section="time"),
     Metric("iterations", "Iterations", better=None, section="run"),
+    # 1 where the program calibrated the iterations (not given them): the
+    # harness's loop and the command line differ from a run of given
+    # iterations, so its counts compare with those of calibrated runs
+    Metric("calibrated", "Calibrated", better=None, section="run"),
     Metric("operations", "Operations", better=None, section="run"),
     Metric("threads", "Threads", better=None, section="run"),
     Metric("repetitions", "Repetitions", better=None, section="run"),

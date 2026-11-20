@@ -4,6 +4,17 @@ const SECTIONS = ["time", "cpu", "cache", "memory", "process", "other", "run"];
 const UNKNOWN: MetricDef = { label: "", unit: "", better: null, section: "other", noise: null, abs_tol: 0, min_events: null, per_op: false, explain: null };
 const STATISTIC = /_(noise|spread)$/;
 
+/** Whether a run asked for every case another asks for (the same suite
+ *  and case filters, or none; full if the other is; every variant of the
+ *  other's); null when either was packed without its selection
+ *  (nbench/model.py covers). */
+export function covers(earlier: Run, later: Run): boolean | null {
+  const a = earlier.selection, b = later.selection;
+  if (!a || !b) return null;
+  return (!a.suites || a.suites === b.suites) && (!a.filter || a.filter === b.filter)
+    && (!a.quick || b.quick) && b.variants.every(v => a.variants.includes(v));
+}
+
 /** Where x is in a sorted array between lo and hi, or -1. */
 function find(sorted: Int32Array, x: number, lo = 0, hi = sorted.length): number {
   const end = hi;
@@ -177,14 +188,19 @@ export class Model {
     return this.data.gaps.filter(g => g.run === run);
   }
   /** The run a run is compared with by default: the latest earlier one on
-   *  the same machine (and branch) that shares a suite, full runs before quick. */
+   *  the same machine (and branch) that shares a suite, full runs before
+   *  quick; of those, the latest whose selection covers the run's, else the
+   *  latest (nbench/model.py previous_of). */
   previous(run: number): number | null {
     const r = this.runs[run];
+    let found: number | null = null;
     for (let p = run - 1; p >= 0; p--) {
       const q = this.runs[p];
       if (q.machine !== r.machine || (r.branch && q.branch && q.branch !== r.branch) || (q.quick && !r.quick)) continue;
-      if (this.suites.some(s => this.entriesOf(s, p).length && this.entriesOf(s, run).length)) return p;
+      if (!this.suites.some(s => this.entriesOf(s, p).length && this.entriesOf(s, run).length)) continue;
+      if (covers(q, r)) return p;
+      if (found === null) found = p;
     }
-    return null;
+    return found;
   }
 }

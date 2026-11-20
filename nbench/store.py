@@ -244,7 +244,7 @@ def fill(document: Document) -> Document:
     for name, info in meta.setdefault("variants", {}).items():
         info.setdefault("base", name.split("[")[0])
         info.setdefault("cell", {})
-    for key in ("suites", "disagreements", "skipped"):
+    for key in ("suites", "disagreements", "skipped", "calibrated"):
         document.setdefault(key, [])
     document.setdefault("renamed", {})
     document["metrics"] = definitions(document.get("metrics") or {})
@@ -328,18 +328,25 @@ class Store:
 
     def listed(self, limit: int | None = None) -> list[tuple[Path | None, str]]:
         """Where each run is read from, oldest first, the last `limit`:
-        (file, name), the file None and the name a member's in an archive.
+        (file, name), the file None and the name a member's in an archive
+        (metas)."""
+        return [(path, name) for path, name, _ in self.metas(limit)]
+
+    def metas(
+        self, limit: int | None = None
+    ) -> list[tuple[Path | None, str, Document]]:
+        """Each run's (file, name, meta), oldest first, the last `limit`.
         A run's place comes from its meta alone, without the rest of it:
         when it started, then its directory's or file's name. A run there
         twice (by its id) is there once, read from the first found (a run
         directory before a run file)."""
-        # (when and name, what the run is, file, name)
-        found: list[tuple[tuple[str, str], str, Path | None, str]] = []
+        # (when and name, what the run is, file, name, meta)
+        found: list[tuple[tuple[str, str], str, Path | None, str, Document]] = []
 
         def add(meta: Document | None, path: Path | None, name: str) -> None:
             if meta is not None:
                 ident = meta.get("id") or json.dumps(meta, sort_keys=True, default=str)
-                found.append(((started(meta), name), ident, path, name))
+                found.append(((started(meta), name), ident, path, name, meta))
 
         if self.archive:
             if self.directory.is_file():
@@ -359,10 +366,15 @@ class Store:
                     path,
                     path.parent.name if run else path.name,
                 )
-        first: dict[str, tuple[tuple[str, str], str, Path | None, str]] = {}
+        first: dict[str, tuple[tuple[str, str], str, Path | None, str, Document]] = {}
         for item in found:
             first.setdefault(item[1], item)
-        ordered = [(path, name) for _, _, path, name in sorted(first.values())]
+        ordered = [
+            (path, name, meta)
+            for _, _, path, name, meta in sorted(
+                first.values(), key=lambda item: item[:2]
+            )
+        ]
         return ordered[-limit:] if limit else ordered
 
     def documents(

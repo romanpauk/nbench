@@ -33,6 +33,9 @@ from pathlib import Path
 from . import history, present, report, store
 from .config import load
 from .errors import NbenchError
+from .meta import relation
+from .model import Run as Recorded
+from .model import covers
 from .query import Query, QueryError, of_documents
 from .report import explorer
 from .runner import Run
@@ -157,6 +160,7 @@ def run_of(args, config, repetitions=None, **fixed):
         repetitions=repetitions or args.repetitions,
         limits={k: given.get(k) for k in LIMITS},
         budget=seconds(args.budget) if args.budget else None,
+        calibrate=given.get("calibrate", False),
     )
     options = {
         "specs": variant_specs(args.variant),
@@ -190,8 +194,11 @@ def fail_metrics(args, config=None):
 def baseline_of(path, name, document):
     """(directory, document) of the run a new run is compared with: the run
     of a run directory or file; of a reports directory, history or archive,
-    the run named (as queries name runs: branch:main, a commit...), else the
-    latest of the new run's machine, else the latest."""
+    the run named (as queries name runs: branch:main, a commit...), else
+    the latest of the new run's machine whose selection covers the new
+    run's (model.covers: a run of every suite and case it asks for), else
+    the latest of its machine, else the latest. `document` is the new
+    run's, or as much of it as its meta."""
     path = Path(path)
     if (path / "results.json").exists() or (
         path.is_file() and not store.is_archive(path)
@@ -208,11 +215,78 @@ def baseline_of(path, name, document):
     if name:
         index = q.run(name)
     else:
-        try:
-            index = q.run(f"machine:{document['meta'].get('machine', '')}")
-        except QueryError:
-            index = q.run("latest")
+        mine = Recorded(len(runs), None, {"meta": document["meta"]})
+        machine = [r for r in q.h.runs if r.machine == mine.machine]
+        found = next((r for r in reversed(machine) if covers(r, mine)), None) or (
+            machine[-1] if machine else None
+        )
+        index = found.index if found is not None else q.run("latest")
     return runs[index]
+
+
+def baseline_line(before, after, root):
+    """Which run a run was compared with: its id, quick or full, its
+    commit and how that commit stands to the run's (meta.relation), and
+    whether it was asked for all that the run was (model.covers)."""
+    meta, mine = before["meta"], after["meta"]
+    kind = "quick" if meta.get("quick") else "full"
+    commit = meta.get("commit", "")
+    how = relation(root, commit, mine.get("commit", "")) if root else ""
+    where = (
+        f"of {commit}{'+' if meta.get('dirty') else ''}"
+        + (f", {how} ({mine.get('commit', '')})" if how else "")
+        if commit
+        else "of no known commit"
+    )
+    said = covers(Recorded(0, None, before), Recorded(1, None, after))
+    scope = (
+        ""
+        if said
+        else ", asked for less than this run (its suites, cases or variants)"
+        if said is False
+        else ", recorded before runs kept what they were asked for"
+    )
+    return f"the baseline: run {meta.get('id', '')}, a {kind} run {where}{scope}"
+
+
+def compared(q, threshold, failing, judge, mapping=None, calibrated=(), limit=60):
+    """What changed from run 0 to run 1 of q, as lines: the changes of the
+    judged metrics first, every one, each with the noise it moved past;
+    the cases and suites not compared (new, gone, of other iterations);
+    then the `limit` largest changes of every metric (all of them when
+    every metric is judged). Returns (lines, how many judged worse, how
+    many gone)."""
+    answer = q.changes(1, 0, limit=limit, threshold=threshold, mapping=mapping)
+    lines = []
+    worse = answer["summary"]["worse"]
+    if failing or judge:
+        judged = q.changes(
+            1,
+            0,
+            metrics=failing or None,
+            limit=answer["total"] + 1,
+            threshold=threshold,
+            mapping=mapping,
+        )
+        worse = judged["summary"]["worse"]
+        lines += present.judged(judged, failing)
+    reasons = {(c["suite"], c["case"], c["variant"]): c["reason"] for c in calibrated}
+    lines += present.uncompared(answer["uncompared"], reasons)
+    if judge and not failing:
+        return lines, worse, gone_of(answer)
+    if failing:
+        total = answer["total"]
+        lines.append(
+            f"every metric, all {total} changes:"
+            if total <= limit
+            else f"every metric, the {limit} largest of {total} changes:"
+        )
+    lines += [present.change_line(x) for x in answer["items"]]
+    return lines, worse, gone_of(answer)
+
+
+def gone_of(answer):
+    return sum(1 for x in answer["uncompared"] if x["kind"] == "gone")
 
 
 def has_errors(document):
@@ -248,6 +322,11 @@ def measure_run(args):
         if not baseline.exists():
             raise NbenchError(f"no baseline {baseline}")
     run = run_of(args, config)
+    if baseline is not None:
+        # found before the run: its cases run the baseline's iterations
+        run.baseline = baseline_of(
+            baseline, args.baseline_run, {"meta": run.own_meta()}
+        )
     document = run.execute()
     document = run.write(document)
     paths = report.write(run.out, document)
@@ -256,31 +335,35 @@ def measure_run(args):
     if run.in_reports():
         print(explorer.write_directory(run.out.parent, config.name))
     failed = has_errors(document)
-    worse = False
-    if baseline is not None:
-        where, before = baseline_of(baseline, args.baseline_run, document)
+    worse = gone = 0
+    if run.baseline is not None:
+        where, before = run.baseline
         q = of_documents([(where, before), (run.out, document)])
-        answer = q.changes(1, 0, limit=60, threshold=run.threshold)
         failing = fail_metrics(args, config)
-        judged = (
-            q.changes(1, 0, metrics=failing, limit=20, threshold=run.threshold)
-            if failing
-            else answer
-        )
         meta = before["meta"]
+        summary = present.summary(q.changes(1, 0, limit=0, threshold=run.threshold))
         print(
             f"against {baseline} ({meta.get('date', '')} "
             f"{meta.get('commit', '')} {meta.get('branch', '')} "
-            f"{meta.get('machine', '')}): {present.summary(answer)}"
+            f"{meta.get('machine', '')}): {summary}"
         )
-        print("\n".join(present.change_line(x) for x in answer["items"]))
-        worse = judged["summary"]["worse"] > 0
+        print(baseline_line(before, document, config.root))
+        lines, worse, gone = compared(
+            q,
+            run.threshold,
+            failing,
+            args.fail_on == "regression",
+            calibrated=document.get("calibrated", ()),
+        )
+        print("\n".join(lines))
         if failing:
             print(
-                f"{judged['summary']['worse']} worse of "
+                f"{worse} worse of "
                 f"{', '.join(failing)}, which --fail-on regression "
                 "judges"
             )
+        if gone and args.fail_gone:
+            print(f"{gone} gone, which --fail-gone fails")
     if not (args.filter or args.quick or args.suite or args.out):
         link = Path(config.root) / config.reports / "latest"
         if link.is_symlink() or not link.exists():
@@ -289,7 +372,7 @@ def measure_run(args):
             link.symlink_to(os.path.relpath(run.out, link.parent))
     if args.fail_on == "error" and failed:
         return Measured(1, run)
-    if args.fail_on == "regression" and (failed or worse):
+    if args.fail_on == "regression" and (failed or worse or (gone and args.fail_gone)):
         return Measured(1, run)
     return Measured(0, run)
 
@@ -309,6 +392,8 @@ def measure_ab(args):
         filter=pattern,
         serial=True,
         out=Path(config.root) / config.cache / "ab" / "last",
+        # a case calibrates under each variant: ab compares times
+        keep_iterations=False,
     )
     document = run.execute()
     document = run.write(document)
@@ -458,23 +543,20 @@ def command_diff(args):
         1, 0, limit=args.limit, mapping=mapping, threshold=args.threshold
     )
     failing = fail_metrics(args)
-    judged = (
-        q.changes(
-            1,
-            0,
-            metrics=failing,
-            limit=1,
-            mapping=mapping,
-            threshold=args.threshold,
-        )
-        if failing
-        else answer
-    )
     print(present.summary(answer))
-    print("\n".join(present.change_line(x) for x in answer["items"]))
+    lines, worse, gone = compared(
+        q,
+        args.threshold,
+        failing,
+        args.fail_on == "regression",
+        mapping=mapping,
+        calibrated=after.get("calibrated", ()),
+        limit=args.limit,
+    )
+    print("\n".join(lines))
     if failing:
-        print(f"{judged['summary']['worse']} worse of {', '.join(failing)}")
-    if args.fail_on == "regression" and judged["summary"]["worse"]:
+        print(f"{worse} worse of {', '.join(failing)}")
+    if args.fail_on == "regression" and (worse or (gone and args.fail_gone)):
         return 1
     return 0
 
@@ -536,6 +618,8 @@ def command_query(args):
     }
     try:
         answer = asked[args.what]()
+        if args.what == "changes":
+            judging(q, answer, args)
     except QueryError as e:
         if args.json:
             print(json.dumps({"error": str(e)}))
@@ -546,6 +630,36 @@ def command_query(args):
     else:
         print("\n".join(present.TEXT[args.what](answer)))
     return 0
+
+
+def judging(q, answer, args):
+    """Adds to a changes answer what a gate judges of it, every change of
+    the config's fail_metrics (when the answer is not of chosen metrics
+    already), and how the earlier run's commit stands to the later's in
+    the config's repository; with the config (no --dir) only."""
+    config = load(args.config) if not args.dir else None
+    if config is None:
+        return
+    runs = answer["runs"]
+    found = relation(
+        config.root, runs[answer["against"]]["commit"], runs[answer["run"]]["commit"]
+    )
+    if found:
+        answer["relation"] = found
+    if config.fail_metrics and not args.metrics:
+        judged = q.changes(
+            answer["run"],
+            answer["against"],
+            args.suite,
+            metrics=config.fail_metrics,
+            limit=answer["total"] + 1,
+        )
+        answer["judged"] = {
+            "metrics": list(config.fail_metrics),
+            "summary": judged["summary"],
+            "total": judged["total"],
+            "items": judged["items"],
+        }
 
 
 def command_mcp(args):
@@ -676,6 +790,20 @@ def parser():
         "(error), or also when the baseline was better "
         "(regression)",
     )
+    run.add_argument(
+        "--fail-gone",
+        action="store_true",
+        help="--fail-on regression fails also when a case or suite of the "
+        "baseline is gone (this run asked for it and does not have it); "
+        "by default they are listed, not failed",
+    )
+    run.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="every case calibrates its iterations anew, rather than running "
+        "those of the run it is compared with: its counts per operation "
+        "then do not compare with that run's",
+    )
     run.set_defaults(handler=command_run)
 
     ab = sub.add_parser(
@@ -793,6 +921,11 @@ def parser():
         help="the metrics whose regression fails (default: every one)",
     )
     compare.add_argument("--fail-on", choices=["never", "regression"], default="never")
+    compare.add_argument(
+        "--fail-gone",
+        action="store_true",
+        help="--fail-on regression fails also when a case or suite of BASE is gone",
+    )
     compare.set_defaults(handler=command_diff)
 
     query = sub.add_parser(

@@ -106,6 +106,13 @@ class Run:
         self.order: list[str] = meta.get(
             "variant_order", list(meta.get("variants", {}))
         )
+        # what it was asked to run (suites, cases, variants, quick); None
+        # for a run recorded before runs kept it
+        self.selection: dict[str, Any] | None = meta.get("selection")
+        # whether its cases ran the iterations of the run it is compared
+        # with (or were sized afresh, and said so): a run recorded before
+        # runs kept them calibrated every case anew
+        self.sizing: dict[str, Any] | None = meta.get("sizing")
         self.meta: Document = meta
 
     def describe(self, href: str = "", commit_url: str = "") -> dict[str, Any]:
@@ -131,6 +138,8 @@ class Run:
             "repetitions": self.repetitions,
             "min_time": meta.get("min_time"),
             "serial": meta.get("serial", False),
+            "selection": self.selection,
+            "counts_kept": self.sizing is not None,
             "href": href,
             "variants": {
                 n: {
@@ -143,6 +152,48 @@ class Run:
             },
             "order": self.order,
         }
+
+
+def covers(earlier: Run, later: Run) -> bool | None:
+    """Whether a run asked for every case another asks for: no suites or
+    cases left out that the other takes (the same filter, or none), full
+    if the other is (a quick run takes the suites' quick cases), and every
+    variant of the other's. None when either was recorded before runs kept
+    what they were asked to run."""
+    a, b = earlier.selection, later.selection
+    if a is None or b is None:
+        return None
+    return (
+        (not a.get("suites") or a.get("suites") == b.get("suites"))
+        and (not a.get("filter") or a.get("filter") == b.get("filter"))
+        and (not a.get("quick") or bool(b.get("quick")))
+        and set(b.get("variants") or ()) <= set(a.get("variants") or ())
+    )
+
+
+def previous_of(
+    runs: list[Run], later: Run, shares: Callable[[Run], bool]
+) -> Run | None:
+    """The run a run is compared with by default, of earlier runs (oldest
+    first): the latest on the same machine (and branch) that shares a
+    suite with it (shares), full runs before quick; of those, the latest
+    whose selection covers the run's, else the latest. One rule for
+    History.previous and for the run that a new run takes its iterations
+    from (runner.py)."""
+    found = None
+    for q in reversed(runs):
+        if (
+            q.machine != later.machine
+            or (later.branch and q.branch and q.branch != later.branch)
+            or (q.quick and not later.quick)
+            or not shares(q)
+        ):
+            continue
+        if covers(q, later):
+            return q
+        if found is None:
+            found = q
+    return found
 
 
 class Entry:
@@ -498,8 +549,10 @@ class History:
                         "repetitions",
                         "min_time",
                         "serial",
+                        "selection",
                     )
                 },
+                **({"sizing": {}} if run.get("counts_kept") else {}),
                 "variant_order": [e["name"] for _, e in entries],
                 "variants": {
                     e["name"]: {
@@ -700,21 +753,17 @@ class History:
     def previous(self, run: int) -> int | None:
         """The run a run is compared with by default: the latest earlier one
         on the same machine (and branch) that shares a suite, full runs
-        before quick."""
-        r = self.runs[run]
-        for p in range(run - 1, -1, -1):
-            q = self.runs[p]
-            if (
-                q.machine != r.machine
-                or (r.branch and q.branch and q.branch != r.branch)
-                or (q.quick and not r.quick)
-            ):
-                continue
-            if any(
-                self.entries_of(s, p) and self.entries_of(s, run) for s in self.suites
-            ):
-                return p
-        return None
+        before quick, one whose selection covers the run's before one
+        whose does not (previous_of)."""
+        found = previous_of(
+            self.runs[:run],
+            self.runs[run],
+            lambda q: any(
+                self.entries_of(s, q.index) and self.entries_of(s, run)
+                for s in self.suites
+            ),
+        )
+        return None if found is None else found.index
 
     def latest(self, quick: bool = True) -> int | None:
         """The latest run (full ones only unless quick), else the latest."""

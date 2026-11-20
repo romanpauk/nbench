@@ -385,9 +385,22 @@ class Suite:
     # whether one process of its program can run every repetition of a
     # case, one after another (the protocol's --repetitions)
     repeats = False
+    # whether its programs calibrate a case's iterations, which a run may
+    # give them instead (those of the run it is compared with)
+    calibrates = False
 
     def list_cases(self, run, variant):
         raise NotImplementedError
+
+    def iterations_of(self, case, variant, run, limits):
+        """The iterations a run of a case runs: fixed ones (iterations), else
+        those the run took from the run it is compared with
+        (runner.Run.size), else None: it calibrates."""
+        if limits["iterations"]:
+            return int(limits["iterations"])
+        sized = getattr(run, "sized", None) or {}
+        found = sized.get((self.name, case.name, variant.name if variant else None))
+        return int(found) if found else None
 
     def argv(self, case, variant, run, part=0, repetitions=1):
         """The command of pass `part` of a run of a case, of `repetitions`
@@ -423,6 +436,7 @@ class Native(Suite):
     kind = "native"
     protocol = True
     repeats = True
+    calibrates = True
     default_parse = staticmethod(parsers.native)
 
     def __init__(self, name, binary, *, args=(), **options):
@@ -474,8 +488,9 @@ class Native(Suite):
         no limit, which means nothing then."""
         limits = self.limits_of(case, run.settings)
         argv = [self.program(run, variant), "--run", case.name]
-        if limits["iterations"]:
-            argv += ["--iterations", str(int(limits["iterations"]))]
+        iterations = self.iterations_of(case, variant, run, limits)
+        if iterations:
+            argv += ["--iterations", str(iterations)]
         else:
             argv += ["--min-time-ns", str(int(limits["min_time"] * 1e9))]
             argv += ["--max-wall-ns", str(int(limits["max_wall"] * 1e9))]
@@ -494,6 +509,7 @@ class GoogleBenchmark(Suite):
 
     kind = "gbench"
     protocol = True
+    calibrates = True
     default_parse = staticmethod(parsers.gbench)
 
     def __init__(self, name, binary, *, args=(), **options):
@@ -518,7 +534,9 @@ class GoogleBenchmark(Suite):
     def argv(self, case, variant, run, part=0, repetitions=1):
         limits = self.limits_of(case, run.settings)
         # Google Benchmark takes a time or a number of iterations ("100x").
-        count = limits["iterations"] or limits["min_iterations"]
+        count = (
+            self.iterations_of(case, variant, run, limits) or limits["min_iterations"]
+        )
         least = f"{int(count)}x" if count else f"{limits['min_time']:g}s"
         return self.wrap(
             [

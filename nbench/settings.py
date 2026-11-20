@@ -2,6 +2,7 @@
 suite's, and the config's defaults, which a suite's replace."""
 
 import dataclasses
+import json
 import re
 from collections.abc import Mapping
 from typing import Any, Protocol, Self
@@ -19,6 +20,9 @@ LIMITS = (
     "timeout",
     "memory",
 )
+# What calibrates a case's iterations: a run takes the iterations of a run
+# whose suite had the same (Settings.sizing)
+SIZING = ("min_time", "max_wall", "min_iterations", "stable")
 
 
 class Defaults(Protocol):
@@ -44,7 +48,9 @@ class Settings:
     quick        the suites' quick cases, the config's quick repetitions
     repetitions  the run's: the command line's, else the config's
     forced_repetitions  the command line's, which replace a suite's
-    budget       the seconds the programs' runs take in all, or None"""
+    budget       the seconds the programs' runs take in all, or None
+    calibrate    every case calibrates its iterations anew, rather than
+                 running those of the run it is compared with"""
 
     forced: Mapping[str, Any] = dataclasses.field(default_factory=dict)
     defaults: Mapping[str, Any] = dataclasses.field(default_factory=dict)
@@ -52,6 +58,7 @@ class Settings:
     repetitions: int = 1
     forced_repetitions: int | None = None
     budget: float | None = None
+    calibrate: bool = False
 
     @classmethod
     def of(
@@ -62,6 +69,7 @@ class Settings:
         repetitions: int | None = None,
         limits: Mapping[str, Any] | None = None,
         budget: float | None = None,
+        calibrate: bool = False,
     ) -> Self:
         """The settings of a run of the config; limits {LIMITS key: value},
         None (or False) for what the command line does not set."""
@@ -77,6 +85,7 @@ class Settings:
             or (config.quick_repetitions if quick else config.repetitions),
             forced_repetitions=repetitions,
             budget=budget,
+            calibrate=calibrate,
         )
 
     def pick(self, key: str, own: Any, name: str) -> Any:
@@ -91,6 +100,22 @@ class Settings:
             if spec is not None:
                 return spec
         return None
+
+    def sizing(self, suite: Any) -> str:
+        """What calibrates a suite's cases, as text: the command line's, the
+        suite's and the config's minimum time, wall time, minimum
+        iterations and stability, each as given (a minimum time of (full,
+        quick) as both, so that quick and full runs share it). A case runs
+        the iterations of an earlier run only where its suite had the
+        same."""
+        return json.dumps(
+            {
+                k: [self.forced.get(k), getattr(suite, k, None), self.defaults.get(k)]
+                for k in SIZING
+            },
+            default=str,
+            separators=(",", ":"),
+        )
 
     def repetitions_of(self, own: int | None) -> int:
         """The repetitions of a suite: the command line's, else the

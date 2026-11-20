@@ -234,9 +234,63 @@ config, each replacing the one after it:
 | `--budget 30s` | the programs' runs in all take about this long: each gets its share of the cores' time, half of it its minimum time, most of it its wall time |
 | `-r N` | N repetitions, in place of the suite's |
 | `--in-process` | the repetitions of a native case in one process, one after another, rather than a process each interleaved with the other variants' |
+| `--calibrate` | every case calibrates its iterations anew, rather than running those of the run it is compared with (below) |
 
 Python suites measure as their functions do: the budget and the limits are of
 the programs nbench runs.
+
+### Runs that compare
+
+A case's count per operation (instructions, misses, faults) holds what it
+does once (a first fill of a cache, a first frame, an index built lazily)
+over its iterations, so it is the same number only for the same
+iterations. Calibrated by time, a case's iterations follow the machine's
+speed and load (under load, tenfold between runs, and a count per
+operation by several percent with them). So a case runs the
+iterations of the run it is compared with: `--baseline`'s, else the run
+that `nbench query changes` compares it with by default (the latest of its
+machine, and branch, that covers what it asks for: below), and calibrates
+only when
+
+- that run has no iterations of it (a case new since, or one that failed
+  there, or a suite whose programs do not calibrate: commands, Python),
+- its suite's limits (`min_time`, `max_wall`, `min_iterations`, `stable`,
+  of the command line, the suite and the config, as given) changed since,
+- that run's iterations took more than its wall time now, or less than a
+  tenth of its minimum time (its code, or the host, sped up or slowed down
+  that much),
+- or `--calibrate` asks for every case anew.
+
+A case of fixed `iterations` runs those, as it always did. Quick and full
+runs share iterations (a minimum time of `(full, quick)` is one limit as
+given): a quick run after a full one runs the full one's, which a quick
+run's wall time holds. The run says how many cases ran the iterations of
+which run; its results list the cases that calibrated anew though that run
+had them, with why (`calibrated`), and a result of iterations its program
+calibrated has `calibrated: 1`.
+
+Which runs compare: per operation, two results of the same iterations, both
+given them or both calibrated. A case of other iterations, or calibrated in
+one run and given in the other (the harness's loop of given iterations
+runs two instructions an iteration more than its calibrating loop, a small
+case's count moving by up to 8% with it; and the command line differs,
+which moves where the stack starts), is not compared per operation; its
+other values (memory, a program's own counts) are, and changes lists it as
+resized. A run of an nbench before this, which calibrated every case, is
+compared as it always was, its changes saying so (`counts_kept` false).
+
+A run records what it was asked to run (`selection`: the suites of `-s`,
+the cases of `-f`, quick or full, the variants), and how its iterations
+were found (`sizing`: the run they came from, `--calibrate`, each suite's
+limits). A run's selection covers another's when it took every case the
+other asks for: no suite or case filter, or the same; full, or quick as
+the other; every variant of the other's. The run compared with by default
+is the latest of the machine (and branch) whose selection covers this
+run's, else the latest, so that a run of chosen suites is compared with the
+latest run of every suite, not with a run of other suites after it; and
+what a run lacks of another is gone only when it asked for it, else it is
+outside its selection. A run recorded before runs kept their selection is
+taken as the latest, as before, and its suites are not called gone.
 
 What a run of a program may take before nbench kills it is set the same way
 (`timeout` and `memory` in Config and Suite, a value or `{regex: value}`):
@@ -345,6 +399,19 @@ explorer.
 `nbench run --baseline latest` (or a report directory) lists what changed past
 each metric's noise since then; `--fail-on error|regression` sets the exit status
 for CI. `nbench diff A B [--pair OLD=NEW]` does the same for two reports.
+The lines, in order: how many metrics changed (`against BASELINE (...): N
+metrics changed past their noise: ...`); the baseline (`the baseline: run
+ID, a quick run of COMMIT, 3 commits before it (HEAD)`: the same commit, N
+commits before, or not before it, where the project is a git repository;
+and whether it was asked for less than this run); the changes of the
+metrics `--fail-on regression` judges, every one, each with the noise it
+moved past (`judged (instructions): 3 worse, 0 better, 0 other past their
+noise`); what was not compared, by name (`not compared: 1 new, 2 gone, 1 of
+other iterations`, then `new`, `gone` and `resized` lines, a resized case
+with its iterations before and now and why it calibrated anew); then the 60
+largest changes of every metric (all of them when every metric is judged);
+and last `N worse of KEYS, which --fail-on regression judges`. A case or
+suite gone is listed, not failed; `--fail-gone` fails it too.
 
 ### Questions
 
@@ -354,7 +421,7 @@ for CI. `nbench diff A B [--pair OLD=NEW]` does the same for two reports.
 | WHAT | answers |
 |---|---|
 | `runs` | what has been measured: each run's id, date, commit, branch, machine, tags, variants, suites |
-| `changes` | what moved past its noise from `--against` (default: the previous run on the machine) to `--run`: worse, better, or changed (no better way), and cases that newly failed |
+| `changes` | what moved past its noise from `--against` (default: the previous run on the machine, one that covers the run's selection first) to `--run`: worse, better, or changed (no better way), and cases that newly failed; what was not compared (`uncompared`: new, gone, resized); with the config, the changes of its `fail_metrics` first, every one (`judged`), and how the earlier run's commit stands to the later's (`relation`) |
 | `gaps` | where a reference is behind the best variant compared with it, with the counters where it spends more |
 | `case -s S -c C` | every metric of a case under every variant, against the reference, with repetitions and what stands out |
 | `trend -s S -c C [-m M]` | a metric of a case over the runs, each with the range of its repetitions and the noise band of the runs before; steps out of it marked |
@@ -422,7 +489,9 @@ listed. A name that matches no metric is an error, not a filter that never
 fails. `nbench query changes --metrics ...` and the agent interface's
 `metrics` filter the same way. A run in a
 detached checkout takes its branch from the CI (GitHub's and GitLab's
-variables).
+variables). Without `--baseline-run`, the baseline is the latest run of
+this machine whose selection covers the run's, else the latest of this
+machine, else the latest; its cases run the baseline's iterations.
 
 `examples/github/bench.yml` is a GitHub Actions workflow: each build of the
 kept branch (the default branch, or the repository variable `NBENCH_BRANCH`)
@@ -665,7 +734,9 @@ the explorer's packed data carries its own (`dataset.SCHEMA`, which
 field of a definition, keeps the version: readers ignore what they do not
 know, and `store.fill` gives older documents what they lack (the page takes
 added fields as optional). A change of shape or meaning raises it, with a step
-in `store.STEPS` from the version before; `tests/schemas` keeps a document of
+in `store.STEPS` from the version before (a run's `selection`, `sizing`,
+`calibrated` and a result's `calibrated` were added so: a run without them
+is read as recorded before them); `tests/schemas` keeps a document of
 every version, and each must keep loading. A run of a newer version than
 nbench reads is left out with a warning; data of another version than the page
 reads is refused, saying to write the page again with `nbench explore`.
