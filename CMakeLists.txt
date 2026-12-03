@@ -61,14 +61,36 @@ if(NBENCH_BUILD_TESTS)
 
   # A freestanding build: -ffreestanding, NBENCH_FREESTANDING, no C library
   # header, the program supplying platform.hpp's hooks. It links the C
-  # library here, which its hooks call, so the test runs it.
-  add_executable(nbench_freestanding tests/freestanding.cpp)
-  target_include_directories(nbench_freestanding PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include)
-  target_compile_features(nbench_freestanding PRIVATE cxx_std_17)
-  target_compile_definitions(nbench_freestanding PRIVATE NBENCH_FREESTANDING)
-  target_compile_options(nbench_freestanding PRIVATE ${strict} -ffreestanding)
-  target_link_options(nbench_freestanding PRIVATE -nostdlib++)
+  # library here, which its hooks call, so the test runs it. On Linux it
+  # counts with perf; nbench_freestanding_hooks, without (NBENCH_NO_PERF),
+  # counts what its hooks count.
+  foreach(name nbench_freestanding nbench_freestanding_hooks)
+    add_executable(${name} tests/freestanding.cpp)
+    target_include_directories(${name} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_features(${name} PRIVATE cxx_std_17)
+    target_compile_definitions(${name} PRIVATE NBENCH_FREESTANDING)
+    target_compile_options(${name} PRIVATE ${strict} -ffreestanding)
+    target_link_options(${name} PRIVATE -nostdlib++)
+  endforeach()
+  target_compile_definitions(nbench_freestanding_hooks PRIVATE NBENCH_NO_PERF)
+
+  # A freestanding build on Linux without the C library or hooks: static,
+  # its own start, the harness's system calls its own (x86_64 and aarch64,
+  # which tests/freestanding_linux.cpp starts on).
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
+      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$")
+    add_executable(nbench_freestanding_linux tests/freestanding_linux.cpp)
+    target_include_directories(nbench_freestanding_linux PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_features(nbench_freestanding_linux PRIVATE cxx_std_17)
+    target_compile_definitions(nbench_freestanding_linux PRIVATE
+      NBENCH_FREESTANDING)
+    target_compile_options(nbench_freestanding_linux PRIVATE ${strict}
+      -ffreestanding -fno-stack-protector)
+    target_link_options(nbench_freestanding_linux PRIVATE -nostdlib -static)
+    set(freestanding_linux ON)
+  endif()
 
   # The example without perf_event_open (NBENCH_NO_PERF, as NBENCH_PERF=OFF
   # builds it): its counters are said uncounted, by this build.
@@ -101,6 +123,22 @@ if(NBENCH_BUILD_TESTS)
   set_tests_properties(freestanding PROPERTIES
     PASS_REGULAR_EXPRESSION "\"case\":\"hash\".*\"cycles\".*\"case\":\"latency/step\""
     FAIL_REGULAR_EXPRESSION "\"error\"")
+  # its hook nbench_cycles counts cycles; there is no nbench_instret
+  add_test(NAME freestanding_hooks COMMAND nbench_freestanding_hooks --json
+    --min-time-ns 1000000)
+  set_tests_properties(freestanding_hooks PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"case\":\"hash\".*\"per_op\":{\"cycles\":[0-9]+.*\"uncounted\":{\"instructions\":\"this build has no counter for it\""
+    FAIL_REGULAR_EXPRESSION "\"error\"")
+  if(freestanding_linux)
+    # no undefined symbol but the hooks, --list and --run, perf's counters
+    # or why not, faults, memory, --cpus; then --counter, as harness_counters
+    add_test(NAME freestanding_linux COMMAND Python3::Interpreter
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py --freestanding
+      $<TARGET_FILE:nbench_freestanding_linux>)
+    add_test(NAME freestanding_linux_counters COMMAND Python3::Interpreter
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py --counters
+      $<TARGET_FILE:nbench_freestanding_linux>)
+  endif()
   # The Windows programs, when MinGW-w64's compiler is here: built by it
   # directly, in windows/ (windows/nbench_example.exe ...), with the same
   # flags and warnings, without the C++ library, its runtime linked in, and address

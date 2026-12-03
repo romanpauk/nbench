@@ -2,15 +2,31 @@
 // the CPUs the process runs on.
 //
 // Linux by default. With NBENCH_FREESTANDING (and -ffreestanding) nbench
-// includes no C library header and calls nothing of it; the program supplies
+// includes no C library header and calls nothing of it. One thread then.
+// Where the compiler targets Linux on x86_64, aarch64 or riscv64
+// (NBENCH_RAW_SYSCALLS) it makes the system calls itself, by their
+// instruction, and includes the kernel's headers only (<asm/unistd.h>,
+// <linux/perf_event.h>, <linux/errno.h>): it counts with perf_event_open as
+// a hosted build does, --counter's events too, reads the clock
+// (clock_gettime), writes (write, to 1 and 2), and has the thread's CPU time
+// and minor faults (clock_gettime, getrusage), resident memory
+// (/proc/self/status), --cpus (sched_setaffinity), sleep and yield, but no
+// threads (clone would need a stack and TLS of the program's own). The
+// program may supply
 //   extern "C" uint64_t nbench_now_ns(void);
 //   extern "C" long nbench_write(const void *data, unsigned long size);
-// and may supply nbench_cycles() and nbench_instret() (counted as cycles and
-// instructions); there are no threads, perf events or /proc then. As of any
-// freestanding program, GCC and Clang expect memcpy, memmove, memset and
-// memcmp (they zero the harness's tables with memset), and the start code
-// constructs the static objects (the cases) before main, which NBENCH_MAIN
-// gives C linkage. tests/freestanding.cpp is such a program.
+// which are used where it does (nbench_write then takes errors too). Else,
+// on bare metal, other systems or architectures, or with NBENCH_NO_SYSCALLS
+// (bare metal built by a compiler that targets Linux), it must supply
+// those, and may supply nbench_cycles() and nbench_instret() (counted as
+// cycles and instructions); there are no threads, perf events, CPU time,
+// faults, memory or --cpus then. The hooks count only where perf does not:
+// there, and with NBENCH_NO_PERF. As of any freestanding program, GCC and
+// Clang expect memcpy, memmove, memset and memcmp (they zero the harness's
+// tables with memset), and the start code constructs the static objects
+// (the cases) before main, which NBENCH_MAIN gives C linkage.
+// tests/freestanding.cpp is such a program, with the hooks;
+// tests/freestanding_linux.cpp one without, nor the C library.
 //
 // Windows (_WIN32: MinGW-w64's GCC or Clang) by Win32 alone, not winpthreads
 // nor the C++ library, so either thread model of MinGW serves, and without
@@ -37,7 +53,39 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(NBENCH_FREESTANDING)
+// NBENCH_RAW_SYSCALLS: Linux on x86_64 (not x32), aarch64 or riscv64, whose
+// system calls platform::system_call makes by the instruction itself, with
+// the numbers of <asm/unistd.h>, the kernel's header; not with
+// NBENCH_NO_SYSCALLS, which a freestanding build for bare metal by a
+// compiler that targets Linux defines.
+#if defined(__linux__) && !defined(NBENCH_NO_SYSCALLS) &&                   \
+    ((defined(__x86_64__) && !defined(__ILP32__)) || defined(__aarch64__) ||  \
+     (defined(__riscv) && __riscv_xlen == 64))
+#if defined(__has_include)
+#if __has_include(<asm/unistd.h>)
+#define NBENCH_RAW_SYSCALLS 1
+#endif
+#else
+#define NBENCH_RAW_SYSCALLS 1
+#endif
+#endif
+#if defined(NBENCH_RAW_SYSCALLS)
+#include <asm/unistd.h>
+#endif
+// NBENCH_FREESTANDING_LINUX: freestanding, and those system calls in place of
+// the C library's.
+#if defined(NBENCH_FREESTANDING) && defined(NBENCH_RAW_SYSCALLS)
+#define NBENCH_FREESTANDING_LINUX 1
+#endif
+
+#if defined(NBENCH_FREESTANDING_LINUX)
+// The program's, where it has them; else the system calls.
+extern "C" uint64_t nbench_now_ns(void) __attribute__((weak));
+extern "C" long nbench_write(const void *data, unsigned long size)
+    __attribute__((weak));
+extern "C" uint64_t nbench_cycles(void) __attribute__((weak));
+extern "C" uint64_t nbench_instret(void) __attribute__((weak));
+#elif defined(NBENCH_FREESTANDING)
 extern "C" uint64_t nbench_now_ns(void);
 extern "C" long nbench_write(const void *data, unsigned long size);
 extern "C" uint64_t nbench_cycles(void) __attribute__((weak));
@@ -159,7 +207,132 @@ inline bool parse(const char *text, uint64_t &value) {
   return true;
 }
 
-#if defined(NBENCH_FREESTANDING)
+#if defined(NBENCH_RAW_SYSCALLS)
+// A system call by its instruction alone, no C library: its number and
+// arguments, of up to three or of up to six (the form of three loads no
+// more registers than it is given), pointers as longs. The kernel's
+// result: -errno where it failed (-4095 to -1).
+inline long system_call(long number, long a = 0, long b = 0, long c = 0) {
+#if defined(__x86_64__)
+  long result;
+  asm volatile("syscall"
+               : "=a"(result)
+               : "0"(number), "D"(a), "S"(b), "d"(c)
+               : "rcx", "r11", "memory");
+  return result;
+#elif defined(__aarch64__)
+  register long x8 asm("x8") = number;
+  register long x0 asm("x0") = a;
+  register long x1 asm("x1") = b;
+  register long x2 asm("x2") = c;
+  asm volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
+  return x0;
+#else
+  register long a7 asm("a7") = number;
+  register long a0 asm("a0") = a;
+  register long a1 asm("a1") = b;
+  register long a2 asm("a2") = c;
+  asm volatile("ecall" : "+r"(a0) : "r"(a7), "r"(a1), "r"(a2) : "memory");
+  return a0;
+#endif
+}
+inline long system_call(long number, long a, long b, long c, long d, long e = 0,
+                        long f = 0) {
+#if defined(__x86_64__)
+  register long r10 asm("r10") = d;
+  register long r8 asm("r8") = e;
+  register long r9 asm("r9") = f;
+  long result;
+  asm volatile("syscall"
+               : "=a"(result)
+               : "0"(number), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9)
+               : "rcx", "r11", "memory");
+  return result;
+#elif defined(__aarch64__)
+  register long x8 asm("x8") = number;
+  register long x0 asm("x0") = a;
+  register long x1 asm("x1") = b;
+  register long x2 asm("x2") = c;
+  register long x3 asm("x3") = d;
+  register long x4 asm("x4") = e;
+  register long x5 asm("x5") = f;
+  asm volatile("svc 0"
+               : "+r"(x0)
+               : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
+               : "memory");
+  return x0;
+#else
+  register long a7 asm("a7") = number;
+  register long a0 asm("a0") = a;
+  register long a1 asm("a1") = b;
+  register long a2 asm("a2") = c;
+  register long a3 asm("a3") = d;
+  register long a4 asm("a4") = e;
+  register long a5 asm("a5") = f;
+  asm volatile("ecall"
+               : "+r"(a0)
+               : "r"(a7), "r"(a1), "r"(a2), "r"(a3), "r"(a4), "r"(a5)
+               : "memory");
+  return a0;
+#endif
+}
+inline long address(const void *pointer) {
+  return reinterpret_cast<long>(pointer);
+}
+#endif
+
+#if defined(NBENCH_FREESTANDING_LINUX)
+// The kernel's numbers (linux/time.h, linux/resource.h, asm-generic/fcntl.h
+// of these architectures), its headers not included: their structs would
+// clash with those of a C library the program includes. A timespec and a
+// timeval are two longs, a rusage two timevals and fourteen longs.
+namespace sys {
+constexpr long clock_monotonic = 1, clock_thread_cputime = 3;
+constexpr long rusage_thread = 1, minor_faults_at = 8;
+constexpr long at_fdcwd = -100, read_only = 0, close_on_exec = 02000000;
+// The clock's nanoseconds; -1 where it has none.
+inline int64_t clock(long which) {
+  long time[2] = {0, 0};
+  if (system_call(__NR_clock_gettime, which, address(time)) != 0) {
+    return -1;
+  }
+  return static_cast<int64_t>(time[0]) * 1000000000 +
+         static_cast<int64_t>(time[1]);
+}
+} // namespace sys
+
+// clock_gettime by its system call where the program has no nbench_now_ns:
+// slower than the C library's, which reads the vDSO's clock without one, so
+// that a case's time takes in the reads at its start and end, and each pause
+// (State::restart), some 100 ns each; the counters, in user mode, count
+// fewer instructions of them.
+inline uint64_t now_ns() {
+  if (nbench_now_ns) {
+    return nbench_now_ns();
+  }
+  return static_cast<uint64_t>(sys::clock(sys::clock_monotonic));
+}
+// To 1 (output) or 2 (error), or the program's nbench_write, which takes
+// both.
+inline void write_fd(int fd, const char *data, size_t size) {
+  while (size > 0) {
+    const long done = nbench_write ? nbench_write(data, size)
+                                   : system_call(__NR_write, fd, address(data),
+                                                 static_cast<long>(size));
+    if (done <= 0) {
+      return;
+    }
+    data += done;
+    size -= static_cast<size_t>(done);
+  }
+}
+inline void write_all(const char *data, size_t size) {
+  write_fd(1, data, size);
+}
+inline void write_error(const char *data, size_t size) {
+  write_fd(2, data, size);
+}
+#elif defined(NBENCH_FREESTANDING)
 inline uint64_t now_ns() { return nbench_now_ns(); }
 inline void write_all(const char *data, size_t size) {
   while (size > 0) {
@@ -249,16 +422,26 @@ inline uint64_t ticks() {
 #endif
 }
 
-#if !defined(NBENCH_FREESTANDING) && !defined(NBENCH_WINDOWS)
+#if defined(NBENCH_FREESTANDING_LINUX) ||                                     \
+    (!defined(NBENCH_FREESTANDING) && !defined(NBENCH_WINDOWS))
 // Up to size - 1 bytes of a file, terminated; the length read, or -1.
 inline int64_t read_file(const char *path, char *buffer, size_t size) {
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
+#if defined(NBENCH_FREESTANDING_LINUX)
+  const long fd = system_call(__NR_openat, sys::at_fdcwd, address(path),
+                              sys::read_only | sys::close_on_exec);
+  auto read = [](long from, char *into, size_t most) {
+    return system_call(__NR_read, from, address(into), static_cast<long>(most));
+  };
+  auto close = [](long f) { system_call(__NR_close, f); };
+#else
+  const int fd = open(path, O_RDONLY | O_CLOEXEC);
+#endif
   if (fd < 0) {
     return -1;
   }
   size_t total = 0;
   while (total + 1 < size) {
-    ssize_t got = read(fd, buffer + total, size - 1 - total);
+    const auto got = read(fd, buffer + total, size - 1 - total);
     if (got <= 0) {
       break;
     }
@@ -307,7 +490,14 @@ inline bool memory(win::MemoryCounters &counters) {
 
 // Resident memory of the process now, in KiB; 0 where unknown.
 inline uint64_t rss_kb() {
-#if defined(NBENCH_FREESTANDING)
+#if defined(NBENCH_FREESTANDING_LINUX)
+  // in KiB as it is, where statm's pages need the page size
+  char text[4096];
+  if (read_file("/proc/self/status", text, sizeof text) <= 0) {
+    return 0;
+  }
+  return number_after(text, "VmRSS:");
+#elif defined(NBENCH_FREESTANDING)
   return 0;
 #elif defined(NBENCH_WINDOWS)
   win::MemoryCounters counters;
@@ -336,7 +526,7 @@ inline uint64_t rss_kb() {
 // set), in KiB. Unlike ru_maxrss it starts afresh at exec, so it leaves out
 // the process that started this one.
 inline uint64_t peak_rss_kb() {
-#if defined(NBENCH_FREESTANDING)
+#if defined(NBENCH_FREESTANDING) && !defined(NBENCH_FREESTANDING_LINUX)
   return 0;
 #elif defined(NBENCH_WINDOWS)
   win::MemoryCounters counters;
@@ -353,7 +543,13 @@ inline uint64_t peak_rss_kb() {
 // Minor faults of the calling thread so far; -1 where unknown (Windows
 // counts a process's faults, not a thread's, and hard ones among them).
 inline int64_t minor_faults() {
-#if defined(NBENCH_FREESTANDING) || defined(NBENCH_WINDOWS) ||               \
+#if defined(NBENCH_FREESTANDING_LINUX)
+  long usage[18] = {};
+  if (system_call(__NR_getrusage, sys::rusage_thread, address(usage)) != 0) {
+    return -1;
+  }
+  return static_cast<int64_t>(usage[sys::minor_faults_at]);
+#elif defined(NBENCH_FREESTANDING) || defined(NBENCH_WINDOWS) ||             \
     !defined(RUSAGE_THREAD)
   return -1;
 #else
@@ -378,7 +574,9 @@ inline uint64_t thread_cycles() {
 // CPU time of the calling thread so far, in nanoseconds; -1 where unknown.
 // Beside wall time it tells a run the host took the CPU from.
 inline int64_t thread_cpu_ns() {
-#if defined(NBENCH_FREESTANDING)
+#if defined(NBENCH_FREESTANDING_LINUX)
+  return sys::clock(sys::clock_thread_cputime);
+#elif defined(NBENCH_FREESTANDING)
   return -1;
 #elif defined(NBENCH_WINDOWS)
   // The time-stamp counter ticks it ran (thread_cycles) at the counter's
@@ -421,7 +619,9 @@ inline void pause_briefly() {
 }
 
 inline void yield() {
-#if defined(NBENCH_WINDOWS)
+#if defined(NBENCH_FREESTANDING_LINUX)
+  system_call(__NR_sched_yield);
+#elif defined(NBENCH_WINDOWS)
   win::SwitchToThread();
 #elif !defined(NBENCH_FREESTANDING)
   sched_yield();
@@ -429,7 +629,11 @@ inline void yield() {
 }
 
 inline void sleep_ms(unsigned ms) {
-#if defined(NBENCH_FREESTANDING)
+#if defined(NBENCH_FREESTANDING_LINUX)
+  long time[2] = {static_cast<long>(ms / 1000),
+                  static_cast<long>(ms % 1000) * 1000000L};
+  system_call(__NR_nanosleep, address(time), 0);
+#elif defined(NBENCH_FREESTANDING)
   const uint64_t end = now_ns() + uint64_t{ms} * 1000000u;
   while (now_ns() < end) {
   }
@@ -517,7 +721,26 @@ template <class Take> inline bool each_cpu(const char *list, Take take) {
 // Runs the process, its threads and those it starts, on the CPUs of a list
 // (each_cpu) only. nullptr when it does, else why not.
 inline const char *pin(const char *list) {
-#if defined(NBENCH_FREESTANDING)
+#if defined(NBENCH_FREESTANDING_LINUX)
+  // a mask of 1024 CPUs, as a cpu_set_t; the calling thread's, as below
+  unsigned long set[1024 / (8 * sizeof(unsigned long))] = {};
+  constexpr uint64_t bits = 8 * sizeof(unsigned long);
+  if (!each_cpu(list, [&set](uint64_t cpu) {
+        if (cpu >= sizeof set * 8) {
+          return false;
+        }
+        set[cpu / bits] |= 1ul << (cpu % bits);
+        return true;
+      })) {
+    return "past the CPUs a cpu_set_t holds";
+  }
+  if (system_call(__NR_sched_setaffinity, 0, static_cast<long>(sizeof set),
+                  address(set)) != 0) {
+    return "the system refused them (none of them is a CPU this process "
+           "may run on?)";
+  }
+  return nullptr;
+#elif defined(NBENCH_FREESTANDING)
   (void)list;
   return "a freestanding build runs where it is put";
 #elif defined(NBENCH_WINDOWS)

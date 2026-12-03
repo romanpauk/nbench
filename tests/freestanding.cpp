@@ -3,7 +3,10 @@
 // names. Here they call the C library's clock_gettime and write, declared
 // rather than included, and the C library gives memset and the start, so
 // that the program runs where the tests run; a target without an operating
-// system has its own. nbench_instret is left out: a weak hook may be.
+// system has its own. nbench_instret is left out: a weak hook may be. On
+// Linux the harness counts with perf, by its own system calls, and
+// nbench_cycles counts only without it (NBENCH_NO_PERF, as
+// nbench_freestanding_hooks is built).
 #include <nbench/bench.hpp>
 
 #include <stdint.h>

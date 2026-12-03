@@ -22,19 +22,28 @@
 
 // NBENCH_NO_PERF: no perf_event_open, so no counters on Linux (the build
 // says why: "this build has no counter for it"); also where the system has
-// no <linux/perf_event.h>.
+// no <linux/perf_event.h>. NBENCH_PERF: Linux, perf_event_open, hosted or
+// freestanding with system calls of its own (NBENCH_RAW_SYSCALLS), which
+// makes those of perf by them and includes the kernel's headers alone; a
+// hosted build makes them by them too where it can, else by the C library.
 #if defined(__has_include)
 #if !__has_include(<linux/perf_event.h>) && !defined(NBENCH_NO_PERF)
 #define NBENCH_NO_PERF 1
 #endif
 #endif
-#if !defined(NBENCH_FREESTANDING) && !defined(NBENCH_NO_PERF) &&             \
-    defined(__linux__)
-#include <errno.h>
+#if defined(__linux__) && !defined(NBENCH_NO_PERF) &&                        \
+    (!defined(NBENCH_FREESTANDING) || defined(NBENCH_RAW_SYSCALLS))
 #include <linux/perf_event.h>
+#if defined(NBENCH_FREESTANDING)
+#include <linux/errno.h>
+#else
+#include <errno.h>
 #include <string.h>
+#if !defined(NBENCH_RAW_SYSCALLS)
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
+#endif
+#endif
 #define NBENCH_PERF 1
 #endif
 
@@ -84,10 +93,11 @@ struct Counts {
 // closes an event with its descriptor. Counters(false) counts nothing.
 //
 // On Windows it counts cycles only, as the time-stamp counter ticks the
-// thread ran (QueryThreadCycleTime: kernel mode too); freestanding, what
-// the program's hooks count. Both count by name, a counter's events aside:
-// the counter named cycles, and freestanding the one named instructions;
-// no other.
+// thread ran (QueryThreadCycleTime: kernel mode too); freestanding, perf's
+// events where it has perf (NBENCH_PERF: Linux, by system calls of its own),
+// else what the program's hooks count. Windows and the hooks count by name,
+// a counter's events aside: the counter named cycles, and the hooks the one
+// named instructions; no other.
 class Counters {
 public:
   // The most events, and counters.
@@ -137,7 +147,9 @@ public:
     configured() = t;
     return nullptr;
   }
-  // Counts::error in words: the C library's for an errno.
+  // Counts::error in words: the C library's for an errno; freestanding,
+  // the same words for the errors perf_event_open and read give, else
+  // "error N" (in a buffer of its own, the last such).
   static const char *why(int error) {
     switch (error) {
     case 0:
@@ -153,8 +165,10 @@ public:
     case off:
       return "counting is off";
     default:
-#if defined(NBENCH_PERF)
+#if defined(NBENCH_PERF) && !defined(NBENCH_FREESTANDING)
       return strerror(error);
+#elif defined(NBENCH_PERF)
+      return words(error);
 #else
       return "error";
 #endif
@@ -480,6 +494,60 @@ private:
     return nullptr;
   }
 
+#if defined(NBENCH_PERF) && defined(NBENCH_FREESTANDING)
+  // glibc's strerror of the errors perf_event_open, ioctl and read give
+  // (ENOSYS: a kernel without perf events, or an emulator's).
+  static const char *words(int error) {
+    switch (error) {
+    case EPERM:
+      return "Operation not permitted";
+    case ENOENT:
+      return "No such file or directory";
+    case EIO:
+      return "Input/output error";
+    case E2BIG:
+      return "Argument list too long";
+    case EBADF:
+      return "Bad file descriptor";
+    case EACCES:
+      return "Permission denied";
+    case EBUSY:
+      return "Device or resource busy";
+    case ENODEV:
+      return "No such device";
+    case EINVAL:
+      return "Invalid argument";
+    case EMFILE:
+      return "Too many open files";
+    case ENOSPC:
+      return "No space left on device";
+    case ENOSYS:
+      return "Function not implemented";
+    case EOPNOTSUPP:
+      return "Operation not supported";
+    default:
+      break;
+    }
+    static char text[] = "error -2147483648";
+    char *at = text + 6;
+    uint64_t value = static_cast<uint64_t>(error < 0 ? -int64_t{error} : error);
+    if (error < 0) {
+      *at++ = '-';
+    }
+    char digits[10];
+    int n = 0;
+    do {
+      digits[n++] = static_cast<char>('0' + value % 10);
+      value /= 10;
+    } while (value != 0);
+    while (n > 0) {
+      *at++ = digits[--n];
+    }
+    *at = '\0';
+    return text;
+  }
+#endif
+
 #if defined(NBENCH_PERF)
   static_assert(PERF_TYPE_HARDWARE == 0 && PERF_TYPE_HW_CACHE == 3 &&
                     PERF_COUNT_HW_INSTRUCTIONS == 1 &&
@@ -493,7 +561,7 @@ private:
                 "the defaults' numbers are perf's");
 
   // Event k into the group whose leader is `leader` (-1: a group of its
-  // own, enabled later); its descriptor, or -1 with errno.
+  // own, enabled later); its descriptor, or -errno.
   static int open_event(int k, int leader) {
     const Event &event = table().event[k];
     perf_event_attr attr{};
@@ -516,9 +584,31 @@ private:
     }
     attr.read_format = PERF_FORMAT_GROUP | PERF_FORMAT_TOTAL_TIME_ENABLED |
                        PERF_FORMAT_TOTAL_TIME_RUNNING;
+#if defined(NBENCH_RAW_SYSCALLS)
+    return static_cast<int>(
+        platform::system_call(__NR_perf_event_open, platform::address(&attr), 0,
+                              -1, leader, PERF_FLAG_FD_CLOEXEC));
+#else
     errno = 0;
-    return static_cast<int>(syscall(SYS_perf_event_open, &attr, 0, -1, leader,
-                                    PERF_FLAG_FD_CLOEXEC));
+    const int f = static_cast<int>(syscall(SYS_perf_event_open, &attr, 0, -1,
+                                           leader, PERF_FLAG_FD_CLOEXEC));
+    return f >= 0 ? f : -(errno != 0 ? errno : EINVAL);
+#endif
+  }
+  static void enable(int f) {
+#if defined(NBENCH_RAW_SYSCALLS)
+    platform::system_call(__NR_ioctl, f, PERF_EVENT_IOC_ENABLE,
+                          PERF_IOC_FLAG_GROUP);
+#else
+    ioctl(f, PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP);
+#endif
+  }
+  static void close_event(int f) {
+#if defined(NBENCH_RAW_SYSCALLS)
+    platform::system_call(__NR_close, f);
+#else
+    close(f);
+#endif
   }
 
   // The events in one group, as many as it holds and the core schedules,
@@ -539,7 +629,7 @@ private:
         // alone: an event the group does not take, or the first
         fd[k] = open_event(k, -1);
         if (fd[k] < 0) {
-          error[k] = errno != 0 ? errno : EINVAL;
+          error[k] = -fd[k];
           continue;
         }
         group[k] = groups;
@@ -549,7 +639,7 @@ private:
       }
       bool fits = true;
       for (int g = 0; g < groups && fits; ++g) {
-        ioctl(fd[leader[g]], PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP);
+        enable(fd[leader[g]]);
         // enabled first, the group has the core's counters to itself
         fits = g != 0 || members[0] == 1 || scheduled();
       }
@@ -569,7 +659,7 @@ private:
   void close_events() {
     for (int &f : fd) {
       if (f >= 0) {
-        close(f);
+        close_event(f);
       }
       f = -1;
     }
@@ -589,20 +679,9 @@ private:
   // and the C library's read (a cancellation point) or syscall runs tens of
   // instructions more. The bytes read, or -errno.
   static long read_events(int f, void *into, size_t size) {
-#if defined(__x86_64__)
-    long result;
-    asm volatile("syscall"
-                 : "=a"(result)
-                 : "0"(long{SYS_read}), "D"(long{f}), "S"(into), "d"(size)
-                 : "rcx", "r11", "memory");
-    return result;
-#elif defined(__aarch64__)
-    register long x8 asm("x8") = SYS_read;
-    register long x0 asm("x0") = f;
-    register void *x1 asm("x1") = into;
-    register size_t x2 asm("x2") = size;
-    asm volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
-    return x0;
+#if defined(NBENCH_RAW_SYSCALLS)
+    return platform::system_call(__NR_read, f, platform::address(into),
+                                 static_cast<long>(size));
 #else
     const ssize_t done = read(f, into, size);
     return done < 0 ? -static_cast<long>(errno) : static_cast<long>(done);

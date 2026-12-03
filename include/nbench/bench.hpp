@@ -58,8 +58,9 @@
 //                       a-z, 0-9 and _, 63 at most, and not a key the
 //                       harness reports itself; 16 events at most; not
 //                       with --no-counters. On Windows and freestanding
-//                       EVENT means nothing: the counter named cycles is
-//                       counted as the default (Windows: below), and
+//                       without perf (but on Linux by system calls of its
+//                       own) EVENT means nothing: the counter named cycles
+//                       is counted as the default (Windows: below), and
 //                       freestanding instructions too; no other
 //   --cpus LIST         the process runs on these CPUs only (N or N-M, by
 //                       commas: 0-3,8), pinned before any case runs; on
@@ -107,12 +108,12 @@
 //       the case's own (State::counter). uncounted, when a counter was not
 //       counted (but not of --no-counters): why, of the first thread that did
 //       not count it (the C library's words for the errno of opening it,
-//       that it never had a hardware counter, or that the platform does not
-//       count it; of a counter of several events, of the first not
-//       counted), once. scaled, when a counter had a hardware counter only
-//       part of the time (the kernel multiplexed it): that share of the
-//       time, of the thread and event that had least, its count scaled from
-//       it.
+//       which a freestanding build has of its own, that it never had a
+//       hardware counter, or that the platform does not count it; of a
+//       counter of several events, of the first not counted), once.
+//       scaled, when a counter had a hardware counter only part of the time
+//       (the kernel multiplexed it): that share of the time, of the thread
+//       and event that had least, its count scaled from it.
 //   {"case": NAME/SUB, "parent": NAME, "repetition": K, "values": {KEY: X}}
 //       the values of a sub-case (State::counter(sub, ...)), a case of its
 //       own, right after its case's result; repetition as there

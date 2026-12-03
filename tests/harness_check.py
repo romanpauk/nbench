@@ -24,9 +24,18 @@ the counters are said uncounted, why: their values are checked only where
 counted.
 
 harness_check.py --counters PROTOCOL
+
+A freestanding build on Linux, static and without the C library or hooks
+(tests/freestanding_linux.cpp): no undefined symbol but the hooks it may
+leave out, --list and --run, the default counters counted by perf or
+uncounted with the kernel's error (not for want of perf), the thread's
+faults and CPU time, resident memory, and --cpus pinned or refused.
+
+harness_check.py --freestanding PROGRAM
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -303,6 +312,66 @@ def counters(program):
     return 1 if failures else 0
 
 
+# What a freestanding program on Linux may leave undefined: the hooks, weak.
+HOOKS = re.compile(r"w nbench_(now_ns|write|cycles|instret)")
+
+
+def freestanding(program):
+    failures = []
+
+    def check(condition, text):
+        if not condition:
+            failures.append(text)
+
+    out = subprocess.run(
+        ["nm", "--undefined-only", program], capture_output=True, text=True, check=True
+    ).stdout
+    for line in out.splitlines():
+        check(HOOKS.fullmatch(line.strip()), f"undefined: {line.strip()}")
+    failures += protocol([program], "counters/alone")
+    _, result, per_op, uncounted = counted(program, "counters/alone")
+    check(
+        sorted([*per_op, *uncounted]) == sorted(DEFAULTS),
+        f"counters {list(per_op)}, uncounted {uncounted}, not {DEFAULTS}",
+    )
+    check(
+        all(
+            why and why != "this build has no counter for it"
+            for why in uncounted.values()
+        ),
+        f"uncounted without the kernel's why: {uncounted}",
+    )
+    if "instructions" in per_op:
+        check(
+            1 < per_op["instructions"] < 100,
+            f"instructions per operation {per_op['instructions']}",
+        )
+    else:
+        print("counters: the host counts none: their values are not checked")
+    _, result, _, _ = counted(program, "touch", "--iterations", "64")
+    check(result["per_op"].get("minor_faults", 0) >= 1, f"touch: {result}")
+    check(result["per_op"].get("cpu_ns", 0) > 0, f"touch: {result}")
+    check(
+        result["values"].get("peak_rss_kb", 0) >= result["values"].get("rss_kb", 0) > 0,
+        f"touch: {result}",
+    )
+    cpu = min(os.sched_getaffinity(0))
+    _, result, _, _ = counted(program, "counters/names", "--cpus", str(cpu))
+    refused = subprocess.run(
+        [program, "--run", "counters/names", "--cpus", "1023"],
+        capture_output=True,
+        text=True,
+    )
+    check(
+        refused.returncode == 1 and "cannot run on CPUs 1023" in refused.stderr,
+        f"--cpus 1023: exit {refused.returncode}: {refused.stderr}",
+    )
+    for failure in failures:
+        print(failure)
+    print(f"{len(failures)} failures")
+    return 1 if failures else 0
+
+
 def allocations(command, shim):
     run = subprocess.run(
         command,
@@ -321,6 +390,8 @@ def main():
         return windows(*sys.argv[2:5])
     if sys.argv[1] == "--counters":
         return counters(sys.argv[2])
+    if sys.argv[1] == "--freestanding":
+        return freestanding(sys.argv[2])
     bench, empty, shim, case = sys.argv[1:5]
     failures = banned(undefined(bench))
     floor, _ = allocations([empty], shim)

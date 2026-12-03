@@ -664,12 +664,25 @@ events on Linux and says so of each (`NBENCH_NO_PERF` without CMake).
   reports the sub-case `latency/malloc` with `p50_ns` … `max_ns`.
 - `nbench/counters.hpp` alone (`Counters`, and `Line` for JSON lines) serves a
   program that measures its own operations without the harness.
-- `NBENCH_FREESTANDING` (with `-ffreestanding`): no C library; the program
-  supplies `nbench_now_ns` and `nbench_write`, and may supply `nbench_cycles`
-  and `nbench_instret`, and `memset` and the like, as any freestanding program
-  of GCC or Clang does (the headers are for those two). One thread.
-  `tests/freestanding.cpp` is one, which the `freestanding` test builds and
-  runs.
+- `NBENCH_FREESTANDING` (with `-ffreestanding`): no C library, one thread.
+  The program supplies `memset` and the like, as any freestanding program of
+  GCC or Clang does (the headers are for those two), and its start. On Linux
+  (x86_64, aarch64, riscv64) the harness makes its system calls itself and
+  includes the kernel's headers alone: it counts with `perf_event_open`,
+  `--counter` too, as a hosted build, and has the clock, output (stdout and
+  stderr), `cpu_ns`, `minor_faults`, resident memory and `--cpus`, and needs
+  no hooks; `nbench_now_ns` and `nbench_write`, where the program has them,
+  serve in place of the clock's and write's system calls (the clock's is
+  slower than the C library's vDSO). On bare metal (or with
+  `NBENCH_NO_SYSCALLS`, bare metal built by a compiler that targets Linux)
+  the program supplies `nbench_now_ns` and `nbench_write`, and may supply
+  `nbench_cycles` and `nbench_instret`, which count `cycles` and
+  `instructions` wherever perf does not (also with `NBENCH_NO_PERF`); there
+  is no `cpu_ns`, `minor_faults`, memory or `--cpus` then.
+  `tests/freestanding.cpp` is one with the hooks, which the `freestanding`
+  tests build with and without perf and run; `tests/freestanding_linux.cpp`
+  one with neither the C library nor hooks, its own `_start`, linked
+  `-nostdlib -static`.
 - Windows, with MinGW-w64's GCC or Clang (not MSVC): Win32 alone, without
   winpthreads or the C++ library, and without `<windows.h>`, which a program
   may include before or after the harness. It gives time
@@ -728,7 +741,11 @@ python3 -m unittest discover -s tests
 `harness` builds the example with `-fno-exceptions -fno-rtti -nostdlib++` and
 strict warnings, checks its undefined symbols and counts its allocations;
 `freestanding` builds a program with `-ffreestanding -DNBENCH_FREESTANDING`
-and runs it; where `x86_64-w64-mingw32-g++` is found, the build makes the
+and runs it, `freestanding_hooks` without perf, counting by its hooks;
+`freestanding_linux` checks the one without the C library (x86_64 and
+aarch64 Linux): no undefined symbol, perf's counters, faults, memory and
+`--cpus`, and `freestanding_linux_counters` its `--counter` as
+`harness_counters` does; where `x86_64-w64-mingw32-g++` is found, the build makes the
 example and `tests/protocol.cpp` for Windows too (`build/windows/*.exe`, the
 example also after `<windows.h>`), and `harness_windows` checks the example's
 undefined symbols and the DLLs it imports, and runs it where the host runs
