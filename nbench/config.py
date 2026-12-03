@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .counters import DEFAULT
 from .errors import NbenchError
 from .metrics import Metrics
 
@@ -22,6 +23,9 @@ class Config:
     name              the report's title
     suites            Native, GoogleBenchmark, Command, Programs, Python
     metrics           Metric definitions, before the defaults
+    counters          Counters: the hardware counters of every suite that
+                      gives none of its own (default: each suite's
+                      source's own); None counts none
     variant           variant(name, value) -> Variant for -v NAME=VALUE
     default_variants  default_variants(run) -> [Variant or (name, value)]
                       when no -v is given
@@ -74,6 +78,7 @@ class Config:
         subst=None,
         fixtures=None,
         derive=(),
+        counters=DEFAULT,
         reports="build/nbench/reports",
         cache="build/nbench/cache",
         repetitions=2,
@@ -114,6 +119,9 @@ class Config:
         self.fail_metrics = list(fail_metrics or [])
         self.commit_url = commit_url
         self.root = Path(root) if root else None
+        self.counters = counters
+        for suite in self.suites:
+            suite.bind(counters, self.metrics.configured)
         names = [s.name for s in self.suites] + [d.name for d in self.derive]
         duplicate = {n for n in names if names.count(n) > 1}
         if duplicate:

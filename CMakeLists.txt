@@ -12,6 +12,22 @@ target_include_directories(nbench_bench INTERFACE
 target_compile_features(nbench_bench INTERFACE cxx_std_17)
 target_link_libraries(nbench_bench INTERFACE Threads::Threads)
 
+# NBENCH_PERF: count hardware events with perf_event_open where the system
+# has <linux/perf_event.h>; OFF (or without it) the harness counts none on
+# Linux, and says so. Programs that link nbench::bench take it.
+option(NBENCH_PERF "Count hardware events with perf_event_open" ON)
+if(NBENCH_PERF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include(CheckIncludeFileCXX)
+  check_include_file_cxx(linux/perf_event.h NBENCH_HAVE_PERF_EVENT_H)
+endif()
+if(NOT NBENCH_PERF)
+  target_compile_definitions(nbench_bench INTERFACE NBENCH_NO_PERF)
+  message(STATUS "nbench: perf_event_open off (NBENCH_PERF=OFF)")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT NBENCH_HAVE_PERF_EVENT_H)
+  target_compile_definitions(nbench_bench INTERFACE NBENCH_NO_PERF)
+  message(STATUS "nbench: no <linux/perf_event.h>: no hardware counters")
+endif()
+
 include(GNUInstallDirs)
 install(DIRECTORY include/nbench DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(TARGETS nbench_bench EXPORT nbench-targets)
@@ -54,6 +70,14 @@ if(NBENCH_BUILD_TESTS)
   target_compile_options(nbench_freestanding PRIVATE ${strict} -ffreestanding)
   target_link_options(nbench_freestanding PRIVATE -nostdlib++)
 
+  # The example without perf_event_open (NBENCH_NO_PERF, as NBENCH_PERF=OFF
+  # builds it): its counters are said uncounted, by this build.
+  add_executable(nbench_no_perf examples/minimal/bench.cpp)
+  target_link_libraries(nbench_no_perf PRIVATE nbench::bench)
+  target_compile_definitions(nbench_no_perf PRIVATE NBENCH_NO_PERF)
+  target_compile_options(nbench_no_perf PRIVATE ${strict})
+  target_link_options(nbench_no_perf PRIVATE -nostdlib++)
+
   add_executable(nbench_empty tests/empty.cpp)
   target_link_options(nbench_empty PRIVATE -nostdlib++)
   target_link_libraries(nbench_empty PRIVATE Threads::Threads)
@@ -63,6 +87,15 @@ if(NBENCH_BUILD_TESTS)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py
     $<TARGET_FILE:nbench_example> $<TARGET_FILE:nbench_empty>
     $<TARGET_FILE:nbench_alloc_count> sum/4096)
+  # --counter, of the program of tests/protocol.cpp
+  add_test(NAME harness_counters COMMAND Python3::Interpreter
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py --counters
+    $<TARGET_FILE:nbench_protocol>)
+  add_test(NAME harness_no_perf COMMAND nbench_no_perf --run sum/64
+    --iterations 1000 --counter instructions --counter raw=0:1)
+  set_tests_properties(harness_no_perf PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"uncounted\":{\"instructions\":\"this build has no counter for it\",\"raw\":\"this build has no counter for it\"}"
+    FAIL_REGULAR_EXPRESSION "\"error\"")
   add_test(NAME freestanding COMMAND nbench_freestanding --json
     --min-time-ns 1000000)
   set_tests_properties(freestanding PROPERTIES

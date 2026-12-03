@@ -106,7 +106,7 @@ value, named `this[g++]`, each compared with the reference of its own cell.
 | `Native(name, binary)` | `binary --list` | `--run CASE`, the nbench protocol; `binary` may be `binary(variant) -> path`, called once per variant, which builds the program |
 | `GoogleBenchmark(name, binary)` | `--benchmark_list_tests` | `--benchmark_filter=^CASE$ --benchmark_format=json` |
 | `Command(name, run, values=...)` | each combination of values (or a list of them), or each entry of `run` when it is a dict | `sh -c`, parsed by `parse` and collectors |
-| `Programs(name, {title: command})` | each program whose tools are installed | alone, under `usage()` and `perf_stat()` |
+| `Programs(name, {title: command})` | each program whose tools are installed | alone, under `usage()` and perf stat (counters) |
 | `Python(name, cases, measure)` | names, or `{name: parameters}` | `measure(case, variant)` in the nbench process |
 
 One run can report several cases: a harness case's sub-cases
@@ -125,25 +125,15 @@ see below), `timeout` and `memory` (what a run may take before it is killed),
 `quick`, `repetitions`,
 `agree` (keys every run of a case must agree on across variants), `derive`
 (`{"cycles_per_instr": "cycles / guest_instructions"}` per run), `variants`
-(names or a predicate), `requires`, `collectors`, `parse`, `primary` (the metric
+(names or a predicate), `requires`, `counters`, `collectors`, `parse`, `primary` (the metric
 that ranks; `ns_per_op` or `wall_s` by default), `aggregate` (`best-run` keeps
 every metric of the repetition best by primary; `best-each` the best of each),
 `env`, and `exit_codes` (`None` for runners that pass on their guest's status).
 
 Parsers: `native`, `gbench`, `regex(pattern, keys, stream, scale)`, or any
 `fn(stdout, stderr, returncode) -> dict`. Collectors: `usage()`
-(`/usr/bin/time`: wall, user, system, peak memory, faults, switches) and
-`perf_stat(events, limit=6)`: perf's counts of the whole process, each event
-counted the whole run rather than sharing one of the core's counters. More
-events than `limit` run the command once per group of `limit` (passes; `nbench
-list` shows them), and a repetition is every pass, merged into one run: every
-metric of the first pass, and the counts each later pass adds. A key of `agree`
-that passes give differently fails the run (they did not run the same work);
-other metrics a later pass gives again (a runner's speed) are the first
-pass's. So `best-run` takes all of a case's counts from the passes of one
-repetition. Without events, perf_stat counts the first six of a list of common
-ones that the host has, in one pass. An event the host does not count, and one
-that shared a counter (scaled from part of the run), is warned of.
+(`/usr/bin/time`: wall, user, system, peak memory, faults, switches), or a
+`collectors.Collector` of the project's.
 
 `Config(derive=[...])` computes values from the aggregated results, each case's
 from one repetition: the best by primary, as `best-run` keeps it, whatever the
@@ -173,12 +163,54 @@ steady_state("pipeline", "hello", "guest_instructions", of={"cycles": "cycles_st
                              better="higher", section="time")])
 ```
 
+### Counters
+
+`Counters(events, source, limit=6)`, as `Config(counters=...)` or a suite's
+`counters=`, are the hardware counters of each run. `events` is `{metric key:
+perf event}`, any event `perf stat -e` takes (`"instructions:u"`,
+`"L1-dcache-load-misses:u"`, `"r01c2:u"`, `"cpu/event=0xc2,umask=0x01/u"`, a
+vendor's `"ls_dmnd_fills_from_sys.dram_io_all:u"`), counting the modes of its
+modifier's `u`, `k` and `h` (`u` without one); keys are of `a-z`, `0-9` and
+`_`. `source` is what counts them: `"harness"`, the program itself (a `Native`
+suite's), per operation; or `"perf"`, `perf stat` around the program (any
+suite that runs one), the whole process per run. Without a source, a `Native`
+suite's are the harness's and a `Programs` suite's perf's; other suites count
+none. Without events, the source's own: the harness's six (below), or the
+first `limit` of a list of common ones that the host's perf counts.
+
+A suite without `counters=` takes the config's (by default `Counters()`), and
+`counters=None` counts none (the harness gets `--no-counters`). A suite's own
+of a source it cannot count with stops the config; the config's leave it
+counting none. A suite counts with one source: a case's counts are never
+partly of the whole process and partly per operation.
+
+For the harness, nbench resolves each event to the `perf_event_attr` it opens
+(`--counter KEY=TYPE:CONFIG[:CONFIG1[:CONFIG2]]/MODES`), once on a host: perf's
+own (`perf stat -vv`), where perf is installed and knows the event; else the
+kernel's generic hardware, cache and software events by perf's names, a raw
+`rNNNN`, or `PMU/TERM=VALUE,.../` by the PMU's formats in sysfs. An event of a
+PMU of each kind of core (a hybrid CPU) is one counter, of their sum. A program
+that WSL runs on Windows counts by name (`cycles`). An event neither knows is
+warned of, and not counted.
+
+More events than `limit` (16 at most for the harness) run the command once per
+group of `limit` (passes; `nbench list` shows them), and a repetition is every
+pass, merged into one run: every metric of the first pass, and the counts each
+later pass adds. A key of `agree` that passes give differently fails the run
+(they did not run the same work); other metrics a later pass gives again (a
+runner's speed) are the first pass's. So `best-run` takes all of a case's
+counts from the passes of one repetition. perf counts each event the whole run
+rather than sharing one of the core's counters. An event the host does not
+count, and one that shared a counter (scaled from part of the run), is warned
+of. A key counted that nothing defines is a count of events (`min_events=10`)
+in the cache section, per operation (per run of perf).
+
 ### Metrics
 
 `Metric(key, label, unit, better="lower"|"higher"|None, section, noise, abs_tol,
 min_events, explain)`, in `Config(metrics=...)` or a suite's `metrics=`, where a key means
 what it means in that suite (`instructions` per operation in one, per run in
-another: the `perf_stat()` collector declares its counts per run). A key with `*` defines a family (`phase/*`). `noise` is the relative
+another: perf's counters are per run). A key with `*` defines a family (`phase/*`). `noise` is the relative
 change between runs of the same program (0 for sizes and counts of a
 deterministic program); `abs_tol` an absolute change that never counts;
 `min_events`, for a count of events, a difference of fewer events over the
@@ -565,6 +597,9 @@ NBENCH_MAIN();
 
 CMake: `add_subdirectory(nbench)` or `FetchContent`, then
 `target_link_libraries(bench PRIVATE nbench::bench)`.
+`-DNBENCH_PERF=OFF` builds it without `perf_event_open` (on by default where
+the system has `<linux/perf_event.h>`): the harness then counts no hardware
+events on Linux and says so of each (`NBENCH_NO_PERF` without CMake).
 
 - Cases are static objects linked at startup; arguments (up to 64 rows of 4) and
   thread counts are fixed arrays. Names are `NAME/ARG.../threads:N`, as Google
@@ -577,7 +612,7 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
   second.
 - `--list`, `--run NAME [--min-time-ns N] [--max-wall-ns N]
   [--min-iterations N] [--stable-ppm N] [--iterations N] [--repetitions N]
-  [--no-counters] [--cpus LIST]`; without `--run`, every case whose name
+  [--no-counters] [--counter NAME[=EVENT]]... [--cpus LIST]`; without `--run`, every case whose name
   contains `--filter TEXT` runs in the process and prints a table. `--cpus
   0-3,8` pins the process before any case runs. The comment at the top of
   `bench.hpp` specifies each, and every line `--run` prints.
@@ -595,7 +630,8 @@ CMake: `add_subdirectory(nbench)` or `FetchContent`, then
   thread of a case runs the same iterations between barriers; time is wall time
   from the first start to the last finish (or the longest `set_ns`). Each thread
   counts its own user-mode instructions, cycles, branch misses, L1d, L2 and dTLB
-  misses with `perf_event_open`, as one group (all on the core's counters at
+  misses with `perf_event_open`, or the events of `--counter` (nbench passes
+  those of `Counters`, up to 16), as one group (all on the core's counters at
   once; a host that cannot hold the group counts the last events each on its
   own, multiplexed and scaled), and its minor faults; they are summed. A
   thread holds a file for each counter, so a case of many threads may need
@@ -659,10 +695,10 @@ no `LD_PRELOAD` to count with: the Windows build's object calls no allocator.
 
 `--run` prints JSON lines; a program that is not built with the harness can
 print them too. The comment at the top of `include/nbench/bench.hpp` is the
-specification, of version 2:
+specification, of version 3:
 
 ```
-{"protocol": 2}
+{"protocol": 3}
 {"context": "allocation_provider", "value": "/usr/lib64/libjemalloc.so.2"}
 {"case": "sum/4096", "threads": 1, "iterations": 361000, "operations": 1478656000, "ns": 140570577,
  "per_op": {"instructions": 1855180061, "cycles": 745556483, "minor_faults": 0},

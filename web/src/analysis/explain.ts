@@ -45,7 +45,8 @@ export function explain(m: Model, s: Suite, c: number, before: number, after: nu
     lines.push(`Instructions ${pct(ins)}: the code does ${ins > 0 ? "more" : "less"} work.`);
   } else if (cyc !== null && Math.abs(cyc) > 0.02) {
     cause = "layout";
-    const misses = ["l1d_misses", "l2_misses", "dtlb_misses", "branch_misses", "minor_faults"]
+    // counts of events of the cache and memory sections, in the suite's order
+    const misses = s.keys.filter(k => s.metric(k).min_events != null && ["cache", "memory"].includes(s.metric(k).section))
       .map(k => [k, ch(k)] as const).filter(([, v]) => v !== null && Math.abs(v) > 0.1);
     lines.push(`Same instructions, cycles ${pct(cyc)}: layout, caches or memory` +
       (misses.length ? ` (${misses.map(([k, v]) => `${s.metric(k).label} ${pct(v)}`).join(", ")})` : "") + ".");

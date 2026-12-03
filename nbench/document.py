@@ -3,7 +3,8 @@ variants, the warnings of what the run saw, the config's derivations over
 those tables, and the run's meta (which the run gives).
 
     suite_table      a suite's cases under its variants, each aggregated
-    suite_warnings   what a suite's keys, collectors and derive lack
+    suite_warnings   what a suite's keys, counters, collectors and derive
+                     lack
     read_by_derive   what the config's derivations read of a suite
     derivation       a derivation's cases, joined to a suite or one of
                      their own"""
@@ -195,12 +196,12 @@ def suite_warnings(
     expressions: dict[str, Any],
     warned: dict[str, set[str]],
 ) -> list[str]:
-    """What a suite's collectors and programs warn of (each with the cases
+    """What a suite's counters, collectors and programs warn of (each with the cases
     it was of), keys that look like cases, and the keys of its derive that
     a variant's runs lack (an expression whose keys they lack yields
     nothing)."""
     warnings = (
-        [f"suite {suite.name}: {w}" for c in suite.collectors for w in c.warnings()]
+        [f"suite {suite.name}: {w}" for w in suite.warnings()]
         if suite.scheduled
         else []
     )

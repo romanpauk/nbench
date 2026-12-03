@@ -16,6 +16,14 @@ programs (WSL's interop, Wine), else it exits 77, skipped. Allocations are
 not counted: there is no LD_PRELOAD to count them with.
 
 harness_check.py --windows BENCH.exe BENCH.obj CASE
+
+The counters --counter sets, of the program of tests/protocol.cpp: the six
+defaults without it, a subset by name, a raw event, a name given twice
+summed, the arguments it refuses (exit 2). Where the host counts nothing,
+the counters are said uncounted, why: their values are checked only where
+counted.
+
+harness_check.py --counters PROTOCOL
 """
 
 import json
@@ -123,6 +131,178 @@ def windows(program, obj, case):
     return 0
 
 
+DEFAULTS = [
+    "instructions",
+    "cycles",
+    "branch_misses",
+    "l1d_misses",
+    "l2_misses",
+    "dtlb_misses",
+]
+
+
+def counted(program, case, *arguments):
+    """The result of --run CASE with the arguments, its first line, and its
+    counters: {name: count per op} of those counted, {name: why} of those
+    not, in the order reported."""
+    run = subprocess.run(
+        [program, "--run", case, "--iterations", "20000", *arguments],
+        capture_output=True,
+        text=True,
+    )
+    lines = [json.loads(x) for x in run.stdout.splitlines() if x.startswith("{")]
+    result: dict = next((x for x in lines if x.get("case") == case), {})
+    if run.returncode != 0 or "error" in result or "per_op" not in result:
+        raise AssertionError(f"{arguments}: no result: {run.stdout}{run.stderr}")
+    harness = {"minor_faults", "cpu_ns"}
+    per_op = {
+        k: v / result["operations"]
+        for k, v in result["per_op"].items()
+        if k not in harness
+    }
+    return lines[0], result, per_op, result.get("uncounted", {})
+
+
+def counters(program):
+    failures = []
+
+    def check(condition, text):
+        if not condition:
+            failures.append(text)
+
+    def names(arguments, expected):
+        first, _, per_op, uncounted = counted(program, "counters/alone", *arguments)
+        check(first == {"protocol": 3}, f"{arguments}: first line {first}")
+        check(not set(per_op) & set(uncounted), f"{arguments}: {per_op} {uncounted}")
+        check(
+            sorted([*per_op, *uncounted]) == sorted(expected)
+            and [k for k in expected if k in per_op] == list(per_op)
+            and [k for k in expected if k in uncounted] == list(uncounted),
+            f"{arguments}: counters {list(per_op)}, uncounted {uncounted}, "
+            f"not {expected}",
+        )
+        check(
+            all(isinstance(why, str) and why for why in uncounted.values()),
+            f"{arguments}: uncounted without why: {uncounted}",
+        )
+        return per_op
+
+    def near(per_op, name, base, times, arguments):
+        if name in per_op and base in per_op and per_op[base] > 0:
+            ratio = per_op[name] / (times * per_op[base])
+            check(
+                0.5 < ratio < 2,
+                f"{arguments}: {name} {per_op[name]}, {base} "
+                f"{per_op[base]}: not {times} times",
+            )
+
+    per_op = names([], DEFAULTS)
+    if not per_op:
+        print("counters: the host counts none: their values are not checked")
+    names(
+        ["--counter", "cycles", "--counter", "instructions"], ["cycles", "instructions"]
+    )
+    arguments = ["--counter", "cycles", "--counter", "cycles2=0:0"]
+    near(names(arguments, ["cycles", "cycles2"]), "cycles2", "cycles", 1, arguments)
+    arguments = [
+        "--counter",
+        "instructions",
+        "--counter",
+        "twice=0x0:0x1/u",
+        "--counter",
+        "twice=0:1:0:0",
+    ]
+    per_op = names(arguments, ["instructions", "twice"])
+    near(per_op, "twice", "instructions", 2, arguments)
+    # user and kernel mode: no fewer than in user mode
+    arguments = ["--counter", "instructions", "--counter", "all=0:1/ukh"]
+    near(names(arguments, ["instructions", "all"]), "all", "instructions", 1, arguments)
+    # 16 events, the most
+    names(
+        [x for k in range(16) for x in ("--counter", f"e{k}=0:1")],
+        [f"e{k}" for k in range(16)],
+    )
+    _, result, per_op, uncounted = counted(program, "counters/alone", "--no-counters")
+    check(not per_op and not uncounted, f"--no-counters: {result}")
+
+    # the counters' names at run time: a case's own key is refused for being
+    # a counter's only while it is one
+    _, result, _, _ = counted(
+        program, "counters/names", "--counter", "l2_misses", "--counter", "x=4:0x3c"
+    )
+    check(
+        result["values"]
+        == {"named": 2, "cycles_at": -1, "absent_at": -1}
+        | {k: v for k, v in result["values"].items() if k.endswith("rss_kb")},
+        f"counters/names: {result['values']}",
+    )
+    _, result, _, _ = counted(program, "counters/names")
+    check(
+        result["values"]["named"] == 6 and result["values"]["cycles_at"] == 1,
+        f"counters/names: {result['values']}",
+    )
+    clash = subprocess.run(
+        [program, "--run", "clash/count", "--counter", "instructions"],
+        capture_output=True,
+        text=True,
+    )
+    check(
+        clash.returncode == 0 and '"cycles":7' in clash.stdout,
+        f"clash/count with --counter instructions: {clash.stdout}",
+    )
+
+    refused = [
+        ["--counter"],
+        ["--counter", ""],
+        ["--counter", "Cycles"],
+        ["--counter", "no-dash=0:0"],
+        ["--counter", "=0:0"],
+        ["--counter", "absent"],
+        ["--counter", "x="],
+        ["--counter", "x=0"],
+        ["--counter", "x=0:"],
+        ["--counter", "x=:1"],
+        ["--counter", "x=0:1:2:3:4"],
+        ["--counter", "x=0:1/"],
+        ["--counter", "x=0:1/q"],
+        ["--counter", "x=0:1/u/k"],
+        ["--counter", "x=0x:1"],
+        ["--counter", "x=0:1x"],
+        ["--counter", "x=0:-1"],
+        ["--counter", "x=4294967296:0"],
+        ["--counter", "x=0:18446744073709551616"],
+        ["--counter", "x=0:0x10000000000000000"],
+        ["--counter", "a" * 64 + "=0:0"],
+        ["--counter", "cpu_ns=0:0"],
+        ["--counter", "cycles", "--no-counters"],
+        ["--no-counters", "--counter", "cycles"],
+        [x for k in range(17) for x in ("--counter", f"e{k}=0:1")],
+        [x for k in range(17) for x in ("--counter", "same=0:1")],
+    ]
+    for arguments in refused:
+        run = subprocess.run(
+            [program, "--run", "counters/alone", *arguments],
+            capture_output=True,
+            text=True,
+        )
+        check(
+            run.returncode == 2 and "cannot take" in run.stderr and not run.stdout,
+            f"{arguments[:4]}: exit {run.returncode}, not refused: {run.stderr}",
+        )
+    accepted = subprocess.run(
+        [program, "--list", "--counter", "a" * 63 + "=0xFFFFFFFF:18446744073709551615"],
+        capture_output=True,
+        text=True,
+    )
+    check(
+        accepted.returncode == 0, f"a long name, the largest numbers: {accepted.stderr}"
+    )
+    for failure in failures:
+        print(failure)
+    print(f"{len(failures)} failures")
+    return 1 if failures else 0
+
+
 def allocations(command, shim):
     run = subprocess.run(
         command,
@@ -139,6 +319,8 @@ def allocations(command, shim):
 def main():
     if sys.argv[1] == "--windows":
         return windows(*sys.argv[2:5])
+    if sys.argv[1] == "--counters":
+        return counters(sys.argv[2])
     bench, empty, shim, case = sys.argv[1:5]
     failures = banned(undefined(bench))
     floor, _ = allocations([empty], shim)

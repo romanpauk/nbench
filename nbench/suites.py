@@ -9,8 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from . import parsers
-from .collectors import perf_stat, time
+from .collectors import PerfStat, time
+from .counters import DEFAULT, InProcess, definitions
+from .metrics import Metrics
 from .variants import Missing, expand
+
+# a suite's counters when it is given none: the config's
+INHERIT: Any = object()
 
 
 class Case:
@@ -148,9 +153,14 @@ class Suite:
                  ("cycles / guest_instructions")
     variants     the variants it applies to: names, or a predicate
     requires     a command that must succeed, or a callable returning true
-    collectors   wrap each run (time(), perf_stat()); one with more perf
-                 events than the core counts at once runs the command
-                 once per group (passes), merged into one run
+    counters     Counters: the hardware counters of each run, in place of
+                 the config's; None counts none. Their source is the
+                 harness (Native) or perf (a suite that runs a program);
+                 one the suite cannot count with is an error, while the
+                 config's of such a source count nothing here. More
+                 events than counted at once run the command once per
+                 group (passes), merged into one run
+    collectors   wrap each run (time(), usage())
     parse        replaces the suite's parser (a variant's parser of this
                  suite replaces it in turn)
     primary      the metric that ranks variants and repetitions
@@ -202,6 +212,7 @@ class Suite:
         derive=None,
         variants=None,
         requires=None,
+        counters=INHERIT,
         collectors=(),
         parse=None,
         primary=None,
@@ -237,10 +248,43 @@ class Suite:
         self.exit_codes = None if exit_codes is None else frozenset(exit_codes)
         self.include = re.compile(include) if include else None
         self.params = re.compile(params) if isinstance(params, str) else params
-        self.metrics = list(metrics)
         self.operation = operation
+        self.given_metrics = list(metrics)
         for collector in self.collectors:
-            self.metrics += collector.metrics()
+            self.given_metrics += collector.metrics()
+        self.counters = counters
+        self.counting: InProcess | PerfStat | None = None
+        self.bind(DEFAULT)
+
+    def bind(self, counters, configured=()):
+        """Counts with its own counters, else the config's (`counters`): of
+        their source, else the suite's default source; of one it cannot
+        count with, its own are an error and the config's count nothing.
+        `configured` is the config's Metric definitions, which the
+        counters' keys take before their defaults."""
+        own = self.counters is not INHERIT
+        chosen = self.counters if own else counters
+        self.counting = None
+        if chosen is not None and chosen.events != {}:
+            source = chosen.source or self.default_source
+            if source in self.sources:
+                self.counting = (
+                    InProcess(chosen)
+                    if source == "harness"
+                    else PerfStat(chosen.events, chosen.limit)
+                )
+            elif own and not self.sources:
+                raise ValueError(f"suite {self.name}: counts no counters")
+            elif own:
+                raise ValueError(
+                    f"suite {self.name}: counters of "
+                    + (f"source {source}" if source else "no source")
+                    + ": it counts with "
+                    + " or ".join(f'source="{s}"' for s in self.sources)
+                )
+        self.metrics = self.given_metrics + definitions(
+            self.counting, Metrics(self.given_metrics + list(configured))
+        )
 
     def params_of(self, name, given=None):
         """A case's parameters: its NAME:VALUE parts, then the suite's
@@ -350,7 +394,7 @@ class Suite:
             or variant.parse.get("*")
             or self.default_parse
         )
-        combined = parsers.combine([chosen] + [c.parse for c in self.collectors])
+        combined = parsers.combine([chosen] + [c.parse for c in self.wrappers])
         codes = self.exit_codes
         if codes == frozenset({0}):
             return combined
@@ -361,20 +405,39 @@ class Suite:
 
         return parse
 
+    @property
+    def wrappers(self):
+        """What wraps each run: its collectors, and perf stat when perf
+        counts its counters."""
+        perf = [self.counting] if isinstance(self.counting, PerfStat) else []
+        return self.collectors + perf
+
     def passes(self):
         """How many times each run's command runs: once for each group of
-        events its collectors count (perf_stat with more than fit the
-        core's counters)."""
-        return max([c.passes() for c in self.collectors] + [1])
+        events its counters and collectors count (more than counted at
+        once)."""
+        counting = [self.counting.passes()] if self.counting else []
+        return max([c.passes() for c in self.collectors] + counting + [1])
 
     def wrap(self, argv, part=0):
-        """argv under the collectors, for pass `part` of a run."""
+        """argv under the collectors and perf stat, for pass `part` of a
+        run."""
         wrapped = []
-        for collector in self.collectors:
-            wrapped += collector.argv(part)
+        for wrapper in self.wrappers:
+            wrapped += wrapper.argv(part)
         return wrapped + argv
 
+    def warnings(self):
+        """What its counters and collectors were asked for and do not
+        give."""
+        counting = self.counting.warnings() if self.counting else []
+        return [w for c in self.collectors for w in c.warnings()] + counting
+
     default_parse: Callable[..., dict[str, Any]] | None = None
+    # what counts its counters: the sources it can count with, and the one
+    # of counters that name none
+    sources: tuple[str, ...] = ("perf",)
+    default_source: str | None = None
     # whether default_parse reads a protocol of the suite's programs (the
     # harness', Google Benchmark's), which a variant's parser of every
     # suite does not replace
@@ -437,6 +500,8 @@ class Native(Suite):
     protocol = True
     repeats = True
     calibrates = True
+    sources = ("harness", "perf")
+    default_source = "harness"
     default_parse = staticmethod(parsers.native)
 
     def __init__(self, name, binary, *, args=(), **options):
@@ -501,7 +566,18 @@ class Native(Suite):
                 argv += ["--stable-ppm", str(ppm)]
         if repetitions > 1:
             argv += ["--repetitions", str(repetitions)]
+        argv += self.counter_flags(variant, run, part)
         return self.wrap(argv + [run.expand(a, variant) for a in self.args], part)
+
+    def counter_flags(self, variant, run, part=0):
+        """The harness's counters of pass `part`, by name alone for a
+        Windows program; --no-counters when it counts none, or perf does."""
+        if not isinstance(self.counting, InProcess):
+            return ["--no-counters"]
+        foreign = self.counting.counters.events is not None and bool(
+            self.foreign(variant, run)
+        )
+        return self.counting.flags(part, foreign)
 
 
 class GoogleBenchmark(Suite):
@@ -640,17 +716,22 @@ class Command(Suite):
         return self.wrap(["sh", "-c", command], part)
 
 
-def Programs(name, programs, *, collectors=None, **options):
+class Programs(Command):
     """Real programs, each a case run alone on the machine under time and
-    perf stat, its output discarded; wall time ranks them."""
-    options.setdefault("placement", "alone")
-    options.setdefault("discard_output", True)
-    return Command(
-        name,
-        dict(programs),
-        collectors=collectors if collectors is not None else [time(), perf_stat()],
-        **options,
-    )
+    perf stat (counters of no source are perf's), its output discarded;
+    wall time ranks them."""
+
+    default_source = "perf"
+
+    def __init__(self, name, programs, *, collectors=None, **options):
+        options.setdefault("placement", "alone")
+        options.setdefault("discard_output", True)
+        super().__init__(
+            name,
+            dict(programs),
+            collectors=collectors if collectors is not None else [time()],
+            **options,
+        )
 
 
 class Python(Suite):
@@ -669,6 +750,7 @@ class Python(Suite):
     kind = "python"
     default_primary = None
     scheduled = False
+    sources = ()
 
     def __init__(self, name, cases, measure, *, jobs=None, **options):
         options.setdefault("repetitions", 1)

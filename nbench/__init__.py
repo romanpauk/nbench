@@ -9,8 +9,9 @@ A project writes nbench_conf.py:
 and runs `nbench run -v old=build-a -v new=build-b`.
 """
 
-from .collectors import perf_stat, usage
+from .collectors import usage
 from .config import Config
+from .counters import Counters
 from .derive import Derive, difference, steady_state
 from .metrics import Metric
 from .parsers import gbench, native, regex
@@ -20,6 +21,7 @@ from .variants import Variant, cmake, worktree
 __all__ = [
     "Command",
     "Config",
+    "Counters",
     "Derive",
     "GoogleBenchmark",
     "Metric",
@@ -31,7 +33,6 @@ __all__ = [
     "difference",
     "gbench",
     "native",
-    "perf_stat",
     "regex",
     "same_file",
     "steady_state",

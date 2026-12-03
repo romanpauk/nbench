@@ -19,7 +19,7 @@ GBENCH_BOOKKEEPING = {
 }
 TIME_UNITS = {"ns": 1, "us": 1e3, "ms": 1e6, "s": 1e9}
 # The version of the nbench protocol (bench.hpp) native reads.
-PROTOCOL = 2
+PROTOCOL = 3
 REBUILD = f"rebuild it with this nbench's include/nbench (protocol {PROTOCOL})"
 
 

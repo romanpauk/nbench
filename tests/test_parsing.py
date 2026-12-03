@@ -105,7 +105,7 @@ class Parsers(unittest.TestCase):
             return {"case": "c/x", "parent": "c", **repetition, "values": {"v": value}}
 
         lines = [
-            {"protocol": 2},
+            {"protocol": 3},
             result(0, 10),
             sub(1, repetition=0),
             result(1, 20),
@@ -114,7 +114,7 @@ class Parsers(unittest.TestCase):
         m = parsers.native("\n".join(map(json.dumps, lines)), "", 0)
         self.assertEqual(m["subcases"], {"c/x": {"v": 1}})
         self.assertEqual(m["repeated"][0]["subcases"], {"c/x": {"v": 2}})
-        once = [{"protocol": 2}, {"case": "c", "operations": 1, "ns": 5}, sub(3)]
+        once = [{"protocol": 3}, {"case": "c", "operations": 1, "ns": 5}, sub(3)]
         m = parsers.native("\n".join(map(json.dumps, once)), "", 0)
         self.assertEqual(m["subcases"], {"c/x": {"v": 3}})
 

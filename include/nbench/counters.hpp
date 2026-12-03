@@ -8,8 +8,11 @@
 //   nbench::Counts counts = counters.stop();
 //   nbench::Line()
 //       .str("operation", "resolve")
-//       .num("instructions", counts.value[nbench::Counters::instructions])
+//       .num("instructions",
+//            counts.value[nbench::Counters::index("instructions")])
 //       .emit();
+//
+// It counts six counters (Counters), or those Counters::configure sets.
 //
 // Nothing here allocates, throws or uses RTTI.
 #ifndef NBENCH_COUNTERS_HPP
@@ -17,7 +20,16 @@
 
 #include "platform.hpp"
 
-#if !defined(NBENCH_FREESTANDING) && defined(__linux__)
+// NBENCH_NO_PERF: no perf_event_open, so no counters on Linux (the build
+// says why: "this build has no counter for it"); also where the system has
+// no <linux/perf_event.h>.
+#if defined(__has_include)
+#if !__has_include(<linux/perf_event.h>) && !defined(NBENCH_NO_PERF)
+#define NBENCH_NO_PERF 1
+#endif
+#endif
+#if !defined(NBENCH_FREESTANDING) && !defined(NBENCH_NO_PERF) &&             \
+    defined(__linux__)
 #include <errno.h>
 #include <linux/perf_event.h>
 #include <string.h>
@@ -28,20 +40,28 @@
 
 namespace nbench {
 
-// What the intervals between start and stop counted.
+// The most perf events Counters counts, and so the most counters.
+constexpr int max_events = 16;
+
+// What the intervals between start and stop counted, of each counter
+// (Counters::name), the first Counters::size() of these.
 struct Counts {
-  // Each event's count; -1 where it was not counted.
-  int64_t value[6];
-  // Of an event not counted, why (Counters::why); else 0.
-  int error[6];
-  // Of an event counted, the share of the time it had a hardware counter: 1,
-  // or less when the kernel multiplexed it and its count is scaled from that
-  // share.
-  double share[6];
+  // Each counter's count; -1 where it was not counted.
+  int64_t value[max_events];
+  // Of a counter not counted, why (Counters::why); else 0.
+  int error[max_events];
+  // Of a counter counted, the share of the time it had a hardware counter:
+  // 1, or less when the kernel multiplexed it and its count is scaled from
+  // that share.
+  double share[max_events];
 };
 
-// Six events of the calling thread, in user mode; they fit the core's
-// counters without multiplexing (cache misses are L2 misses on Zen).
+// Counters of the calling thread: by default six, each one event, in user
+// mode, which fit the core's counters without multiplexing (cache misses
+// are L2 misses on Zen): instructions, cycles, branch_misses, l1d_misses,
+// l2_misses, dtlb_misses. configure() sets others: a counter is named, and
+// counts one perf event or the sum of several (one of each core's PMU of a
+// hybrid CPU), up to max_events in all.
 //
 // They count from the moment they are made: start and stop only read them,
 // all in one read (PERF_FORMAT_GROUP), so a pause costs one system call
@@ -56,34 +76,66 @@ struct Counts {
 // fewer) is never scheduled, its time running 0: then its last events leave
 // it, one at a time, and count each on its own, multiplexed and scaled
 // (Counts::share). An event the host does not count is left out
-// (Counts::error) and the others count. There are no software events: faults
-// and CPU time come from getrusage and the thread's CPU clock. A thread holds
-// a file descriptor for each event, as the kernel closes an event with its
-// descriptor. Counters(false) counts nothing.
+// (Counts::error) and the others count; a counter one of whose events is
+// left out is not counted, with that event's error, and one whose events
+// were multiplexed has the least share of theirs. There are no software
+// events: faults and CPU time come from getrusage and the thread's CPU
+// clock. A thread holds a file descriptor for each event, as the kernel
+// closes an event with its descriptor. Counters(false) counts nothing.
 //
 // On Windows it counts cycles only, as the time-stamp counter ticks the
 // thread ran (QueryThreadCycleTime: kernel mode too); freestanding, what
-// the program's hooks count.
+// the program's hooks count. Both count by name, a counter's events aside:
+// the counter named cycles, and freestanding the one named instructions;
+// no other.
 class Counters {
 public:
-  enum Event {
-    instructions,
-    cycles,
-    branch_misses,
-    l1d_misses,
-    l2_misses,
-    dtlb_misses
-  };
-  static constexpr int N = 6;
-  // Why an event is not counted, besides the errno of opening it: it never
-  // had a counter, the build counts nothing, counting is off.
+  // The most events, and counters.
+  static constexpr int N = max_events;
+  // Why a counter is not counted, besides the errno of opening its event:
+  // it never had a counter, the build counts nothing, counting is off.
   static constexpr int unscheduled = -1, unavailable = -2, off = -3;
+  // The longest name of a counter.
+  static constexpr int max_name = 63;
 
-  static const char *name(int event) {
-    static const char *const names[N] = {"instructions",  "cycles",
-                                         "branch_misses", "l1d_misses",
-                                         "l2_misses",     "dtlb_misses"};
-    return names[event];
+  // How many counters there are, their names in order, and the index of
+  // one by its name (-1: none is).
+  static int size() { return table().counters; }
+  static const char *name(int counter) { return table().names[counter]; }
+  static int index(const char *name) {
+    const Table &t = table();
+    for (int c = 0; c < t.counters; ++c) {
+      if (platform::equal(t.names[c], name)) {
+        return c;
+      }
+    }
+    return -1;
+  }
+
+  // Sets the counters of the process, before any Counters is made and any
+  // thread started: each of `count` specs adds an event, as
+  //   NAME             the default event of that name (above)
+  //   NAME=TYPE:CONFIG[:CONFIG1[:CONFIG2]][/MODES]
+  //                    the perf event of those perf_event_attr fields
+  //                    (numbers decimal or 0x hex; TYPE of 32 bits) in the
+  //                    modes MODES, some of u (user), k (kernel) and h
+  //                    (hypervisor); u when not given
+  // to the counter NAME (a-z, 0-9 and _, max_name of them at most), which
+  // is there once, in the order of its first spec, and counts the sum of
+  // its events. No specs: the defaults. Returns nullptr, or why the specs
+  // are refused, the counters left as they were. The specs are copied.
+  static const char *configure(const char *const *specs, int count) {
+    Table t{};
+    if (count > N) {
+      return "more than 16 events";
+    }
+    for (int k = 0; k < count; ++k) {
+      if (const char *why = add(t, specs[k])) {
+        return why;
+      }
+    }
+    configured() = t;
+    return nullptr;
   }
   // Counts::error in words: the C library's for an errno.
   static const char *why(int error) {
@@ -110,6 +162,14 @@ public:
   }
 
   explicit Counters(bool enabled = true) {
+    const Table &t = table();
+    named = t.counters;
+#if defined(NBENCH_PERF)
+    events = t.events;
+#else
+    // one event of each counter, by its name
+    events = named;
+#endif
     for (int k = 0; k < N; ++k) {
       error[k] = enabled ? unavailable : off;
       total[k] = enabled_ns[k] = running_ns[k] = 0;
@@ -123,14 +183,17 @@ public:
       open_events();
     }
 #elif defined(NBENCH_FREESTANDING)
-    if (enabled && nbench_cycles) {
+    cycles = nbench_cycles ? index("cycles") : -1;
+    instructions = nbench_instret ? index("instructions") : -1;
+    if (enabled && cycles >= 0) {
       error[cycles] = 0;
     }
-    if (enabled && nbench_instret) {
+    if (enabled && instructions >= 0) {
       error[instructions] = 0;
     }
 #elif defined(NBENCH_WINDOWS)
-    if (enabled) {
+    cycles = index("cycles");
+    if (enabled && cycles >= 0) {
       error[cycles] = 0;
     }
 #endif
@@ -151,11 +214,11 @@ public:
     }
 #elif defined(NBENCH_FREESTANDING)
     began = true;
-    if (nbench_instret) {
-      at_start[instructions] = nbench_instret();
+    if (instructions >= 0) {
+      instret_at_start = nbench_instret();
     }
-    if (nbench_cycles) {
-      at_start[cycles] = nbench_cycles();
+    if (cycles >= 0) {
+      at_start = nbench_cycles();
     }
 #elif defined(NBENCH_WINDOWS)
     began = true;
@@ -172,7 +235,7 @@ public:
     for (int g = 0; g < groups; ++g) {
       ok[g] = began[g] == 1 && read_group(g, at_stop[g]);
     }
-    for (int k = 0; k < N; ++k) {
+    for (int k = 0; k < events; ++k) {
       if (error[k] != 0) {
         continue;
       }
@@ -193,16 +256,18 @@ public:
       began[g] = 0;
     }
 #elif defined(NBENCH_FREESTANDING)
-    const uint64_t c = nbench_cycles ? nbench_cycles() : 0;
-    const uint64_t i = nbench_instret ? nbench_instret() : 0;
-    if (began) {
-      total[cycles] += c - at_start[cycles];
-      total[instructions] += i - at_start[instructions];
+    const uint64_t c = cycles >= 0 ? nbench_cycles() : 0;
+    const uint64_t i = instructions >= 0 ? nbench_instret() : 0;
+    if (began && cycles >= 0) {
+      total[cycles] += c - at_start;
+    }
+    if (began && instructions >= 0) {
+      total[instructions] += i - instret_at_start;
     }
     began = false;
 #elif defined(NBENCH_WINDOWS)
     const uint64_t c = platform::thread_cycles();
-    if (began) {
+    if (began && cycles >= 0) {
       total[cycles] += c - at_start;
     }
     began = false;
@@ -213,55 +278,242 @@ public:
   // The counts of every interval so far: of an event that ran part of the
   // time, its count over the time it ran times the time it was enabled (the
   // intervals' times, not the event's whole life, as PERF_EVENT_IOC_RESET
-  // would leave them).
+  // would leave them); of a counter, the sum of its events', the least
+  // share, or the error of the first not counted.
   Counts counts() const {
     Counts counts;
-    for (int k = 0; k < N; ++k) {
-      counts.value[k] = -1;
-      counts.error[k] = error[k];
-      counts.share[k] = 0;
-      if (error[k] != 0) {
+    for (int c = 0; c < N; ++c) {
+      counts.value[c] = 0;
+      counts.error[c] = c < named ? 0 : unavailable;
+      counts.share[c] = 1;
+    }
+    for (int k = 0; k < events; ++k) {
+      const int c = counter_of(k);
+      if (counts.error[c] != 0) {
         continue;
       }
-      if (running_ns[k] == enabled_ns[k]) {
-        counts.value[k] = static_cast<int64_t>(total[k]);
-        counts.share[k] = 1;
+      if (error[k] != 0) {
+        counts.error[c] = error[k];
+      } else if (running_ns[k] == enabled_ns[k]) {
+        counts.value[c] += static_cast<int64_t>(total[k]);
       } else if (running_ns[k] == 0) {
-        counts.error[k] = unscheduled;
+        counts.error[c] = unscheduled;
       } else {
-        counts.share[k] = static_cast<double>(running_ns[k]) /
-                          static_cast<double>(enabled_ns[k]);
-        counts.value[k] = static_cast<int64_t>(
-            static_cast<double>(total[k]) / counts.share[k]);
+        const double share = static_cast<double>(running_ns[k]) /
+                             static_cast<double>(enabled_ns[k]);
+        counts.value[c] +=
+            static_cast<int64_t>(static_cast<double>(total[k]) / share);
+        counts.share[c] = share < counts.share[c] ? share : counts.share[c];
+      }
+    }
+    for (int c = 0; c < N; ++c) {
+      if (counts.error[c] != 0) {
+        counts.value[c] = -1;
+        counts.share[c] = 0;
       }
     }
     return counts;
   }
 
 private:
+  // One perf event: the perf_event_attr fields it is, the modes it counts
+  // (of user, kernel, hypervisor), and the counter it adds to.
+  static constexpr unsigned user = 1, kernel = 2, hypervisor = 4;
+  struct Event {
+    uint32_t type;
+    uint64_t config, config1, config2;
+    unsigned modes;
+    int counter;
+  };
+  // The counters and their events. Of static storage and no constructor,
+  // so that it is there, zero, before any code runs.
+  struct Table {
+    int counters, events;
+    char names[N][max_name + 1];
+    Event event[N];
+  };
+
+  // The defaults, with the numbers linux/perf_event.h gives them (they are
+  // the kernel's interface): of PERF_TYPE_HARDWARE (0), INSTRUCTIONS 1,
+  // CPU_CYCLES 0, BRANCH_MISSES 5, CACHE_MISSES 3; of PERF_TYPE_HW_CACHE
+  // (3), CACHE_L1D 0 and CACHE_DTLB 3, each with OP_READ (0) << 8 and
+  // RESULT_MISS (1) << 16.
+  static const Table &defaults() {
+    constexpr uint64_t read_miss = uint64_t{1} << 16;
+    static constexpr Table t = {
+        6,
+        6,
+        {"instructions", "cycles", "branch_misses", "l1d_misses", "l2_misses",
+         "dtlb_misses"},
+        {{0, 1, 0, 0, user, 0},
+         {0, 0, 0, 0, user, 1},
+         {0, 5, 0, 0, user, 2},
+         {3, 0 | read_miss, 0, 0, user, 3},
+         {0, 3, 0, 0, user, 4},
+         {3, 3 | read_miss, 0, 0, user, 5}}};
+    return t;
+  }
+  // What configure set; no counters until it does.
+  static Table &configured() {
+    static Table t;
+    return t;
+  }
+  static const Table &table() {
+    return configured().counters != 0 ? configured() : defaults();
+  }
+  int counter_of(int k) const {
 #if defined(NBENCH_PERF)
+    return table().event[k].counter;
+#else
+    return k;
+#endif
+  }
+
+  // A decimal number, or 0x and a hexadecimal one, of 64 bits at most, at
+  // text, which it moves past it; false when there is none.
+  static bool number(const char *&text, uint64_t &value) {
+    const bool hex = text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+    const uint64_t base = hex ? 16 : 10;
+    text += hex ? 2 : 0;
+    const char *const first = text;
+    value = 0;
+    for (;; ++text) {
+      const char c = *text;
+      uint64_t digit;
+      if (c >= '0' && c <= '9') {
+        digit = static_cast<uint64_t>(c - '0');
+      } else if (hex && c >= 'a' && c <= 'f') {
+        digit = static_cast<uint64_t>(c - 'a' + 10);
+      } else if (hex && c >= 'A' && c <= 'F') {
+        digit = static_cast<uint64_t>(c - 'A' + 10);
+      } else {
+        break;
+      }
+      if (value > (~uint64_t{0} - digit) / base) {
+        return false;
+      }
+      value = value * base + digit;
+    }
+    return text != first;
+  }
+  // The event of spec into t, and its counter if it has none yet; nullptr,
+  // or why not.
+  static const char *add(Table &t, const char *spec) {
+    char name[max_name + 1];
+    int length = 0;
+    const char *p = spec;
+    for (; *p != '\0' && *p != '='; ++p) {
+      const char c = *p;
+      if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') ||
+          length == max_name) {
+        return "a counter's name is of a-z, 0-9 and _, 63 at most";
+      }
+      name[length++] = c;
+    }
+    name[length] = '\0';
+    if (length == 0) {
+      return "a counter's name is of a-z, 0-9 and _, 63 at most";
+    }
+    Event event{};
+    if (*p == '\0') {
+      const Table &d = defaults();
+      int k = 0;
+      while (k < d.events && !platform::equal(d.names[k], name)) {
+        ++k;
+      }
+      if (k == d.events) {
+        return "no default event has that name: give it as NAME=TYPE:CONFIG";
+      }
+      event = d.event[k];
+    } else {
+      ++p;
+      uint64_t fields[4] = {};
+      int n = 0;
+      while (n < 4 && number(p, fields[n])) {
+        ++n;
+        if (*p != ':' || n == 4) {
+          break;
+        }
+        ++p;
+      }
+      const char *const form =
+          "an event is TYPE:CONFIG[:CONFIG1[:CONFIG2]][/MODES]: numbers "
+          "decimal or 0x hex, TYPE of 32 bits, MODES of u, k, h";
+      if (n < 2 || fields[0] > 0xffffffffu || (*p != '\0' && *p != '/')) {
+        return form;
+      }
+      event.type = static_cast<uint32_t>(fields[0]);
+      event.config = fields[1];
+      event.config1 = fields[2];
+      event.config2 = fields[3];
+      event.modes = *p == '/' ? 0 : user;
+      if (*p == '/' && *++p == '\0') {
+        return form;
+      }
+      for (; *p != '\0'; ++p) {
+        if (*p == 'u') {
+          event.modes |= user;
+        } else if (*p == 'k') {
+          event.modes |= kernel;
+        } else if (*p == 'h') {
+          event.modes |= hypervisor;
+        } else {
+          return form;
+        }
+      }
+    }
+    if (t.events == N) {
+      return "more than 16 events";
+    }
+    int c = 0;
+    while (c < t.counters && !platform::equal(t.names[c], name)) {
+      ++c;
+    }
+    if (c == t.counters) {
+      for (int i = 0; i <= length; ++i) {
+        t.names[c][i] = name[i];
+      }
+      ++t.counters;
+    }
+    event.counter = c;
+    t.event[t.events++] = event;
+    return nullptr;
+  }
+
+#if defined(NBENCH_PERF)
+  static_assert(PERF_TYPE_HARDWARE == 0 && PERF_TYPE_HW_CACHE == 3 &&
+                    PERF_COUNT_HW_INSTRUCTIONS == 1 &&
+                    PERF_COUNT_HW_CPU_CYCLES == 0 &&
+                    PERF_COUNT_HW_BRANCH_MISSES == 5 &&
+                    PERF_COUNT_HW_CACHE_MISSES == 3 &&
+                    PERF_COUNT_HW_CACHE_L1D == 0 &&
+                    PERF_COUNT_HW_CACHE_DTLB == 3 &&
+                    PERF_COUNT_HW_CACHE_OP_READ == 0 &&
+                    PERF_COUNT_HW_CACHE_RESULT_MISS == 1,
+                "the defaults' numbers are perf's");
+
   // Event k into the group whose leader is `leader` (-1: a group of its
   // own, enabled later); its descriptor, or -1 with errno.
   static int open_event(int k, int leader) {
-    constexpr uint64_t read_miss =
-        uint64_t{PERF_COUNT_HW_CACHE_OP_READ} << 8 |
-        uint64_t{PERF_COUNT_HW_CACHE_RESULT_MISS} << 16;
-    static const uint32_t types[N] = {PERF_TYPE_HARDWARE, PERF_TYPE_HARDWARE,
-                                      PERF_TYPE_HARDWARE, PERF_TYPE_HW_CACHE,
-                                      PERF_TYPE_HARDWARE, PERF_TYPE_HW_CACHE};
-    static const uint64_t configs[N] = {
-        PERF_COUNT_HW_INSTRUCTIONS,         PERF_COUNT_HW_CPU_CYCLES,
-        PERF_COUNT_HW_BRANCH_MISSES,        PERF_COUNT_HW_CACHE_L1D | read_miss,
-        PERF_COUNT_HW_CACHE_MISSES,         PERF_COUNT_HW_CACHE_DTLB | read_miss};
+    const Event &event = table().event[k];
     perf_event_attr attr{};
     attr.size = sizeof attr;
-    attr.type = types[k];
-    attr.config = configs[k];
+    attr.type = event.type;
+    attr.config = event.config;
+    attr.config1 = event.config1;
+    attr.config2 = event.config2;
     if (leader < 0) {
       attr.disabled = 1;
     }
-    attr.exclude_kernel = 1;
-    attr.exclude_hv = 1;
+    if ((event.modes & user) == 0) {
+      attr.exclude_user = 1;
+    }
+    if ((event.modes & kernel) == 0) {
+      attr.exclude_kernel = 1;
+    }
+    if ((event.modes & hypervisor) == 0) {
+      attr.exclude_hv = 1;
+    }
     attr.read_format = PERF_FORMAT_GROUP | PERF_FORMAT_TOTAL_TIME_ENABLED |
                        PERF_FORMAT_TOTAL_TIME_RUNNING;
     errno = 0;
@@ -272,11 +524,11 @@ private:
   // The events in one group, as many as it holds and the core schedules,
   // the rest each in a group of its own; each enabled.
   void open_events() {
-    for (int size = N;; --size) {
+    for (int most = events;; --most) {
       groups = 0;
-      for (int k = 0; k < N; ++k) {
+      for (int k = 0; k < events; ++k) {
         error[k] = 0;
-        if (groups > 0 && members[0] < size) {
+        if (groups > 0 && members[0] < most) {
           fd[k] = open_event(k, fd[leader[0]]);
           if (fd[k] >= 0) {
             group[k] = 0;
@@ -304,7 +556,7 @@ private:
       if (fits) {
         return;
       }
-      size = members[0];
+      most = members[0];
       close_events();
     }
   }
@@ -370,11 +622,19 @@ private:
   uint64_t at_start[N][3 + N];
 #elif defined(NBENCH_FREESTANDING)
   bool began = false;
-  uint64_t at_start[N] = {};
+  // the counters the hooks count, -1 for none
+  int cycles, instructions;
+  uint64_t at_start = 0, instret_at_start = 0;
 #elif defined(NBENCH_WINDOWS)
   bool began = false;
+  // the counter of cycles, -1 for none
+  int cycles;
   uint64_t at_start = 0;
 #endif
+  // How many counters and events there are (table()).
+  int named, events;
+  // Of each event (on Windows and freestanding, each counter): the error it
+  // was not counted with, or 0.
   int error[N];
   // Of the intervals so far: each event's count, and the time it was
   // enabled and ran.

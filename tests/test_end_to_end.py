@@ -617,6 +617,56 @@ class EndToEnd(unittest.TestCase):
             )
 
 
+@unittest.skipUnless(os.environ.get("NBENCH_EXAMPLE"), "NBENCH_EXAMPLE not set")
+class Counted(unittest.TestCase):
+    """The config's counters, counted by the example harness program: each
+    a key of the results, or warned of as not counted (a host without a
+    PMU); more than the limit in passes."""
+
+    def test_counters_in_passes(self):
+        directory = Path(tempfile.mkdtemp(prefix="nbench-test-"))
+        self.addCleanup(shutil.rmtree, directory)
+        config = directory / "nbench_conf.py"
+        config.write_text(
+            textwrap.dedent(
+                f"""
+                from nbench import *
+                config = Config(
+                    default_variants=lambda run: [("one", "1")],
+                    counters=Counters({{"ins": "instructions:u",
+                                        "cyc": "cycles:u",
+                                        "brm": "branch-misses:u"}}, limit=2),
+                    suites=[Native("work", {os.environ["NBENCH_EXAMPLE"]!r},
+                                   include="^hash$", min_time="10ms")],
+                    reports="reports", cache="cache",
+                )
+                """
+            )
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            cli.main(["list", "-C", str(config)])
+            code = cli.main(
+                ["run", "-C", str(config), "--out", str(directory / "r"), "-r", "1"]
+            )
+        self.assertIn("hash [core, 2 passes]", out.getvalue())
+        self.assertEqual(code, 0)
+        doc = json.loads((directory / "r" / "results.json").read_text())
+        suite = doc["suites"][0]
+        hash_ = suite["cases"]["hash"]["one"]
+        warned = " ".join(doc["warnings"])
+        for key in ("ins", "cyc", "brm"):
+            if key in hash_:
+                self.assertGreater(hash_[key], 0)
+                self.assertEqual(suite["metrics"][key]["unit"], "/op")
+            else:
+                self.assertRegex(warned, rf"did not count [^:]*\b{key}\b")
+        # the harness's own six are not counted beside them
+        self.assertNotIn("instructions", hash_)
+        raw = directory / "r" / "raw" / "work"
+        self.assertTrue((raw / "one-0.2-hash.txt").is_file())
+
+
 WINDOWS_EXAMPLE, NO_WINDOWS = windows_program("nbench_example")
 WINDOWS_PROTOCOL, _ = windows_program("nbench_protocol")
 
@@ -678,6 +728,23 @@ class Windows(unittest.TestCase):
         self.assertIn(int(float(pinned["first_cpu"])), os.sched_getaffinity(0))
         doc = json.loads((self.dir / "r" / "results.json").read_text())
         self.assertIn("not counted on Windows", json.dumps(doc["warnings"]))
+
+    def test_counters_by_name(self):
+        """A Windows program counts the config's counters by name: cycles,
+        and no other."""
+        text = self.config.read_text().replace(
+            "suites=[",
+            'counters=Counters({"cycles": "cycles:u", "ins": "instructions:u"}),\n'
+            "suites=[",
+        )
+        self.config.write_text(text)
+        code, err = self.run_("-f", "^hash$", "-r", "1")
+        self.assertEqual(code, 0, err)
+        rows = self.rows()
+        self.assertGreater(float(rows["hash"]["cycles"]), 0)
+        self.assertFalse(rows["hash"].get("ins"))
+        doc = json.loads((self.dir / "r" / "results.json").read_text())
+        self.assertRegex(json.dumps(doc["warnings"]), r"did not count ins\b")
 
     def test_a_run_past_its_timeout_is_killed(self):
         start = time.monotonic()

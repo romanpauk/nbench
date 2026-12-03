@@ -137,7 +137,7 @@ class Configs(unittest.TestCase):
         program.write_text(
             "#!/bin/sh\n"
             'if [ "$1" = --list ]; then echo one; exit; fi\n'
-            "echo '{\"protocol\": 2}'\n"
+            "echo '{\"protocol\": 3}'\n"
             'echo \'{"case": "one", "iterations": 1, "operations": 1, "ns": 5}\'\n'
         )
         program.chmod(0o755)
@@ -233,7 +233,7 @@ class Configs(unittest.TestCase):
         self.assertEqual(own.parser(named)(out, err, 0), {"y": 8})
         self.assertEqual(command.parser(Variant("none"))(out, err, 0), {})
         # so does the protocol the harness prints
-        line = '{"protocol": 2}\n{"case": "c", "iterations": 1, "ns": 5}\n'
+        line = '{"protocol": 3}\n{"case": "c", "iterations": 1, "ns": 5}\n'
         self.assertEqual(Native("n", "b").parser(bare)(line, err, 0)["ns_per_op"], 5)
 
     def test_derive_lacking_a_key(self):
@@ -275,7 +275,7 @@ class Configs(unittest.TestCase):
         program.write_text(
             "#!/bin/sh\n"
             'if [ "$1" = --list ]; then printf "a\\nb\\nc\\n"; exit; fi\n'
-            "echo '{\"protocol\": 2}'\n"
+            "echo '{\"protocol\": 3}'\n"
             'if [ "$2" = c ]; then\n'
             '  echo \'{"case": "c", "operations": 1, "ns": 5}\'; exit\n'
             "fi\n"
@@ -310,7 +310,7 @@ class Configs(unittest.TestCase):
     def test_perf_events_in_groups(self):
         from unittest import mock
 
-        from nbench import collectors, perf_stat
+        from nbench import Command, Counters, collectors
 
         def probe(argv, **_):
             event = argv[argv.index("-e") + 1]
@@ -323,7 +323,17 @@ class Configs(unittest.TestCase):
             mock.patch.object(collectors.shutil, "which", return_value="/usr/bin/perf"),
             mock.patch.object(collectors.subprocess, "run", probe),
         ):
-            perf = perf_stat(events, limit=3)
+            suite = Command(
+                "c",
+                "true",
+                counters=Counters(
+                    {e.split(":")[0]: e for e in events}, source="perf", limit=3
+                ),
+            )
+            perf = suite.counting
+            assert isinstance(perf, collectors.PerfStat)
+            self.assertEqual(suite.passes(), 3)
+            self.assertEqual(suite.wrap(["x"], 1)[-3:], ["e3:u,e4:u,e5:u", "--", "x"])
             self.assertEqual(perf.passes(), 3)
             self.assertEqual(perf.argv(1)[-2:], ["e3:u,e4:u,e5:u", "--"])
             self.assertEqual(perf.argv(2)[-2:], ["e6:u,e7:u", "--"])
@@ -342,13 +352,13 @@ class Configs(unittest.TestCase):
             self.assertEqual(
                 perf.warnings(),
                 [
-                    "perf_stat: the host does not count nope:u",
-                    "perf_stat: e4:u shared a counter (counted part of the run "
+                    "counters: the host does not count nope:u",
+                    "counters: e4:u shared a counter (counted part of the run "
                     "and scaled): lower the limit",
                 ],
             )
             # the default list: the first `limit` the host counts, one pass
-            preferred = perf_stat(limit=2)
+            preferred = collectors.PerfStat(limit=2)
             self.assertEqual(preferred.passes(), 1)
             self.assertEqual(list(preferred.probe()), ["instructions", "cycles"])
             self.assertEqual(preferred.warnings(), [])

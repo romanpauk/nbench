@@ -141,7 +141,7 @@ class FileNames(unittest.TestCase):
 class Repeated(unittest.TestCase):
     def test_native_lines_of_repetitions(self):
         lines = [
-            {"protocol": 2},
+            {"protocol": 3},
             {
                 "case": "c",
                 "repetition": 0,
@@ -251,7 +251,7 @@ class Harness(unittest.TestCase):
             capture_output=True,
             text=True,
         ).stdout
-        self.assertEqual(json.loads(out.splitlines()[0]), {"protocol": 2})
+        self.assertEqual(json.loads(out.splitlines()[0]), {"protocol": 3})
         self.assertEqual(json.loads(out.splitlines()[0])["protocol"], parsers.PROTOCOL)
         # --stable-pct went with the programs of older headers
         rejected = subprocess.run(

@@ -431,7 +431,16 @@ class Explanation:
     repetitions: int  # an interleaved A/B's repetitions to tell it apart
 
 
-MISSES = ["l1d_misses", "l2_misses", "dtlb_misses", "branch_misses", "minor_faults"]
+def counts_of_misses(s: Suite) -> list[str]:
+    """The counts of events (min_events) of a suite's cache and memory
+    sections, in its order: where cycles go that the same instructions
+    spend on layout, caches or memory."""
+    return [
+        k
+        for k in s.keys
+        if s.metric(k).get("min_events") is not None
+        and s.metric(k)["section"] in ("cache", "memory")
+    ]
 
 
 def explain(
@@ -510,7 +519,9 @@ def explain(
     elif cyc is not None and abs(cyc) > 0.02:
         cause = "layout"
         misses = [
-            (k, ch(k)) for k in MISSES if ch(k) is not None and abs(ch(k) or 0) > 0.1
+            (k, ch(k))
+            for k in counts_of_misses(s)
+            if ch(k) is not None and abs(ch(k) or 0) > 0.1
         ]
         lines.append(
             f"Same instructions, cycles {pct(cyc)}: layout, caches "

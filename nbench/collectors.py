@@ -91,12 +91,14 @@ PERF_EVENTS = {
 
 
 class PerfStat(Collector):
-    """perf stat of events, each counted the whole run rather than sharing
-    the core's counters: in groups of at most `limit`, one pass of the
-    command each. Events the host's perf does not count are left out, and
-    warned of. Without events, the first `limit` of PERF_EVENTS the host
-    counts, in one pass. Adds ipc when a pass counts instructions and
-    cycles."""
+    """perf stat of events (Counters of source perf), each counted the
+    whole run rather than sharing the core's counters: in groups of at most
+    `limit`, one pass of the command each. Events the host's perf does not
+    count are left out, and warned of. Without events, the first `limit` of
+    PERF_EVENTS the host counts, in one pass. Adds ipc when a pass counts
+    instructions and cycles."""
+
+    source = "perf"
 
     def __init__(self, events=None, limit=6):
         self.preferred = events is None
@@ -133,23 +135,6 @@ class PerfStat(Collector):
     def available(self):
         return bool(self.probe())
 
-    def metrics(self):
-        """perf counts the whole process: per run, not per operation."""
-        from .metrics import DEFAULTS, Metric
-
-        found = []
-        for key in self.wanted:
-            default = next((m for m in DEFAULTS if m.key == key), None)
-            found.append(
-                Metric(
-                    key,
-                    default.label if default else key,
-                    "per run",
-                    section=default.section if default else "cpu",
-                )
-            )
-        return found
-
     def passes(self):
         self.probe()
         return max(1, len(self.groups))
@@ -183,19 +168,17 @@ class PerfStat(Collector):
         self.probe()
         found = []
         if not shutil.which("perf"):
-            found.append("perf_stat: perf is not installed: no counts")
+            found.append("counters: perf is not installed: no counts")
         elif not self.events and self.preferred:
             found.append(
-                "perf_stat: the host's perf counts none of "
+                "counters: the host's perf counts none of "
                 + ", ".join(self.wanted.values())
             )
         if self.missing:
-            found.append(
-                "perf_stat: the host does not count " + ", ".join(self.missing)
-            )
+            found.append("counters: the host does not count " + ", ".join(self.missing))
         if self.shared:
             found.append(
-                f"perf_stat: {', '.join(sorted(self.shared))} "
+                f"counters: {', '.join(sorted(self.shared))} "
                 "shared a counter (counted part of the run and "
                 "scaled): lower the limit"
             )
@@ -208,12 +191,3 @@ def usage():
 
 
 time = usage
-
-
-def perf_stat(events=None, limit=6):
-    """events: {metric key: perf event}, or a list of perf events whose
-    names (without :u) are the keys. More than `limit` run the command once
-    per group of `limit` (passes)."""
-    if isinstance(events, (list, tuple)):
-        events = {e.split(":")[0].replace("-", "_"): e for e in events}
-    return PerfStat(events, limit)

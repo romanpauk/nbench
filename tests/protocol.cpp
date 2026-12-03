@@ -1,8 +1,9 @@
-// Cases at the protocol's edges, which tests/test_limits.py runs: a line
-// longer than Line's buffer, keys a case may not take, values of every
-// size, loops left early, pauses, counters shared or not opened, the CPUs
-// the process runs on, a run that outlives its timeout, and a count that
-// follows where the stack is.
+// Cases at the protocol's edges, which tests/test_limits.py and
+// tests/harness_check.py run: a line longer than Line's buffer, keys a case
+// may not take, values of every size, loops left early, pauses, counters
+// shared, not opened or as --counter sets them, the CPUs the process runs
+// on, a run that outlives its timeout, and a count that follows where the
+// stack is.
 #include <nbench/bench.hpp>
 
 #include <stdint.h>
@@ -166,6 +167,17 @@ static void align(nbench::State &s) {
   }
 }
 NBENCH(align, "stack/align");
+
+// The counters as the process has them (--counter): how many, and where
+// cycles and an absent one are.
+static void counter_names(nbench::State &s) {
+  for (auto _ : s) {
+  }
+  s.counter("named", nbench::Counters::size());
+  s.counter("cycles_at", nbench::Counters::index("cycles"));
+  s.counter("absent_at", nbench::Counters::index("absent"));
+}
+NBENCH(counter_names, "counters/names", nbench::iterations{1});
 
 // The CPUs the process may run on (--cpus): how many, and the first.
 static void affinity(nbench::State &s) {

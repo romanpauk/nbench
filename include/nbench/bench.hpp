@@ -18,7 +18,7 @@
 //          nbench::threads{1, 4});
 //   NBENCH_MAIN();
 //
-// The nbench protocol, version 2 (nbench::protocol). This comment is its
+// The nbench protocol, version 3 (nbench::protocol). This comment is its
 // specification: nbench (nbench/parsers.py, nbench/suites.py) reads what it
 // says, and a program not built with this header may speak it too. nbench
 // reads this version only: a program that says another, or none, fails its
@@ -42,6 +42,25 @@
 //                       nbench::iterations: the four above mean nothing then
 //   --repetitions N     the case N times in this process, one after another
 //   --no-counters       no hardware counters
+//   --counter NAME[=EVENT]
+//                       the counter NAME, in place of the default six
+//                       (instructions, cycles, branch_misses, l1d_misses,
+//                       l2_misses, dtlb_misses); once for each counter,
+//                       which are reported in the order first given. NAME
+//                       alone is the default of that name; EVENT is
+//                       TYPE:CONFIG[:CONFIG1[:CONFIG2]][/MODES], the perf
+//                       event of those perf_event_attr fields (numbers
+//                       decimal or 0x hex, TYPE of 32 bits) counting the
+//                       modes MODES, some of u (user), k (kernel) and h
+//                       (hypervisor), u when not given. A NAME given again
+//                       adds an event to it, which counts their sum (one
+//                       for each core's PMU of a hybrid CPU). NAME is of
+//                       a-z, 0-9 and _, 63 at most, and not a key the
+//                       harness reports itself; 16 events at most; not
+//                       with --no-counters. On Windows and freestanding
+//                       EVENT means nothing: the counter named cycles is
+//                       counted as the default (Windows: below), and
+//                       freestanding instructions too; no other
 //   --cpus LIST         the process runs on these CPUs only (N or N-M, by
 //                       commas: 0-3,8), pinned before any case runs; on
 //                       Windows of one processor group (a system of several
@@ -53,8 +72,9 @@
 //   --filter TEXT       without --run: every case whose name contains TEXT,
 //                       in this process, as a table on stdout,
 //   --json              or as JSON lines
-// Any other argument, one without its value, or a number of more than 64
-// bits: a line naming it and the usage on stderr, exit 2. A case of one
+// Any other argument, one without its value, a number of more than 64 bits
+// or a --counter it cannot take: a line naming it (and why) and the usage
+// on stderr, exit 2. A case of one
 // thread calibrates within its loop, in one attempt; one of several threads,
 // whose threads run the same iterations, in attempts of more iterations each
 // until one has run enough, or the next would not fit the wall time left,
@@ -64,7 +84,7 @@
 // threads:N only when the case gives threads.
 //
 // Lines of --run and --json, a JSON object each:
-//   {"protocol": 2}
+//   {"protocol": 3}
 //       first: the version the program speaks
 //   {"context": KEY, "value": TEXT}
 //       what the NBENCH_CONTEXT hooks report (the variant's identity), before
@@ -77,8 +97,7 @@
 //       its loop early); operations: of every thread; ns: wall time from the
 //       first thread's start to the last one's finish, or the longest
 //       State::set_ns. per_op: totals of every thread, which nbench divides
-//       by operations: the counters (instructions, cycles, branch_misses,
-//       l1d_misses, l2_misses, dtlb_misses) that every thread counted,
+//       by operations: the counters (--counter) that every thread counted,
 //       minor_faults and cpu_ns where known, and the case's own (State::add).
 //       On Windows the counters are cycles only, the time-stamp counter's
 //       ticks while the thread ran, kernel mode included; cpu_ns is those
@@ -89,9 +108,11 @@
 //       counted (but not of --no-counters): why, of the first thread that did
 //       not count it (the C library's words for the errno of opening it,
 //       that it never had a hardware counter, or that the platform does not
-//       count it), once. scaled, when a counter had a hardware counter only
+//       count it; of a counter of several events, of the first not
+//       counted), once. scaled, when a counter had a hardware counter only
 //       part of the time (the kernel multiplexed it): that share of the
-//       time, of the thread that had least, its count scaled from it.
+//       time, of the thread and event that had least, its count scaled from
+//       it.
 //   {"case": NAME/SUB, "parent": NAME, "repetition": K, "values": {KEY: X}}
 //       the values of a sub-case (State::counter(sub, ...)), a case of its
 //       own, right after its case's result; repetition as there
@@ -116,7 +137,7 @@
 namespace nbench {
 
 // The version of the protocol this header speaks.
-constexpr int protocol = 2;
+constexpr int protocol = 3;
 
 constexpr int max_args = 4;
 constexpr int max_rows = 64;
@@ -462,7 +483,7 @@ struct Run {
   // ran: the most iterations a thread ran.
   Atomic<uint64_t> start, stop, operations, manual, ran;
   Atomic<int> has_manual;
-  // Of each event: 0 when every thread counted it, else why one did not
+  // Of each counter: 0 when every thread counted it, else why one did not
   // (Counters::why); the least share of the time a thread's had a counter,
   // in millionths.
   Atomic<int> uncounted[Counters::N];
@@ -837,7 +858,7 @@ private:
   // Adds counts to the run's: an event not counted, the first reason why;
   // one counted part of the time, the least share.
   void tally(const Counts &counts) {
-    for (int k = 0; k < Counters::N; ++k) {
+    for (int k = 0; k < Counters::size(); ++k) {
       if (counts.value[k] < 0) {
         if (run.uncounted[k].load() == 0) {
           run.uncounted[k].store(counts.error[k] != 0 ? counts.error[k]
@@ -987,6 +1008,9 @@ struct Options {
   Limits limits;
   uint64_t iterations = 0, repetitions = 1, stable = 0;
   bool list = false, json = false, counting = true;
+  // the specs of --counter, in order
+  const char *counters[Counters::N];
+  int counter_count = 0;
 };
 
 // What a program takes; the comment at the top of this file says what each
@@ -994,36 +1018,38 @@ struct Options {
 inline void usage(const char *argument) {
   const char take[] = "nbench: cannot take ";
   const char text[] =
-      " (protocol 2)\n"
+      " (protocol 3)\n"
       "usage: [--list] [--run NAME] [--filter TEXT] [--json]\n"
       "       [--min-time-ns N] [--max-wall-ns N] [--min-iterations N]\n"
       "       [--stable-ppm N] [--iterations N]\n"
-      "       [--repetitions N] [--no-counters] [--cpus LIST]\n";
-  static_assert(protocol == 2, "the usage says the protocol");
+      "       [--repetitions N] [--no-counters] [--cpus LIST]\n"
+      "       [--counter NAME[=TYPE:CONFIG[:CONFIG1[:CONFIG2]][/MODES]]]...\n";
+  static_assert(protocol == 3, "the usage says the protocol");
   platform::write_error(take, sizeof take - 1);
   platform::write_error(argument, platform::length(argument));
   platform::write_error(text, sizeof text - 1);
 }
 
-// Keys a case's own metric may not take, besides the counters' names: those
-// the harness reports, and those nbench reads a result into.
-inline bool reserved(const char *key) {
+// Keys neither a counter nor a case's own metric may take: those the
+// harness reports, and those nbench reads a result into.
+inline bool harness_key(const char *key) {
   static const char *const keys[] = {
       "minor_faults", "cpu_ns",   "rss_kb",     "peak_rss_kb", "rss_mb",
       "peak_rss_mb",  "ns_per_op", "iterations", "operations",  "threads",
       "off_cpu",      "error",    "context",    "subcases",    "repeated",
       "suite",        "case",     "variant",    "repetition"};
-  for (int k = 0; k < Counters::N; ++k) {
-    if (platform::equal(key, Counters::name(k))) {
-      return true;
-    }
-  }
   for (const char *own : keys) {
     if (platform::equal(key, own)) {
       return true;
     }
   }
   return false;
+}
+
+// Keys a case's own metric may not take: the counters' names, and the
+// harness's (harness_key).
+inline bool reserved(const char *key) {
+  return Counters::index(key) >= 0 || harness_key(key);
 }
 
 // Why a run's own keys are refused, in text: a reserved key, or a key of
@@ -1086,7 +1112,7 @@ inline bool context(Context::Mode mode) {
 // was off; those that had a hardware counter part of the time ("scaled").
 inline void counter_notes(const Run &run, Line &line) {
   bool open = false;
-  for (int k = 0; k < Counters::N; ++k) {
+  for (int k = 0; k < Counters::size(); ++k) {
     const int why = run.uncounted[k].load();
     if (why != 0 && why != Counters::off) {
       if (!open) {
@@ -1100,7 +1126,7 @@ inline void counter_notes(const Run &run, Line &line) {
     line.close();
   }
   open = false;
-  for (int k = 0; k < Counters::N; ++k) {
+  for (int k = 0; k < Counters::size(); ++k) {
     const uint64_t share = run.share[k].load();
     if (run.uncounted[k].load() == 0 && share < 1000000) {
       if (!open) {
@@ -1233,7 +1259,7 @@ inline bool measure(const Instance &instance, const Options &options,
           .num("operations", static_cast<int64_t>(operations))
           .num("ns", static_cast<int64_t>(ns))
           .open("per_op");
-      for (int k = 0; k < Counters::N; ++k) {
+      for (int k = 0; k < Counters::size(); ++k) {
         if (run.uncounted[k].load() == 0) {
           line.num(Counters::name(k), run.totals[k].load());
         }
@@ -1275,17 +1301,16 @@ inline bool measure(const Instance &instance, const Options &options,
     }
     const double ops = static_cast<double>(operations);
     text.number(static_cast<double>(ns) / ops, 12).add(" ns/op");
-    if (run.uncounted[Counters::cycles].load() == 0) {
-      text.number(static_cast<double>(run.totals[Counters::cycles].load()) /
-                      ops,
-                  10)
+    // cycles and instructions, where there are such counters and counted
+    const int cycles = Counters::index("cycles"),
+              instructions = Counters::index("instructions");
+    if (cycles >= 0 && run.uncounted[cycles].load() == 0) {
+      text.number(static_cast<double>(run.totals[cycles].load()) / ops, 10)
           .add(" cycles");
     }
-    if (run.uncounted[Counters::instructions].load() == 0) {
-      text.number(
-              static_cast<double>(run.totals[Counters::instructions].load()) /
-                  ops,
-              10)
+    if (instructions >= 0 && run.uncounted[instructions].load() == 0) {
+      text.number(static_cast<double>(run.totals[instructions].load()) / ops,
+                  10)
           .add(" instr");
     }
     text.number(static_cast<double>(ran), 14).add(" it").line();
@@ -1334,10 +1359,34 @@ inline int main(int argc, char **argv) {
     } else if (platform::equal(a, "--cpus") && more &&
                platform::each_cpu(argv[i + 1], [](uint64_t) { return true; })) {
       options.cpus = argv[++i];
+    } else if (platform::equal(a, "--counter") && more) {
+      // each spec as it comes, so that the line names the one refused
+      const char *spec = argv[++i];
+      const char *why = options.counter_count == Counters::N
+                            ? "more than 16 events"
+                            : nullptr;
+      if (why == nullptr) {
+        options.counters[options.counter_count++] = spec;
+        why = Counters::configure(options.counters, options.counter_count);
+      }
+      const int named = Counters::size();
+      if (why == nullptr && detail::harness_key(Counters::name(named - 1))) {
+        why = "a key the harness reports itself";
+      }
+      if (why != nullptr) {
+        detail::Text text;
+        text.add("--counter ").add(spec).add(": ").add(why);
+        detail::usage(text.chars());
+        return 2;
+      }
     } else {
       detail::usage(a);
       return 2;
     }
+  }
+  if (options.counter_count != 0 && !options.counting) {
+    detail::usage("--counter with --no-counters");
+    return 2;
   }
   if (options.cpus != nullptr) {
     if (const char *why = platform::pin(options.cpus)) {
