@@ -53,6 +53,42 @@ jobs:
           uv run coverage combine
           uv run coverage report
 
+  # The harness of each form the options build: a build tree's tests check
+  # its own form (the python test the runner's, of the header-only one).
+  harness:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - form: header
+            options: ""
+          - form: static
+            options: -DNBENCH_HEADER_ONLY=OFF
+          - form: shared
+            options: -DNBENCH_HEADER_ONLY=OFF -DBUILD_SHARED_LIBS=ON
+          - form: freestanding-static
+            options: -DNBENCH_FREESTANDING=ON -DNBENCH_HEADER_ONLY=OFF
+          - form: freestanding-no-perf
+            options: -DNBENCH_FREESTANDING=ON -DNBENCH_PERF=OFF
+          - form: no-perf
+            options: -DNBENCH_PERF=OFF
+    name: harness (${{ matrix.form }})
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+          cmake --build build -j
+
+      - name: Test
+        run: ctest --test-dir build -E python --output-on-failure
+
   explorer:
     runs-on: ubuntu-latest
     defaults:

@@ -14,8 +14,9 @@ Two parts:
 - `nbench` (Python 3.14+, standard library only): the runner, `nbench run`,
   `ab`, `list`, `report`, `diff`, and `query`: answers from the results, as text
   or JSON, for people, scripts and agents.
-- `include/nbench/bench.hpp` (C++17, header-only): a harness for cases, with no
-  heap, exceptions, RTTI or C++ library code out of line. nbench also runs
+- `include/nbench/bench.hpp` (C++17; header-only, or a static or shared
+  library): a harness for cases, with no heap, exceptions, RTTI or C++ library
+  code out of line. nbench also runs
   Google Benchmark programs, shell commands, and Python functions.
 
 ```sh
@@ -595,11 +596,58 @@ NBENCH_CONTEXT(+[](nbench::Context &c) { return c.put("allocation_provider", pro
 NBENCH_MAIN();
 ```
 
-CMake: `add_subdirectory(nbench)` or `FetchContent`, then
-`target_link_libraries(bench PRIVATE nbench::bench)`.
-`-DNBENCH_PERF=OFF` builds it without `perf_event_open` (on by default where
-the system has `<linux/perf_event.h>`): the harness then counts no hardware
-events on Linux and says so of each (`NBENCH_NO_PERF` without CMake).
+CMake: one target, `nbench::nbench`, the harness of the form four options
+choose, and `nbench::main`, a library that gives a program without
+`NBENCH_MAIN()` its `main`.
+
+- `NBENCH_HEADER_ONLY` (`ON`): header-only; `OFF`, a library, static, or
+  shared as `BUILD_SHARED_LIBS` says.
+- `BUILD_SHARED_LIBS` (CMake's own, `OFF`): the library shared.
+- `NBENCH_FREESTANDING` (`OFF`): without the C library (below).
+- `NBENCH_PERF` (`ON`): `OFF` builds it without `perf_event_open` (on where
+  the system has `<linux/perf_event.h>`): the harness then counts no hardware
+  events on Linux and says so of each (`NBENCH_NO_PERF` without CMake).
+
+| `NBENCH_HEADER_ONLY` | `BUILD_SHARED_LIBS` | hosted | `NBENCH_FREESTANDING` |
+|---|---|---|---|
+| `ON` | any | header-only | header-only, freestanding |
+| `OFF` | `OFF` | `libnbench.a` | `libnbench.a`, freestanding |
+| `OFF` | `ON` | `libnbench.so` | refused: a freestanding program links no shared library |
+
+A project sets them before it adds nbench:
+
+```cmake
+set(NBENCH_HEADER_ONLY OFF)          # a library: static, here
+include(FetchContent)                # or add_subdirectory(nbench)
+FetchContent_Declare(nbench
+  GIT_REPOSITORY https://github.com/romanpauk/nbench.git GIT_TAG main)
+FetchContent_MakeAvailable(nbench)
+target_link_libraries(bench PRIVATE nbench::nbench)
+```
+
+Installed (`cmake --install`), the package is the form it was built
+(`nbench_FORM`: `header`, `static` or `shared`):
+
+```cmake
+find_package(nbench REQUIRED)
+target_link_libraries(bench PRIVATE nbench::nbench)
+```
+
+One implementation: the headers declare what `include/nbench/detail/*_impl.hpp`
+defines, which they include themselves, or, with `NBENCH_LINKED`,
+`src/nbench.cpp` compiles once (`NBENCH_SHARED` too for a shared one, built
+`-fvisibility=hidden`). `nbench::nbench` carries the definitions and flags a
+program compiled for it needs, and a program compiled for one harness does not
+link with a library built for another: the harness's names are in an inline
+namespace of the protocol, the form, freestanding or not, and perf or not
+(`nbench::v3_linked_hosted_perf::State`, which `nbench::State` names). No form
+of the harness uses the C++ library (the shared one links none); a program's
+cases may use it freely. A case's counts are the same of every form: the
+headers define what runs from one read of its counters to the next, and the
+compiler inlines it, or not, the same way whatever else the program's unit
+holds; the library has the rest (the runner, its arguments and lines, the cases
+registered, the counters set, the platform's calls), as each program has one of
+each.
 
 - Cases are static objects linked at startup; arguments (up to 64 rows of 4) and
   thread counts are fixed arrays. Names are `NAME/ARG.../threads:N`, as Google
@@ -680,7 +728,7 @@ events on Linux and says so of each (`NBENCH_NO_PERF` without CMake).
   `instructions` wherever perf does not (also with `NBENCH_NO_PERF`); there
   is no `cpu_ns`, `minor_faults`, memory or `--cpus` then.
   `tests/freestanding.cpp` is one with the hooks, which the `freestanding`
-  tests build with and without perf and run; `tests/freestanding_linux.cpp`
+  test builds (with perf, or without) and runs; `tests/freestanding_linux.cpp`
   one with neither the C library nor hooks, its own `_start`, linked
   `-nostdlib -static`.
 - Windows, with MinGW-w64's GCC or Clang (not MSVC): Win32 alone, without
@@ -738,19 +786,34 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build
 python3 -m unittest discover -s tests
 ```
 
-`harness` builds the example with `-fno-exceptions -fno-rtti -nostdlib++` and
-strict warnings, checks its undefined symbols and counts its allocations;
-`freestanding` builds a program with `-ffreestanding -DNBENCH_FREESTANDING`
-and runs it, `freestanding_hooks` without perf, counting by its hooks;
-`freestanding_linux` checks the one without the C library (x86_64 and
-aarch64 Linux): no undefined symbol, perf's counters, faults, memory and
-`--cpus`, and `freestanding_linux_counters` its `--counter` as
-`harness_counters` does; where `x86_64-w64-mingw32-g++` is found, the build makes the
-example and `tests/protocol.cpp` for Windows too (`build/windows/*.exe`, the
-example also after `<windows.h>`), and `harness_windows` checks the example's
-undefined symbols and the DLLs it imports, and runs it where the host runs
-Windows programs (WSL, Wine), else is skipped; the Python tests run the Windows
-builds as they run the Linux ones, and `nbench run` of them from WSL;
+A build tree's tests check the form its options choose, and no other; CI
+builds a tree of each (header-only, static, shared, freestanding static,
+freestanding without perf, without perf):
+
+```sh
+cmake -S . -B build/static -DNBENCH_HEADER_ONLY=OFF && cmake --build build/static
+ctest --test-dir build/static
+```
+
+Hosted, `harness` builds the example with `-fno-exceptions -fno-rtti
+-nostdlib++` and strict warnings, checks its undefined symbols (and the
+library's, and that a shared one needs no C++ library) and counts its
+allocations; `harness_counters` checks `--counter`; `harness_main` runs cases
+of `nbench::main`'s main; `harness_abi_tag` (a library, with perf) that a
+program compiled without perf does not link with it; `harness_no_perf`
+(without perf) that the counters are said uncounted. Freestanding,
+`freestanding` builds a program with hooks and runs it, counting with perf or,
+without, by its hooks; `freestanding_linux` checks the one without the C
+library (x86_64 and aarch64 Linux, with perf): no undefined symbol, perf's
+counters, faults, memory and `--cpus`, and `freestanding_linux_counters` its
+`--counter` as `harness_counters` does. Where `x86_64-w64-mingw32-g++` is
+found, a hosted tree makes the example and `tests/protocol.cpp` for Windows
+too (`build/windows/*.exe`, the example also after `<windows.h>`; a tree of a
+library links the harness static), and `harness_windows` checks the example's
+undefined symbols (and the harness's object's) and the DLLs it imports, and
+runs it where the host runs Windows programs (WSL, Wine), else is skipped; the
+Python tests run the Windows builds as they run the Linux ones, and `nbench
+run` of them from WSL;
 `python` runs the runner end to end on commands, a Python suite and the example,
 checks the results packed in its pages, and runs the cases at the protocol's
 edges of `tests/protocol.cpp`.
@@ -768,8 +831,8 @@ uv run coverage run -m unittest discover -s tests && uv run coverage combine \
 uv run pre-commit install         # the same before each commit
 ```
 
-`.github/workflows/ci.yml` runs all of these, the harness' test, and the
-explorer's types, tests, build (the committed page must be what the source
+`.github/workflows/ci.yml` runs all of these, the harness' tests in a tree of
+each form, and the explorer's types, tests, build (the committed page must be what the source
 builds) and browser tests.
 
 ## Inside

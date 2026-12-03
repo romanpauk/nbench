@@ -1,0 +1,14 @@
+// Cases without NBENCH_MAIN: nbench::main gives the program its main.
+#include <nbench/bench.hpp>
+
+#include <stdint.h>
+
+static void hash(nbench::State &s) {
+  uint64_t x = 1;
+  for (auto _ : s) {
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdull;
+    nbench::keep(x);
+  }
+}
+NBENCH(hash, "hash");

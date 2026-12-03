@@ -7,7 +7,11 @@ allocations  under tests/alloc_count.c, --list and --run of a
              single-thread case allocate no more than an empty program
 protocol     --list names cases and --run prints a result line
 
-harness_check.py BENCH EMPTY ALLOC_COUNT_SO CASE
+harness_check.py BENCH EMPTY ALLOC_COUNT_SO CASE [LIBRARY]
+
+LIBRARY: the harness the program links, static (.a) or shared, whose
+undefined symbols are checked too, and a shared one's libraries: no C++
+library.
 
 A Windows build (MinGW-w64): its object's undefined symbols, as above, and
 the libraries the program imports (Windows' own only: no C++ library, no
@@ -15,7 +19,7 @@ winpthreads, no libgcc DLL); --run and --list where this host runs Windows
 programs (WSL's interop, Wine), else it exits 77, skipped. Allocations are
 not counted: there is no LD_PRELOAD to count them with.
 
-harness_check.py --windows BENCH.exe BENCH.obj CASE
+harness_check.py --windows BENCH.exe BENCH.obj CASE [LIBRARY.obj]
 
 The counters --counter sets, of the program of tests/protocol.cpp: the six
 defaults without it, a subset by name, a raw event, a name given twice
@@ -117,8 +121,12 @@ def runner(program):
     return None
 
 
-def windows(program, obj, case):
-    failures = banned(undefined(obj, (tool("nm"),)))
+def windows(program, obj, case, *library):
+    failures = [
+        failure
+        for each in (obj, *library)
+        for failure in banned(undefined(each, (tool("nm"),)))
+    ]
     imports = subprocess.run(
         [tool("objdump"), "-p", program], capture_output=True, text=True, check=True
     ).stdout
@@ -372,6 +380,25 @@ def freestanding(program):
     return 1 if failures else 0
 
 
+# The C++ libraries, which a shared harness does not need.
+CXX_LIBRARY = re.compile(r"lib(stdc\+\+|c\+\+)\.so")
+
+
+def library_failures(library):
+    """What the harness's library lacks: a static one's undefined symbols, a
+    shared one's (its dynamic ones) and the libraries it needs."""
+    if library.endswith(".a"):
+        return banned(undefined(library, ("nm",)))
+    failures = banned(undefined(library))
+    dynamic = subprocess.run(
+        ["objdump", "-p", library], capture_output=True, text=True, check=True
+    ).stdout
+    for needed in re.findall(r"NEEDED\s+(\S+)", dynamic):
+        if CXX_LIBRARY.match(needed):
+            failures.append(f"{library} needs {needed}")
+    return failures
+
+
 def allocations(command, shim):
     run = subprocess.run(
         command,
@@ -387,13 +414,15 @@ def allocations(command, shim):
 
 def main():
     if sys.argv[1] == "--windows":
-        return windows(*sys.argv[2:5])
+        return windows(*sys.argv[2:])
     if sys.argv[1] == "--counters":
         return counters(sys.argv[2])
     if sys.argv[1] == "--freestanding":
         return freestanding(sys.argv[2])
-    bench, empty, shim, case = sys.argv[1:5]
+    bench, empty, shim, case, *library = sys.argv[1:]
     failures = banned(undefined(bench))
+    for each in library:
+        failures += library_failures(each)
     floor, _ = allocations([empty], shim)
     for command in (
         [bench, "--list"],

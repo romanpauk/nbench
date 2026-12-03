@@ -78,6 +78,96 @@
 #define NBENCH_FREESTANDING_LINUX 1
 #endif
 
+// NBENCH_NO_PERF: no perf_event_open, so no counters on Linux (the build
+// says why: "this build has no counter for it"); also where the system has
+// no <linux/perf_event.h>. NBENCH_PERF: Linux, perf_event_open, hosted or
+// freestanding with system calls of its own (NBENCH_RAW_SYSCALLS), which
+// makes those of perf by them and includes the kernel's headers alone; a
+// hosted build makes them by them too where it can, else by the C library.
+#if defined(__has_include)
+#if !__has_include(<linux/perf_event.h>) && !defined(NBENCH_NO_PERF)
+#define NBENCH_NO_PERF 1
+#endif
+#endif
+#if defined(__linux__) && !defined(NBENCH_NO_PERF) &&                        \
+    (!defined(NBENCH_FREESTANDING) || defined(NBENCH_RAW_SYSCALLS))
+#define NBENCH_PERF 1
+#endif
+
+// The forms of the harness. Header-only by default: the headers define
+// everything, the definitions of what they declare in detail/*_impl.hpp,
+// which each includes at its end. With NBENCH_LINKED, a library the program
+// links defines those, once (src/nbench.cpp: static, or shared with
+// NBENCH_SHARED). Either way the headers define what runs from a read of a
+// case's counters to the next (State, Policy, Counters::start and stop,
+// now_ns), so that its counts are those of every form. NBENCH_API marks
+// what they declare only, exported from a shared library; NBENCH_OUTLINE
+// its definitions, inline in a header-only build but called as the
+// library's are, so that the code around a call is the same of every form
+// too; NBENCH_IMPL what only the definitions call, and their variables,
+// inline in a header-only build.
+//
+// NBENCH_NOINLINE: a function called as if the compiler did not see it (GCC's
+// noipa: neither inlined nor specialized); NBENCH_ALWAYS_INLINE: one always
+// inlined. So the code of a case's loop does not follow how much else its
+// unit holds, which a compiler's inlining weighs: the loop's own check
+// (State::more) is always inlined into the case, its two ends and what
+// reads the counters never.
+#if defined(__clang__)
+#define NBENCH_NOINLINE __attribute__((noinline))
+#else
+#define NBENCH_NOINLINE __attribute__((noipa))
+#endif
+#define NBENCH_ALWAYS_INLINE __attribute__((always_inline))
+#if !defined(NBENCH_LINKED)
+#define NBENCH_API
+#define NBENCH_OUTLINE NBENCH_NOINLINE inline
+#define NBENCH_IMPL inline
+#else
+#if defined(NBENCH_SHARED) && defined(_WIN32) && defined(NBENCH_BUILDING)
+#define NBENCH_API __declspec(dllexport)
+#elif defined(NBENCH_SHARED) && defined(_WIN32)
+#define NBENCH_API __declspec(dllimport)
+#elif defined(NBENCH_SHARED)
+#define NBENCH_API __attribute__((visibility("default")))
+#else
+#define NBENCH_API
+#endif
+#define NBENCH_OUTLINE
+#define NBENCH_IMPL
+#endif
+
+// The version of the nbench protocol (bench.hpp) the harness speaks.
+#define NBENCH_PROTOCOL 3
+
+// Every name of the harness is in an inline namespace that says the protocol
+// and what changes its layout or what it does: header-only or linked;
+// hosted, freestanding, or freestanding by system calls of its own; perf or
+// not (nbench::v3_linked_hosted_perf::State, which nbench::State names). A
+// program compiled for one does not link with a library built for another.
+#if defined(NBENCH_LINKED)
+#define NBENCH_ABI_FORM linked
+#else
+#define NBENCH_ABI_FORM header
+#endif
+#if defined(NBENCH_FREESTANDING_LINUX)
+#define NBENCH_ABI_HOST freestanding_linux
+#elif defined(NBENCH_FREESTANDING)
+#define NBENCH_ABI_HOST freestanding
+#else
+#define NBENCH_ABI_HOST hosted
+#endif
+#if defined(NBENCH_PERF)
+#define NBENCH_ABI_COUNT perf
+#else
+#define NBENCH_ABI_COUNT noperf
+#endif
+#define NBENCH_ABI_JOIN2(p, f, h, c) v##p##_##f##_##h##_##c
+#define NBENCH_ABI_JOIN(p, f, h, c) NBENCH_ABI_JOIN2(p, f, h, c)
+#define NBENCH_ABI                                                             \
+  NBENCH_ABI_JOIN(NBENCH_PROTOCOL, NBENCH_ABI_FORM, NBENCH_ABI_HOST,           \
+                  NBENCH_ABI_COUNT)
+
 #if defined(NBENCH_FREESTANDING_LINUX)
 // The program's, where it has them; else the system calls.
 extern "C" uint64_t nbench_now_ns(void) __attribute__((weak));
@@ -98,6 +188,7 @@ struct _PROCESS_MEMORY_COUNTERS;
 struct _SECURITY_ATTRIBUTES;
 union _LARGE_INTEGER;
 namespace nbench {
+inline namespace NBENCH_ABI {
 namespace platform {
 namespace win {
 // As <windows.h> declares them: HANDLE void *, DWORD unsigned long (32
@@ -136,14 +227,14 @@ struct MemoryCounters {
   unsigned long size, page_faults;
   unsigned long long peak_working_set, working_set, other[6];
 };
-// QueryPerformanceFrequency, and the time-stamp counter's ticks per
-// nanosecond, each found once (by each of threads that ask at once, all of
-// which store about the same): plain variables, constant-initialized, read
-// and written atomically.
+// QueryPerformanceFrequency, found once (by each of threads that ask at
+// once, all of which store the same): a plain variable, constant-initialized,
+// read and written atomically. now_ns reads it, inline: a program and a DLL
+// of the harness have one each, which agree.
 inline int64_t frequency = 0;
-inline double tsc_per_ns = 0;
 } // namespace win
 } // namespace platform
+} // namespace NBENCH_ABI
 } // namespace nbench
 #else
 #include <fcntl.h>
@@ -155,6 +246,7 @@ inline double tsc_per_ns = 0;
 #endif
 
 namespace nbench {
+inline namespace NBENCH_ABI {
 namespace platform {
 
 inline size_t length(const char *text) {
@@ -312,44 +404,8 @@ inline uint64_t now_ns() {
   }
   return static_cast<uint64_t>(sys::clock(sys::clock_monotonic));
 }
-// To 1 (output) or 2 (error), or the program's nbench_write, which takes
-// both.
-inline void write_fd(int fd, const char *data, size_t size) {
-  while (size > 0) {
-    const long done = nbench_write ? nbench_write(data, size)
-                                   : system_call(__NR_write, fd, address(data),
-                                                 static_cast<long>(size));
-    if (done <= 0) {
-      return;
-    }
-    data += done;
-    size -= static_cast<size_t>(done);
-  }
-}
-inline void write_all(const char *data, size_t size) {
-  write_fd(1, data, size);
-}
-inline void write_error(const char *data, size_t size) {
-  write_fd(2, data, size);
-}
 #elif defined(NBENCH_FREESTANDING)
 inline uint64_t now_ns() { return nbench_now_ns(); }
-inline void write_all(const char *data, size_t size) {
-  while (size > 0) {
-    // what an unsigned long holds where it has 32 bits
-    const unsigned long part =
-        size < 0x40000000u ? static_cast<unsigned long>(size) : 0x40000000ul;
-    const long done = nbench_write(data, part);
-    if (done <= 0) {
-      return;
-    }
-    data += done;
-    size -= static_cast<size_t>(done);
-  }
-}
-inline void write_error(const char *data, size_t size) {
-  write_all(data, size);
-}
 #elif defined(NBENCH_WINDOWS)
 inline uint64_t now_ns() {
   int64_t count = 0, f = __atomic_load_n(&win::frequency, __ATOMIC_RELAXED);
@@ -362,27 +418,6 @@ inline uint64_t now_ns() {
   const auto c = static_cast<uint64_t>(count), hz = static_cast<uint64_t>(f);
   return c / hz * 1000000000u + c % hz * 1000000000u / hz;
 }
-// To a handle of the standard ones (-11 output, -12 error): bytes as they
-// are, to a pipe, a file or a console.
-inline void write_handle(unsigned long which, const char *data, size_t size) {
-  void *handle = win::GetStdHandle(which);
-  while (size > 0) {
-    const unsigned long part =
-        size < 0x40000000u ? static_cast<unsigned long>(size) : 0x40000000ul;
-    unsigned long done = 0;
-    if (win::WriteFile(handle, data, part, &done, nullptr) == 0 || done == 0) {
-      return;
-    }
-    data += done;
-    size -= done;
-  }
-}
-inline void write_all(const char *data, size_t size) {
-  write_handle(static_cast<unsigned long>(-11), data, size);
-}
-inline void write_error(const char *data, size_t size) {
-  write_handle(static_cast<unsigned long>(-12), data, size);
-}
 #else
 inline uint64_t now_ns() {
   timespec ts{};
@@ -390,23 +425,14 @@ inline uint64_t now_ns() {
   return static_cast<uint64_t>(ts.tv_sec) * 1000000000u +
          static_cast<uint64_t>(ts.tv_nsec);
 }
-inline void write_fd(int fd, const char *data, size_t size) {
-  while (size > 0) {
-    ssize_t done = write(fd, data, size);
-    if (done <= 0) {
-      return;
-    }
-    data += done;
-    size -= static_cast<size_t>(done);
-  }
-}
-inline void write_all(const char *data, size_t size) {
-  write_fd(1, data, size);
-}
-inline void write_error(const char *data, size_t size) {
-  write_fd(2, data, size);
-}
 #endif
+
+// To stdout and stderr: freestanding, the program's nbench_write, which
+// takes both, where it has one (on Linux to 1 and 2 by the system call where
+// it has none); on Windows bytes as they are, to a pipe, a file or a
+// console.
+NBENCH_API void write_all(const char *data, size_t size);
+NBENCH_API void write_error(const char *data, size_t size);
 
 // A cheap tick counter for timing single calls: the time-stamp counter, the
 // virtual counter on Arm, else nanoseconds.
@@ -422,144 +448,17 @@ inline uint64_t ticks() {
 #endif
 }
 
-#if defined(NBENCH_FREESTANDING_LINUX) ||                                     \
-    (!defined(NBENCH_FREESTANDING) && !defined(NBENCH_WINDOWS))
-// Up to size - 1 bytes of a file, terminated; the length read, or -1.
-inline int64_t read_file(const char *path, char *buffer, size_t size) {
-#if defined(NBENCH_FREESTANDING_LINUX)
-  const long fd = system_call(__NR_openat, sys::at_fdcwd, address(path),
-                              sys::read_only | sys::close_on_exec);
-  auto read = [](long from, char *into, size_t most) {
-    return system_call(__NR_read, from, address(into), static_cast<long>(most));
-  };
-  auto close = [](long f) { system_call(__NR_close, f); };
-#else
-  const int fd = open(path, O_RDONLY | O_CLOEXEC);
-#endif
-  if (fd < 0) {
-    return -1;
-  }
-  size_t total = 0;
-  while (total + 1 < size) {
-    const auto got = read(fd, buffer + total, size - 1 - total);
-    if (got <= 0) {
-      break;
-    }
-    total += static_cast<size_t>(got);
-  }
-  close(fd);
-  buffer[total] = '\0';
-  return static_cast<int64_t>(total);
-}
-
-// The number after `key` in text, skipping spaces; 0 without one.
-inline uint64_t number_after(const char *text, const char *key) {
-  const size_t n = length(key);
-  for (; *text != '\0'; ++text) {
-    size_t i = 0;
-    while (i < n && text[i] == key[i]) {
-      ++i;
-    }
-    if (i == n) {
-      text += n;
-      while (*text == ' ' || *text == '\t') {
-        ++text;
-      }
-      uint64_t value = 0;
-      while (*text >= '0' && *text <= '9') {
-        value = value * 10 + static_cast<uint64_t>(*text++ - '0');
-      }
-      return value;
-    }
-  }
-  return 0;
-}
-#endif
-
-#if defined(NBENCH_WINDOWS)
-// The process's memory counters; false where Windows gives none.
-inline bool memory(win::MemoryCounters &counters) {
-  counters = win::MemoryCounters{};
-  counters.size = sizeof counters;
-  return win::K32GetProcessMemoryInfo(
-             win::GetCurrentProcess(),
-             reinterpret_cast<_PROCESS_MEMORY_COUNTERS *>(&counters),
-             sizeof counters) != 0;
-}
-#endif
-
 // Resident memory of the process now, in KiB; 0 where unknown.
-inline uint64_t rss_kb() {
-#if defined(NBENCH_FREESTANDING_LINUX)
-  // in KiB as it is, where statm's pages need the page size
-  char text[4096];
-  if (read_file("/proc/self/status", text, sizeof text) <= 0) {
-    return 0;
-  }
-  return number_after(text, "VmRSS:");
-#elif defined(NBENCH_FREESTANDING)
-  return 0;
-#elif defined(NBENCH_WINDOWS)
-  win::MemoryCounters counters;
-  return memory(counters) ? counters.working_set / 1024 : 0;
-#else
-  char text[256];
-  if (read_file("/proc/self/statm", text, sizeof text) <= 0) {
-    return 0;
-  }
-  const char *p = text;
-  while (*p != ' ' && *p != '\0') {
-    ++p;
-  }
-  uint64_t pages = 0;
-  while (*p == ' ') {
-    ++p;
-  }
-  while (*p >= '0' && *p <= '9') {
-    pages = pages * 10 + static_cast<uint64_t>(*p++ - '0');
-  }
-  return pages * static_cast<uint64_t>(sysconf(_SC_PAGESIZE)) / 1024;
-#endif
-}
+NBENCH_API uint64_t rss_kb();
 
 // The process's peak resident memory (VmHWM; on Windows the peak working
 // set), in KiB. Unlike ru_maxrss it starts afresh at exec, so it leaves out
 // the process that started this one.
-inline uint64_t peak_rss_kb() {
-#if defined(NBENCH_FREESTANDING) && !defined(NBENCH_FREESTANDING_LINUX)
-  return 0;
-#elif defined(NBENCH_WINDOWS)
-  win::MemoryCounters counters;
-  return memory(counters) ? counters.peak_working_set / 1024 : 0;
-#else
-  char text[4096];
-  if (read_file("/proc/self/status", text, sizeof text) <= 0) {
-    return 0;
-  }
-  return number_after(text, "VmHWM:");
-#endif
-}
+NBENCH_API uint64_t peak_rss_kb();
 
 // Minor faults of the calling thread so far; -1 where unknown (Windows
 // counts a process's faults, not a thread's, and hard ones among them).
-inline int64_t minor_faults() {
-#if defined(NBENCH_FREESTANDING_LINUX)
-  long usage[18] = {};
-  if (system_call(__NR_getrusage, sys::rusage_thread, address(usage)) != 0) {
-    return -1;
-  }
-  return static_cast<int64_t>(usage[sys::minor_faults_at]);
-#elif defined(NBENCH_FREESTANDING) || defined(NBENCH_WINDOWS) ||             \
-    !defined(RUSAGE_THREAD)
-  return -1;
-#else
-  rusage usage{};
-  if (getrusage(RUSAGE_THREAD, &usage) != 0) {
-    return -1;
-  }
-  return static_cast<int64_t>(usage.ru_minflt);
-#endif
-}
+NBENCH_API int64_t minor_faults();
 
 #if defined(NBENCH_WINDOWS)
 // The time-stamp counter ticks the calling thread ran, in user and kernel
@@ -573,42 +472,7 @@ inline uint64_t thread_cycles() {
 
 // CPU time of the calling thread so far, in nanoseconds; -1 where unknown.
 // Beside wall time it tells a run the host took the CPU from.
-inline int64_t thread_cpu_ns() {
-#if defined(NBENCH_FREESTANDING_LINUX)
-  return sys::clock(sys::clock_thread_cputime);
-#elif defined(NBENCH_FREESTANDING)
-  return -1;
-#elif defined(NBENCH_WINDOWS)
-  // The time-stamp counter ticks it ran (thread_cycles) at the counter's
-  // rate, measured once over a millisecond: GetThreadTimes advances by the
-  // clock tick (15.6 ms), too coarse for a run's off_cpu.
-  double rate = 0;
-  __atomic_load(&win::tsc_per_ns, &rate, __ATOMIC_RELAXED);
-  if (rate == 0) {
-    const uint64_t t0 = now_ns(), k0 = ticks();
-    uint64_t t1 = t0;
-    while (t1 - t0 < 1000000) {
-      t1 = now_ns();
-    }
-    const uint64_t k1 = ticks();
-    if (k1 <= k0) {
-      return -1;
-    }
-    rate = static_cast<double>(k1 - k0) / static_cast<double>(t1 - t0);
-    __atomic_store(&win::tsc_per_ns, &rate, __ATOMIC_RELAXED);
-  }
-  return static_cast<int64_t>(static_cast<double>(thread_cycles()) / rate);
-#elif !defined(CLOCK_THREAD_CPUTIME_ID)
-  return -1;
-#else
-  timespec ts{};
-  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) {
-    return -1;
-  }
-  return static_cast<int64_t>(ts.tv_sec) * 1000000000 +
-         static_cast<int64_t>(ts.tv_nsec);
-#endif
-}
+NBENCH_API int64_t thread_cpu_ns();
 
 inline void pause_briefly() {
 #if defined(__x86_64__) || defined(__i386__)
@@ -618,33 +482,9 @@ inline void pause_briefly() {
 #endif
 }
 
-inline void yield() {
-#if defined(NBENCH_FREESTANDING_LINUX)
-  system_call(__NR_sched_yield);
-#elif defined(NBENCH_WINDOWS)
-  win::SwitchToThread();
-#elif !defined(NBENCH_FREESTANDING)
-  sched_yield();
-#endif
-}
+NBENCH_API void yield();
 
-inline void sleep_ms(unsigned ms) {
-#if defined(NBENCH_FREESTANDING_LINUX)
-  long time[2] = {static_cast<long>(ms / 1000),
-                  static_cast<long>(ms % 1000) * 1000000L};
-  system_call(__NR_nanosleep, address(time), 0);
-#elif defined(NBENCH_FREESTANDING)
-  const uint64_t end = now_ns() + uint64_t{ms} * 1000000u;
-  while (now_ns() < end) {
-  }
-#elif defined(NBENCH_WINDOWS)
-  win::Sleep(ms);
-#else
-  timespec ts{static_cast<time_t>(ms / 1000),
-              static_cast<long>(ms % 1000) * 1000000L};
-  nanosleep(&ts, nullptr);
-#endif
-}
+NBENCH_API void sleep_ms(unsigned ms);
 
 // Threads: start(entry, argument) and join. None in freestanding builds.
 struct Thread {
@@ -652,33 +492,15 @@ struct Thread {
   void *handle = nullptr;
   void *(*entry)(void *) = nullptr;
   void *argument = nullptr;
-  bool start(void *(*function)(void *), void *with) {
-    entry = function;
-    argument = with;
-    handle = win::CreateThread(nullptr, 0, run, this, 0, nullptr);
-    return handle != nullptr;
-  }
-  void join() {
-    win::WaitForSingleObject(handle, 0xffffffffu);
-    win::CloseHandle(handle);
-    handle = nullptr;
-  }
-
-private:
-  static unsigned long __stdcall run(void *self) {
-    Thread *thread = static_cast<Thread *>(self);
-    thread->entry(thread->argument);
-    return 0;
-  }
 #elif !defined(NBENCH_FREESTANDING)
   pthread_t handle{};
-  bool start(void *(*entry)(void *), void *argument) {
-    return pthread_create(&handle, nullptr, entry, argument) == 0;
-  }
-  void join() { pthread_join(handle, nullptr); }
-#else
-  bool start(void *(*)(void *), void *) { return false; }
-  void join() {}
+#endif
+  NBENCH_API bool start(void *(*function)(void *), void *with);
+  NBENCH_API void join();
+#if defined(NBENCH_WINDOWS)
+
+private:
+  static unsigned long __stdcall run(void *self);
 #endif
 };
 
@@ -720,68 +542,14 @@ template <class Take> inline bool each_cpu(const char *list, Take take) {
 
 // Runs the process, its threads and those it starts, on the CPUs of a list
 // (each_cpu) only. nullptr when it does, else why not.
-inline const char *pin(const char *list) {
-#if defined(NBENCH_FREESTANDING_LINUX)
-  // a mask of 1024 CPUs, as a cpu_set_t; the calling thread's, as below
-  unsigned long set[1024 / (8 * sizeof(unsigned long))] = {};
-  constexpr uint64_t bits = 8 * sizeof(unsigned long);
-  if (!each_cpu(list, [&set](uint64_t cpu) {
-        if (cpu >= sizeof set * 8) {
-          return false;
-        }
-        set[cpu / bits] |= 1ul << (cpu % bits);
-        return true;
-      })) {
-    return "past the CPUs a cpu_set_t holds";
-  }
-  if (system_call(__NR_sched_setaffinity, 0, static_cast<long>(sizeof set),
-                  address(set)) != 0) {
-    return "the system refused them (none of them is a CPU this process "
-           "may run on?)";
-  }
-  return nullptr;
-#elif defined(NBENCH_FREESTANDING)
-  (void)list;
-  return "a freestanding build runs where it is put";
-#elif defined(NBENCH_WINDOWS)
-  if (win::GetActiveProcessorGroupCount() > 1) {
-    return "Windows has several processor groups here (more than 64 "
-           "logical processors), across which a process is not pinned";
-  }
-  unsigned long long mask = 0;
-  if (!each_cpu(list, [&mask](uint64_t cpu) {
-        mask |= cpu < 64 ? 1ull << cpu : 0;
-        return cpu < 64;
-      })) {
-    return "a processor group has 64 logical processors at most";
-  }
-  if (win::SetProcessAffinityMask(win::GetCurrentProcess(), mask) == 0) {
-    return "Windows refused them (not all of them are this system's?)";
-  }
-  return nullptr;
-#else
-  // the calling thread's, which the threads it starts inherit: main pins
-  // before any
-  cpu_set_t set;
-  CPU_ZERO(&set);
-  if (!each_cpu(list, [&set](uint64_t cpu) {
-        if (cpu >= CPU_SETSIZE) {
-          return false;
-        }
-        CPU_SET(static_cast<size_t>(cpu), &set);
-        return true;
-      })) {
-    return "past the CPUs a cpu_set_t holds";
-  }
-  if (sched_setaffinity(0, sizeof set, &set) != 0) {
-    return "the system refused them (none of them is a CPU this process "
-           "may run on?)";
-  }
-  return nullptr;
-#endif
-}
+NBENCH_API const char *pin(const char *list);
 
 } // namespace platform
+} // namespace NBENCH_ABI
 } // namespace nbench
+
+#if !defined(NBENCH_LINKED)
+#include "detail/platform_impl.hpp"
+#endif
 
 #endif

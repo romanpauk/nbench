@@ -1,0 +1,10 @@
+# find_package(nbench): nbench::nbench, the harness of the form it was built
+# (nbench_FORM: header, static or shared; nbench_FREESTANDING), and
+# nbench::main, a library that gives a program of cases its main.
+include(CMakeFindDependencyMacro)
+if(NOT @NBENCH_FREESTANDING@)
+  find_dependency(Threads)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/nbench-targets.cmake")
+set(nbench_FORM @nbench_form@)
+set(nbench_FREESTANDING @NBENCH_FREESTANDING@)
