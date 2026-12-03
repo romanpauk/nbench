@@ -154,6 +154,31 @@ if(NBENCH_BUILD_TESTS)
     set(library $<TARGET_FILE:nbench_nbench>)
   endif()
 
+  # The harness's C++ tested in its process (tests/unit_*.cpp), with ntest,
+  # nbench's sibling: fetched here only, so that a project using nbench never
+  # does (FETCHCONTENT_SOURCE_DIR_NTEST: a checkout of it instead),
+  # freestanding as the harness is. Freestanding on Linux (x86_64, aarch64,
+  # riscv64) only, where the tests capture what the harness writes by the
+  # system calls it makes itself; linked with the C library there for its
+  # start, as tests/freestanding.cpp is.
+  include(FetchContent)
+  set(NTEST_FREESTANDING ${NBENCH_FREESTANDING})
+  FetchContent_Declare(ntest
+    GIT_REPOSITORY https://github.com/romanpauk/ntest.git
+    GIT_TAG 684c10653d48158ee9348d820f927a4407f7ab73)
+  FetchContent_MakeAvailable(ntest)
+  if(NOT NBENCH_FREESTANDING OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+      CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES
+      "^(x86_64|AMD64|amd64|aarch64|arm64|riscv64)$"))
+    add_executable(nbench_unit tests/unit_line.cpp tests/unit_counters.cpp
+      tests/unit_histogram.cpp tests/unit_platform.cpp tests/unit_detail.cpp
+      tests/unit_harness.cpp)
+    target_link_libraries(nbench_unit PRIVATE nbench::nbench ntest::ntest)
+    target_compile_options(nbench_unit PRIVATE ${strict})
+    target_link_options(nbench_unit PRIVATE -nostdlib++)
+    add_test(NAME unit COMMAND nbench_unit)
+  endif()
+
   if(NOT NBENCH_FREESTANDING)
     add_executable(nbench_empty tests/empty.cpp)
     target_link_options(nbench_empty PRIVATE -nostdlib++)

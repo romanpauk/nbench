@@ -243,7 +243,9 @@ NBENCH_IMPL const char *Counters::add(Table &t, const char *spec) {
     const char *const form =
         "an event is TYPE:CONFIG[:CONFIG1[:CONFIG2]][/MODES]: numbers "
         "decimal or 0x hex, TYPE of 32 bits, MODES of u, k, h";
-    if (n < 2 || fields[0] > 0xffffffffu || (*p != '\0' && *p != '/')) {
+    // a ':' followed by no number (0:1:) is none of the form
+    if (n < 2 || p[-1] == ':' || fields[0] > 0xffffffffu ||
+        (*p != '\0' && *p != '/')) {
       return form;
     }
     event.type = static_cast<uint32_t>(fields[0]);

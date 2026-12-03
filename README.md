@@ -795,6 +795,20 @@ cmake -S . -B build/static -DNBENCH_HEADER_ONLY=OFF && cmake --build build/stati
 ctest --test-dir build/static
 ```
 
+`unit` tests the harness's C++ in its process (`tests/unit_*.cpp`), with
+[ntest](https://github.com/romanpauk/ntest), nbench's sibling, which the
+tests alone fetch (pinned; `-DFETCHCONTENT_SOURCE_DIR_NTEST=PATH` takes a
+checkout instead): `Line`'s JSON (escapes, integers, reals of 15 digits,
+nesting, lines longer than its buffer), `Context`, `Counters`' names and
+specs and why one is refused or not counted, `Histogram`'s buckets and
+quantiles, `Policy`, a run's `State` (its loop, fixed or calibrated, left
+early, paused; operations, counts and values; failures), the case options
+and names, the platform's text and CPU lists, and `nbench::main` of cases of
+its own: `--list`, `--run`, `--filter`, the table, repetitions, threads, the
+keys a case may not take, `--counter` and every usage error, its output
+captured by pipes. Of every form, freestanding on Linux (x86_64, aarch64,
+riscv64); header-only, `namespace detail`'s text and reserved keys too.
+
 Hosted, `harness` builds the example with `-fno-exceptions -fno-rtti
 -nostdlib++` and strict warnings, checks its undefined symbols (and the
 library's, and that a shared one needs no C++ library) and counts its
