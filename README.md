@@ -607,6 +607,8 @@ choose, and `nbench::main`, a library that gives a program without
 - `NBENCH_PERF` (`ON`): `OFF` builds it without `perf_event_open` (on where
   the system has `<linux/perf_event.h>`): the harness then counts no hardware
   events on Linux and says so of each (`NBENCH_NO_PERF` without CMake).
+- `NBENCH_BUILD_TESTS`, `NBENCH_INSTALL`: nbench's own tests, and its install
+  rules; `ON` only where nbench is the top-level project.
 
 | `NBENCH_HEADER_ONLY` | `BUILD_SHARED_LIBS` | hosted | `NBENCH_FREESTANDING` |
 |---|---|---|---|
@@ -614,7 +616,8 @@ choose, and `nbench::main`, a library that gives a program without
 | `OFF` | `OFF` | `libnbench.a` | `libnbench.a`, freestanding |
 | `OFF` | `ON` | `libnbench.so` | refused: a freestanding program links no shared library |
 
-A project sets them before it adds nbench:
+A project sets them before it adds nbench, by `add_subdirectory` or by
+`FetchContent`:
 
 ```cmake
 set(NBENCH_HEADER_ONLY OFF)          # a library: static, here
@@ -625,7 +628,16 @@ FetchContent_MakeAvailable(nbench)
 target_link_libraries(bench PRIVATE nbench::nbench)
 ```
 
-Installed (`cmake --install`), the package is the form it was built
+Either way nbench is then the project's harness only: it installs nothing
+(`NBENCH_INSTALL` is `OFF`), builds none of its own tests or examples
+(`NBENCH_BUILD_TESTS` is `OFF`, and then it calls no `enable_testing`,
+`add_test` or `find_program`, and does not fetch ntest), and its libraries are
+`EXCLUDE_FROM_ALL`, built only when a target links them. It sets no variable
+of the project's nor any `CMAKE_*` flag; its targets are `nbench_*`, its cache
+entries `NBENCH_*`. The `consumer` test checks all of this, by both ways,
+header-only and static.
+
+Installed (`cmake --install` of nbench's own tree), the package is the form it was built
 (`nbench_FORM`: `header`, `static` or `shared`):
 
 ```cmake
@@ -794,6 +806,11 @@ freestanding without perf, without perf):
 cmake -S . -B build/static -DNBENCH_HEADER_ONLY=OFF && cmake --build build/static
 ctest --test-dir build/static
 ```
+
+`consumer` uses nbench as another project does (`tests/consumer`), by
+`add_subdirectory` and `FetchContent`, header-only and static: it builds and
+runs, installs nothing of nbench, registers none of its tests, and builds no
+library nothing links. Only the header-only tree runs it.
 
 `unit` tests the harness's C++ in its process (`tests/unit_*.cpp`), with
 [ntest](https://github.com/romanpauk/ntest), nbench's sibling, which the

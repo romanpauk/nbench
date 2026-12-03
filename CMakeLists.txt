@@ -9,6 +9,18 @@ project(nbench VERSION 0.1.0 LANGUAGES CXX)
 # It carries what a program compiled for it is compiled with (NBENCH_LINKED,
 # NBENCH_SHARED, NBENCH_FREESTANDING and -ffreestanding, NBENCH_NO_PERF).
 # nbench::main gives a program of cases its main.
+#
+# Used by another project (add_subdirectory, FetchContent) nbench is its
+# harness only: it installs nothing (NBENCH_INSTALL), builds none of its own
+# tests (NBENCH_BUILD_TESTS), and its libraries build only when a target
+# links them. It sets no variable of the project's, nor CMAKE_* flags; its
+# targets and cache entries are nbench_ and NBENCH_ names.
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(nbench_top ON)
+else()
+  set(nbench_top OFF)
+endif()
+
 option(NBENCH_HEADER_ONLY "The harness header-only, not a library" ON)
 if(NBENCH_HEADER_ONLY)
   set(nbench_form header)
@@ -46,13 +58,17 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT NBENCH_HAVE_PERF_EVENT_H)
   message(STATUS "nbench: no <linux/perf_event.h>: no hardware counters")
 endif()
 
-if(PROJECT_IS_TOP_LEVEL)
-  option(NBENCH_BUILD_TESTS "Build the example and the harness checks" ON)
-else()
-  option(NBENCH_BUILD_TESTS "Build the example and the harness checks" OFF)
+option(NBENCH_BUILD_TESTS "Build the example and the harness checks"
+  ${nbench_top})
+option(NBENCH_INSTALL "Install nbench and its package" ${nbench_top})
+
+# Not in the project's `all` when it is another's, and not installed: built
+# when a target links them.
+set(nbench_exclude)
+if(NOT nbench_top AND NOT NBENCH_INSTALL)
+  set(nbench_exclude EXCLUDE_FROM_ALL)
 endif()
 
-include(GNUInstallDirs)
 if(NOT NBENCH_FREESTANDING)
   find_package(Threads REQUIRED)
 endif()
@@ -67,25 +83,32 @@ if(nbench_form STREQUAL "header")
   set(scope INTERFACE)
 else()
   string(TOUPPER ${nbench_form} type)
-  add_library(nbench_nbench ${type} src/nbench.cpp)
+  add_library(nbench_nbench ${type} ${nbench_exclude} src/nbench.cpp)
   set(scope PUBLIC)
   set_target_properties(nbench_nbench PROPERTIES OUTPUT_NAME nbench)
   target_compile_definitions(nbench_nbench PUBLIC NBENCH_LINKED)
   target_compile_options(nbench_nbench PRIVATE -fno-exceptions -fno-rtti)
 endif()
 set_target_properties(nbench_nbench PROPERTIES EXPORT_NAME nbench)
-target_include_directories(nbench_nbench ${scope}
-  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+if(NBENCH_INSTALL)
+  include(GNUInstallDirs)
+  target_include_directories(nbench_nbench ${scope}
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+else()
+  target_include_directories(nbench_nbench ${scope}
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
+endif()
 target_compile_features(nbench_nbench ${scope} cxx_std_17)
 if(nbench_form STREQUAL "shared")
   target_compile_definitions(nbench_nbench PUBLIC NBENCH_SHARED)
   set_target_properties(nbench_nbench PROPERTIES CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
   include(CheckCXXSourceCompiles)
+  set(nbench_required ${CMAKE_REQUIRED_LINK_OPTIONS})
   set(CMAKE_REQUIRED_LINK_OPTIONS -nostdlib++)
   check_cxx_source_compiles("int main() { return 0; }" NBENCH_HAVE_NOSTDLIBXX)
-  unset(CMAKE_REQUIRED_LINK_OPTIONS)
+  set(CMAKE_REQUIRED_LINK_OPTIONS ${nbench_required})
   if(NBENCH_HAVE_NOSTDLIBXX)
     target_link_options(nbench_nbench PRIVATE -nostdlib++)
   endif()
@@ -105,7 +128,7 @@ endif()
 add_library(nbench::nbench ALIAS nbench_nbench)
 
 # nbench::main: main (NBENCH_MAIN), for a program of cases without one.
-add_library(nbench_main STATIC src/main.cpp)
+add_library(nbench_main STATIC ${nbench_exclude} src/main.cpp)
 target_link_libraries(nbench_main PUBLIC nbench_nbench)
 target_compile_options(nbench_main PRIVATE -fno-exceptions -fno-rtti)
 if(NBENCH_FREESTANDING)
@@ -115,25 +138,27 @@ set_target_properties(nbench_main PROPERTIES EXPORT_NAME main)
 add_library(nbench::main ALIAS nbench_main)
 
 # find_package(nbench): nbench::nbench of the form built, and nbench::main.
-include(CMakePackageConfigHelpers)
-install(DIRECTORY include/nbench DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(TARGETS nbench_nbench nbench_main EXPORT nbench-targets
-  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-set(nbench_cmake ${CMAKE_INSTALL_LIBDIR}/cmake/nbench)
-install(EXPORT nbench-targets NAMESPACE nbench:: FILE nbench-targets.cmake
-  DESTINATION ${nbench_cmake})
-configure_file(cmake/nbench-config.cmake.in nbench-config.cmake @ONLY)
-set(arch_independent)
-if(nbench_form STREQUAL "header")
-  set(arch_independent ARCH_INDEPENDENT)
+if(NBENCH_INSTALL)
+  include(CMakePackageConfigHelpers)
+  install(DIRECTORY include/nbench DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(TARGETS nbench_nbench nbench_main EXPORT nbench-targets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  set(nbench_cmake ${CMAKE_INSTALL_LIBDIR}/cmake/nbench)
+  install(EXPORT nbench-targets NAMESPACE nbench:: FILE nbench-targets.cmake
+    DESTINATION ${nbench_cmake})
+  configure_file(cmake/nbench-config.cmake.in nbench-config.cmake @ONLY)
+  set(arch_independent)
+  if(nbench_form STREQUAL "header")
+    set(arch_independent ARCH_INDEPENDENT)
+  endif()
+  write_basic_package_version_file(nbench-config-version.cmake
+    COMPATIBILITY SameMinorVersion ${arch_independent})
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/nbench-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/nbench-config-version.cmake
+    DESTINATION ${nbench_cmake})
 endif()
-write_basic_package_version_file(nbench-config-version.cmake
-  COMPATIBILITY SameMinorVersion ${arch_independent})
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/nbench-config.cmake
-  ${CMAKE_CURRENT_BINARY_DIR}/nbench-config-version.cmake
-  DESTINATION ${nbench_cmake})
 
 if(NBENCH_BUILD_TESTS)
   enable_language(C)
@@ -233,6 +258,15 @@ if(NBENCH_BUILD_TESTS)
         ${CMAKE_BINARY_DIR} --target nbench_abi_mismatch --config $<CONFIG>)
       set_tests_properties(harness_abi_tag PROPERTIES PASS_REGULAR_EXPRESSION
         "undefined (reference to|symbol).*nbench::v[0-9]+_linked_hosted_noperf::")
+    endif()
+
+    # Used by another project: header-only and static, by add_subdirectory
+    # and FetchContent (in the header-only tree: it builds both itself).
+    if(nbench_form STREQUAL "header")
+      add_test(NAME consumer COMMAND ${CMAKE_COMMAND}
+        -DSOURCE=${PROJECT_SOURCE_DIR} -DBINARY=${CMAKE_BINARY_DIR}/consumer
+        -DGENERATOR=${CMAKE_GENERATOR} -DCXX=${CMAKE_CXX_COMPILER}
+        -P ${PROJECT_SOURCE_DIR}/tests/consumer.cmake)
     endif()
   else()
     # A freestanding program with the hooks (tests/freestanding.cpp), which
