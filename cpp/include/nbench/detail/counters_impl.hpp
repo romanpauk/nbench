@@ -59,9 +59,7 @@ NBENCH_OUTLINE const char *Counters::why(int error) {
   case off:
     return "counting is off";
   default:
-#if defined(NBENCH_PERF) && !defined(NBENCH_FREESTANDING)
-    return strerror(error);
-#elif defined(NBENCH_PERF)
+#if defined(NBENCH_PERF)
     return words(error);
 #else
     return "error";
@@ -293,7 +291,7 @@ NBENCH_IMPL const char *Counters::add(Table &t, const char *spec) {
   return nullptr;
 }
 
-#if defined(NBENCH_PERF) && defined(NBENCH_FREESTANDING)
+#if defined(NBENCH_PERF)
 NBENCH_IMPL const char *Counters::words(int error) {
   switch (error) {
   case EPERM:
