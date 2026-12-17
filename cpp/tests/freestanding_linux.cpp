@@ -149,6 +149,7 @@ static void touch(nbench::State &s) {
   size_t at = 0;
   for ([[maybe_unused]] auto _ : s) {
     pages[at] = 1;
+    nbench::keep(pages[at]);
     at = (at + 4096) % sizeof pages;
   }
 }
