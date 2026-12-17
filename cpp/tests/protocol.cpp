@@ -35,7 +35,7 @@ static void long_line(nbench::State &s) {
     long_key[i] = static_cast<char>('a' + i % 26);
   }
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x = mix(x);
     nbench::keep(x);
   }
@@ -44,21 +44,21 @@ static void long_line(nbench::State &s) {
 NBENCH(long_line, "long_line", nbench::iterations{10});
 
 static void count_clash(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.add("cycles", 7);
 }
 NBENCH(count_clash, "clash/count", nbench::iterations{10});
 
 static void value_clash(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.counter("rss_kb", 1.0);
 }
 NBENCH(value_clash, "clash/value", nbench::iterations{10});
 
 static void both_clash(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.add("bytes", 1);
   s.counter("bytes", 1.0);
@@ -66,7 +66,7 @@ static void both_clash(nbench::State &s) {
 NBENCH(both_clash, "clash/both", nbench::iterations{10});
 
 static void values(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.counter("tiny", 1e-7);
   s.counter("third", 1.0 / 3);
@@ -82,7 +82,7 @@ NBENCH(values, "values", nbench::iterations{10});
 // thread calibrating within its loop, of two threads, and in a while loop.
 static void ten(nbench::State &s) {
   uint64_t x = 1, n = 0;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x = mix(x);
     nbench::keep(x);
     if (++n == 10) {
@@ -110,7 +110,7 @@ NBENCH(ten_while, "early/while", nbench::iterations{1000000});
 
 // Pauses for each iteration: what a pause and resume cost.
 static void pause_each(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     s.pause();
     s.resume();
   }
@@ -120,7 +120,7 @@ NBENCH(pause_each, "pause/each", nbench::iterations{2000});
 // Paused most of its time, so that its wall time ends it.
 static void pause_most(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     s.pause();
     for (int i = 0; i < 2000; ++i) {
       x = mix(x);
@@ -133,7 +133,7 @@ NBENCH(pause_most, "pause/most");
 
 static void hash(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x = mix(x);
     nbench::keep(x);
   }
@@ -160,7 +160,7 @@ static void align(nbench::State &s) {
   for (char &c : line) {
     c = 1;
   }
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     char *at = line;
     nbench::keep(at);
     uint64_t sum = 0;
@@ -178,7 +178,7 @@ NBENCH(align, "stack/align");
 // The counters as the process has them (--counter): how many, and where
 // cycles and an absent one are.
 static void counter_names(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.counter("named", nbench::Counters::size());
   s.counter("cycles_at", nbench::Counters::index("cycles"));
@@ -188,7 +188,7 @@ NBENCH(counter_names, "counters/names", nbench::iterations{1});
 
 // The CPUs the process may run on (--cpus): how many, and the first.
 static void affinity(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
 #if defined(_WIN32)
   DWORD_PTR mask = 0, system = 0;
@@ -213,7 +213,7 @@ NBENCH(affinity, "affinity", nbench::iterations{1});
 
 // A minute in one iteration: a run that outlives its timeout.
 static void sleep(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     nbench::platform::sleep_ms(60000);
   }
 }

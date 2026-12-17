@@ -51,6 +51,9 @@ bool number(const char *text, uint64_t &out) {
 } // namespace
 
 #if defined(OVERHEAD_RAW)
+#if defined(NBENCH_FREESTANDING)
+extern "C"
+#endif
 int main(int argc, char **argv) {
   if (argc != 3) {
     return 2;
@@ -102,14 +105,14 @@ int main(int argc, char **argv) {
 }
 #else
 static void empty(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
 }
 NBENCH(empty, "overhead/empty");
 
 static void hash(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x = mix(x);
     nbench::keep(x);
   }
@@ -119,7 +122,7 @@ NBENCH(hash, "overhead/hash");
 static void batch(nbench::State &s) {
   s.operations(batch_operations);
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     for (uint64_t j = 0; j < batch_operations; ++j) {
       x = mix(x);
     }

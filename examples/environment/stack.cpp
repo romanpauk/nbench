@@ -24,7 +24,7 @@ static void copy(nbench::State &s) {
   const auto size = s.arg(0);
   char from[8192], to[8192];
   memset(from, 1, sizeof from);
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     nbench::keep(from);
     memcpy(to, from, size);
     nbench::keep(to);
@@ -39,7 +39,7 @@ NBENCH(copy, "stack/copy", nbench::args{{1000}, {4000}});
 static void align(nbench::State &s) {
   char line[192];
   memset(line, 0, sizeof line);
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     char *at = line;
     nbench::keep(at);
     uint64_t sum = 0;
@@ -58,7 +58,7 @@ NBENCH(align, "stack/align");
 // alignment.
 static void mix(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x ^= x >> 33;
     x *= 0xff51afd7ed558ccdull;
     nbench::keep(x);

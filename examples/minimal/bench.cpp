@@ -20,7 +20,7 @@ static uint64_t mix(uint64_t x) {
 
 static void hash(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x = mix(x);
     nbench::keep(x);
   }
@@ -35,7 +35,7 @@ static void sum(nbench::State &s) {
     words[i] = i;
   }
   uint64_t total = 0;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     for (uint64_t i = 0; i < size; ++i) {
       total += words[i];
     }
@@ -50,7 +50,7 @@ NBENCH(sum, "sum", nbench::args{{64}, {4096}, {65536}});
 // operations, so it falls as threads are added.
 static void parallel(nbench::State &s) {
   uint64_t x = static_cast<uint64_t>(s.thread_index()) + 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x = mix(x);
     nbench::keep(x);
   }
@@ -100,7 +100,7 @@ static void own(nbench::State &s) {
   static Worker workers[8];
   const auto n = static_cast<int>(s.arg(0));
   uint64_t ns = 0;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     const uint64_t start = nbench::platform::now_ns();
     for (int i = 0; i < n; ++i) {
       workers[i].iterations = 1000;
