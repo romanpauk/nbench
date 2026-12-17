@@ -1,6 +1,6 @@
 """A fixture made here: results documents written by hand, packed by
 report/dataset.py as nbench packs a page's data, so the format the page's
-tests read (web/public/fixtures) is the format nbench writes now. The other
+tests read (explorer/public/fixtures) is the format nbench writes now. The other
 fixtures are of projects elsewhere; this one has what they lack:
 
     a variant that did not run a case another ran (suite t: fast runs
@@ -16,7 +16,7 @@ fixtures are of projects elsewhere; this one has what they lack:
     between two of every suite (the later compared with the earlier), a
     failed gate's run that the run after it is not compared with
 
-    python3 python/tests/synthetic.py    writes web/public/fixtures/synthetic.b64
+    python3 python/tests/synthetic.py    writes explorer/public/fixtures/synthetic.b64
                                          (then python3 python/tests/vectors.py)
 
 python/tests/test_synthetic.py checks that the file is what this writes."""
@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "python"))
 from nbench.model import History  # noqa: E402
 from nbench.report import dataset  # noqa: E402
 
-OUT = ROOT / "web" / "public" / "fixtures" / "synthetic.b64"
+OUT = ROOT / "explorer" / "public" / "fixtures" / "synthetic.b64"
 
 
 def metric(label, unit, better, section, order, **more):

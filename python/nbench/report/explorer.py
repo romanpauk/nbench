@@ -1,6 +1,6 @@
 """The explorer: one page of one run or of every run in a reports directory.
 
-The page is built from web/ into explorer.html (npm run build) and carries
+The page is built from explorer/ into explorer.html (npm run build) and carries
 the packed dataset (dataset.py)."""
 
 import os
@@ -18,7 +18,7 @@ WINDOW = 200
 
 
 def page(packed, project):
-    """The built page (web/, npm run build) with the packed data in it."""
+    """The built page (explorer/, npm run build) with the packed data in it."""
     template = resources.files(__package__).joinpath("explorer.html").read_text()
     title = f"{project} bench".strip().replace("<", "&lt;")
     return template.replace("__NBENCH_TITLE__", title).replace(
@@ -42,7 +42,7 @@ def write_run(out, document):
 
 def export(path, limit=None):
     """The packed dataset of a run directory or a reports directory, for
-    the page's development (web/public/fixtures)."""
+    the page's development (explorer/public/fixtures)."""
     path = Path(path)
     found: list[tuple[Path | None, store.Document]]
     if (path / "results.json").exists():

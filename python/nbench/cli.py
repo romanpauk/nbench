@@ -9,7 +9,7 @@
     nbench import PATH...               runs of another machine or CI, merged
     nbench history add|prune ...        runs kept between builds (CI): a
                                         history of run files or an archive
-    nbench export PATH -o FILE          the explorer's packed data (web/fixtures)
+    nbench export PATH -o FILE          the explorer's packed data (explorer/fixtures)
     nbench query WHAT [--json]          runs, changes, gaps, case, trend,
                                         compare, explain: the answers the
                                         agent interface gives

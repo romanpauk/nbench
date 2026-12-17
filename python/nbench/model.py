@@ -1,5 +1,5 @@
 """The results of runs as every reader sees them: report.md, nbench diff,
-queries, the agent interface and the explorer (whose web/src/data/model.ts
+queries, the agent interface and the explorer (whose explorer/src/data/model.ts
 reads the same model, packed by report/dataset.py).
 
     History   runs, oldest first, and their suites
@@ -120,7 +120,7 @@ class Run:
         self.meta: Document = meta
 
     def describe(self, href: str = "", commit_url: str = "") -> dict[str, Any]:
-        """The run as the explorer's data has it (web/src/data/schema.ts)."""
+        """The run as the explorer's data has it (explorer/src/data/schema.ts)."""
         meta = self.meta
         return {
             "id": self.id,
@@ -269,7 +269,7 @@ class Suite:
     seen) and each case's result under each entry.
 
     Results are held compact, as the explorer holds them (report/
-    dataset.py, web/src/data/model.ts): a cell is a case under an entry,
+    dataset.py, explorer/src/data/model.ts): a cell is a case under an entry,
     the cells of an entry (its frame) are consecutive and by case; each
     metric is a Column of the cells that have it."""
 

@@ -2,7 +2,7 @@
 is real, where a reference is behind, why a metric moved, a series' noise
 band, comparisons along a dimension. Pure functions over model.History;
 every reader (report.md, nbench diff, queries, the agent interface) uses
-these, and web/src/analysis is the explorer's copy of the same rules.
+these, and explorer/src/analysis is the explorer's copy of the same rules.
 
 Two quantities decide what is reported:
 

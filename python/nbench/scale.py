@@ -12,7 +12,7 @@ puts the median of the numbers between 1 and 1000 (1024 for KiB..) and
 gives every number the decimals that show the median to `digits`
 significant digits.
 
-The page has the same rules (web/src/ui/format.ts), held to these by
+The page has the same rules (explorer/src/ui/format.ts), held to these by
 python/tests/vectors.py."""
 
 import math

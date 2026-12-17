@@ -14,7 +14,7 @@ def unzipped(packed):
 
 class Synthetic(unittest.TestCase):
     def test_fixture_is_current(self):
-        """web/public/fixtures/synthetic.b64 is what python/tests/synthetic.py
+        """explorer/public/fixtures/synthetic.b64 is what python/tests/synthetic.py
         packs now, so a change of dataset.py fails until the fixture is written
         again. Compared unzipped: another zlib compresses the same bytes
         to others."""

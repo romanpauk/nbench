@@ -210,7 +210,7 @@ class Analysis(unittest.TestCase):
 
 class Vectors(unittest.TestCase):
     def test_vectors_are_current(self):
-        """web/test/vectors.json is what python/tests/vectors.py writes from
+        """explorer/test/vectors.json is what python/tests/vectors.py writes from
         the fixtures and python/nbench/analysis.py: the page is checked against what
         nbench computes now."""
         import vectors

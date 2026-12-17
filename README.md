@@ -862,8 +862,10 @@ uv run coverage run -m unittest discover -s python/tests && uv run coverage comb
 uv run pre-commit install         # the same before each commit
 ```
 
-`.github/workflows/ci.yml` runs all of these, the harness' tests in a tree of
-each form, and the explorer's types, tests, build (the committed page must be what the source
+`.github/workflows/ci.yml` runs all of these on changes and daily: the
+harness's tests in a tree of each form, by GCC 14/15 and Clang 20/22 on Ubuntu
+26.04 x86_64 and arm64, a MinGW-w64 cross build's Windows checks, and the
+explorer's types, tests, build (the committed page must be what the source
 builds) and browser tests.
 
 ## Inside
@@ -880,27 +882,27 @@ One reading of results, several front ends:
 | `mcp.py` | `nbench mcp`: each question a tool, its schema from the query's signature |
 | `jobs.py` | measurements started for an agent: `nbench run` or `ab` in a process of their own, kept in `.jobs/` |
 | `report/` | report.md, and the explorer's data: the model packed (`dataset.py`) |
-| `web/` | the explorer: `src/data/model.ts` reads the packed model, `src/analysis` holds the page's copy of the analysis' rules |
+| `explorer/` | the explorer: `src/data/model.ts` reads the packed model, `src/analysis` holds the page's copy of the analysis' rules |
 
 A metric's definition is the latest run's that defines it, for every run.
 
 ## The explorer's source
 
-The page is an application in `web/` (TypeScript, Preact, Observable Plot),
+The page is an application in `explorer/` (TypeScript, Preact, Observable Plot),
 built by Vite into one HTML file, `python/nbench/report/explorer.html`, which is
 committed: nbench needs neither Node nor the network to write a page. The data
 goes in its `nbench-data` slot.
 
 ```sh
-cd web && npm ci
+cd explorer && npm ci
 npm run dev        # http://localhost:5173/?fixture=nalloc: the fixtures in public/fixtures
 npm run build      # type check, build, install into python/nbench/report/explorer.html
 npm test           # the analysis, on the fixtures, against test/vectors.json
 npx playwright install chromium-headless-shell && npm run e2e   # every view in a browser; screenshots in e2e/screens
 ```
 
-A fixture is `nbench export -o web/public/fixtures/NAME.b64` of a reports
-directory. `python3 python/tests/vectors.py` writes `web/test/vectors.json`: what
+A fixture is `nbench export -o explorer/public/fixtures/NAME.b64` of a reports
+directory. `python3 python/tests/vectors.py` writes `explorer/test/vectors.json`: what
 `python/nbench/analysis.py` computes from each fixture (changes, explanations, noise
 bands, comparisons, flags), which the page's analysis must compute too. A test
 fails when the file is not what the script writes, so a rule changed in one
@@ -919,7 +921,7 @@ keeps what it imports so too.
 
 `results.json` carries `"schema"`, the version of its shape (`store.SCHEMA`);
 the explorer's packed data carries its own (`dataset.SCHEMA`, which
-`web/src/data/schema.ts` reads). What only adds, such as a key, a metric or a
+`explorer/src/data/schema.ts` reads). What only adds, such as a key, a metric or a
 field of a definition, keeps the version: readers ignore what they do not
 know, and `store.fill` gives older documents what they lack (the page takes
 added fields as optional). A change of shape or meaning raises it, with a step

@@ -1,28 +1,36 @@
 # nbench's own checks: the Python package (lint, types, tests with
 # coverage), the harness (C++), and the explorer page (types, tests, build,
-# browser tests).
+# browser tests). The harness is built and tested in every form (header-only,
+# static, shared, freestanding static, freestanding without perf, without
+# perf) by GCC 14/15 and Clang 20/22 on Ubuntu 26.04 x86_64 and arm64, and a
+# MinGW-w64 cross build checks the Windows programs' symbols where the host
+# cannot run them. Each build tree's tests check the form the options choose;
+# the header-only tree also checks nbench used by another project.
 
 name: ci
 
-# Off: runs only when started by hand (Actions, ci, Run workflow). To run
-# it on every change again, add back:
-#   push:
-#   pull_request:
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "0 0 * * *" # Daily
+  pull_request:
+  push:
+    branches:
+      - master
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   python:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.0
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -53,13 +61,27 @@ jobs:
           uv run coverage combine
           uv run coverage report
 
-  # The harness of each form the options build: a build tree's tests check
-  # its own form (the python test the runner's, of the header-only one).
-  harness:
-    runs-on: ubuntu-latest
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: failure-python
+          if-no-files-found: ignore
+          path: |
+            build/CMakeFiles/CMakeOutput.log
+            build/CMakeFiles/CMakeError.log
+            build/Testing/Temporary
+
+  linux:
+    name: linux-x64 / ${{ matrix.compiler }} / ${{ matrix.form }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        compiler: [g++-14, g++-15, clang++-20, clang++-22]
+        form:
+          [header, static, shared, freestanding-static, freestanding-no-perf, no-perf]
         include:
           - form: header
             options: ""
@@ -73,35 +95,153 @@ jobs:
             options: -DNBENCH_FREESTANDING=ON -DNBENCH_PERF=OFF
           - form: no-perf
             options: -DNBENCH_PERF=OFF
-    name: harness (${{ matrix.form }})
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.0
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
 
+      - name: Install compiler
+        run: |
+          if ! command -v ${{ matrix.compiler }} >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ${{ matrix.compiler }}
+          fi
+          if ! command -v ninja >/dev/null; then
+            sudo apt-get install -y ninja-build
+          fi
+
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
-          cmake --build build -j
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} ${{ matrix.options }}
+          cmake --build build
 
       - name: Test
-        run: ctest --test-dir build -E python --output-on-failure
+        run: ctest --test-dir build -E python -j4 --output-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: failure-linux-x64-${{ matrix.compiler }}-${{ matrix.form }}
+          if-no-files-found: ignore
+          path: |
+            build/CMakeFiles/CMakeOutput.log
+            build/CMakeFiles/CMakeError.log
+            build/Testing/Temporary
+
+  linux-arm64:
+    name: linux-arm64 / ${{ matrix.compiler }} / ${{ matrix.form }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++-14, g++-15, clang++-20, clang++-22]
+        form:
+          [header, static, shared, freestanding-static, freestanding-no-perf, no-perf]
+        include:
+          - form: header
+            options: ""
+          - form: static
+            options: -DNBENCH_HEADER_ONLY=OFF
+          - form: shared
+            options: -DNBENCH_HEADER_ONLY=OFF -DBUILD_SHARED_LIBS=ON
+          - form: freestanding-static
+            options: -DNBENCH_FREESTANDING=ON -DNBENCH_HEADER_ONLY=OFF
+          - form: freestanding-no-perf
+            options: -DNBENCH_FREESTANDING=ON -DNBENCH_PERF=OFF
+          - form: no-perf
+            options: -DNBENCH_PERF=OFF
+    steps:
+      - uses: actions/checkout@v7.0.0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install compiler
+        run: |
+          if ! command -v ${{ matrix.compiler }} >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ${{ matrix.compiler }}
+          fi
+          if ! command -v ninja >/dev/null; then
+            sudo apt-get install -y ninja-build
+          fi
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} ${{ matrix.options }}
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build -E python -j4 --output-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: failure-linux-arm64-${{ matrix.compiler }}-${{ matrix.form }}
+          if-no-files-found: ignore
+          path: |
+            build/CMakeFiles/CMakeOutput.log
+            build/CMakeFiles/CMakeError.log
+            build/Testing/Temporary
+
+  mingw-cross:
+    name: linux-x64 / mingw-w64 cross / header
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++-15 g++-mingw-w64-x86-64-posix
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-15
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build -R '^harness_windows$' --output-on-failure
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: failure-mingw-cross
+          if-no-files-found: ignore
+          path: |
+            build/CMakeFiles/CMakeOutput.log
+            build/CMakeFiles/CMakeError.log
+            build/Testing/Temporary
 
   explorer:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     defaults:
       run:
-        working-directory: web
+        working-directory: explorer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.0
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: explorer/package-lock.json
 
       - run: npm ci
 
@@ -117,3 +257,14 @@ jobs:
         run: |
           npx playwright install --with-deps chromium-headless-shell
           npm run e2e
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: failure-explorer
+          if-no-files-found: ignore
+          path: |
+            explorer/e2e/screens
+            explorer/e2e/results
+            explorer/test-results

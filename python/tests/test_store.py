@@ -146,7 +146,7 @@ class Schemas(unittest.TestCase):
         from nbench.report import dataset
 
         ts = (
-            Path(__file__).parents[2] / "web" / "src" / "data" / "schema.ts"
+            Path(__file__).parents[2] / "explorer" / "src" / "data" / "schema.ts"
         ).read_text()
         self.assertIn(f"export const SCHEMA = {dataset.SCHEMA};", ts)
 

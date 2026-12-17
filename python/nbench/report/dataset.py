@@ -1,5 +1,5 @@
 """The explorer's data: model.History packed as the page reads it
-(web/src/data/schema.ts is the same contract, web/src/data/model.ts the
+(explorer/src/data/schema.ts is the same contract, explorer/src/data/model.ts the
 same model).
 
 A suite's results are as model.Suite holds them: each entry's cells (a
@@ -32,7 +32,7 @@ from array import array
 
 from .. import analysis
 
-# the version of the packed data (web/src/data/schema.ts SCHEMA): fields
+# the version of the packed data (explorer/src/data/schema.ts SCHEMA): fields
 # added keep it, a change of shape raises it (README, Versions)
 SCHEMA = 3
 

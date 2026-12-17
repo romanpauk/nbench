@@ -213,7 +213,7 @@ class Query:
         return found
 
     def view(self, **route: Any) -> str:
-        """The explorer page showing this, its address as web/src/state
+        """The explorer page showing this, its address as explorer/src/state
         holds it (defaults left out)."""
         defaults = {"vs": "auto", "cmode": "base"}
         params = {

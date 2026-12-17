@@ -1,10 +1,10 @@
 """Test vectors for the explorer: what python/nbench/analysis.py computes from each
-fixture's data (web/public/fixtures; synthetic.b64 is python/tests/synthetic.py's),
-which web/test/vectors.test.ts requires the page's own analysis
-(web/src/analysis) to compute too.
+fixture's data (explorer/public/fixtures; synthetic.b64 is python/tests/synthetic.py's),
+which explorer/test/vectors.test.ts requires the page's own analysis
+(explorer/src/analysis) to compute too.
 
-    python3 python/tests/vectors.py    writes web/test/vectors.json, and
-                                       web/test/scales.json: how
+    python3 python/tests/vectors.py    writes explorer/test/vectors.json, and
+                                       explorer/test/scales.json: how
                                        python/nbench/scale.py writes numbers
 
 python/tests/test_analysis.py checks that the file is what this writes, so a
@@ -23,9 +23,9 @@ from nbench.model import History  # noqa: E402
 from nbench.report import dataset  # noqa: E402
 from nbench.scale import scale  # noqa: E402
 
-FIXTURES = ROOT / "web" / "public" / "fixtures"
-OUT = ROOT / "web" / "test" / "vectors.json"
-SCALES = ROOT / "web" / "test" / "scales.json"
+FIXTURES = ROOT / "explorer" / "public" / "fixtures"
+OUT = ROOT / "explorer" / "test" / "vectors.json"
+SCALES = ROOT / "explorer" / "test" / "scales.json"
 COLUMN = 12  # the first values of each metric of each fixture's suites
 EXPLAINED = 40  # explanations of the first changes of each fixture
 TRENDS = 4  # cases of each suite followed over the runs
