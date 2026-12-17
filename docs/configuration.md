@@ -1,12 +1,14 @@
 # Configuration
 
+nbench loads `nbench_conf.py` (or `benchmarks/nbench_conf.py`) by searching
+from the working directory upward. A minimal config looks like this:
+
 ```python
-# nbench_conf.py (or benchmarks/nbench_conf.py), found from the working directory up
 from nbench import *
 
 config = Config(
     name="minimal",
-    build=[cmake(targets=["bench"])],          # how git:REF and cmake:OPTS variants build
+    build=[cmake(targets=["bench"])],          # build steps for git:REF and cmake:OPTS variants
     suites=[
         Native("work", "{build}/bench", include="^(hash|sum)",
                params=r"^(?P<workload>[a-z]+)(?:/(?P<words>\d+))?", operation="word"),
@@ -15,109 +17,116 @@ config = Config(
 )
 ```
 
-**A suite** is one kind of workload, measured one way, with one set of metrics.
-**A case** is one measured thing in it, named by its parameters
-(`allocation/local/16/64/threads:4`: pattern, size, batch, threads). **A metric**
-is a quantity of a case, with a unit, a normalization (per operation, per run,
-per guest instruction), a better direction and its noise. What tells cases apart
-(an operation, a compiler phase, the call a latency is of) belongs in the case:
-when most metric keys of a suite appear in few of its cases, the run warns that
-they look like cases.
+A **suite** describes one kind of workload and how it is measured. A **case**
+is one measured item within a suite; its name encodes its parameters
+(`allocation/local/16/64/threads:4`: pattern, size, batch, and thread count).
+A **metric** describes one measured quantity with its unit, normalization (per
+operation, per run, per guest instruction), better direction, and noise. An
+operation, compiler phase, or call site belongs in the case name, not in a
+metric key. If most metric keys of a suite appear in only a few cases, nbench
+warns that they look like cases.
 
-`examples/minimal` is a complete one. A config is Python so that a project
-can keep its own parsers, fixtures and checks there; the root of its repository
-is on `sys.path`, so it can import the project's modules.
+See `examples/minimal` for a complete config. Configs are Python files so that
+projects can define their own parsers, fixtures, and checks. The repository
+root is added to `sys.path`, so a config can import project modules.
 
 ## Variants
 
-`-v NAME=VALUE` passes VALUE to `Config(variant=...)`, a function returning a
-`Variant`; without one, VALUE becomes `{build}` and `{value}`.
+`-v NAME=VALUE` calls `Config(variant=...)` with the given name and value and
+expects a `Variant`. If no variant function is configured, VALUE is available
+as `{build}` and `{value}`.
 
-- `git:REF`: the commit's tree (extracted with `git archive` into the cache; the
-  repository is not touched), built by the config's `build` steps. The factory
-  gets `"{build}"` (or `"{tree}"` without build steps). The commit's submodules,
-  nested ones too, are in the tree at the commits it pins, taken from their
-  repositories as this checkout has them (a worktree's too); a pinned commit
-  that is not there fails the variant, naming the submodule and the commit to
-  fetch. nbench fetches nothing.
-- `cmake:OPTIONS`: the working tree built with the config's `cmake` step and
-  these options added.
+- `git:REF` extracts the committed tree with `git archive` into the cache,
+  without touching the working repository, and builds it with the config's
+  build steps. The variant gets `{build}`, or `{tree}` when there are no build
+  steps. Submodules, including nested submodules, are included at the commits
+  pinned by the tree, taken from the local checkout or worktree. If a pinned
+  commit is missing, the variant fails and names the submodule and commit to
+  fetch. nbench does not fetch anything itself.
+- `cmake:OPTIONS` builds the current working tree with the config's `cmake`
+  step and the given options.
 
-```python
-def allocator(name, path):
-    return Variant(name, artifact=path,
-                   env={"LD_PRELOAD": path or None},               # None unsets
-                   verify=lambda ctx: None if same_file(ctx["allocation_provider"], path)
-                                      else "served by " + ctx["allocation_provider"],
-                   requires="{bench} --benchmark_list_tests")      # else the variant is skipped
-```
+A `Variant` can define substitutions as keyword arguments (for example
+`Variant("cpu", run="build/rvg-run --stats")` defines `{run}`), an
+environment, preparation steps such as `worktree(ref)` or `cmake(...)`,
+`verify(context[, variant])` against context reported by the program, `parse`
+for a runner with different output, `resources={"gpu"}` to prevent two jobs
+from sharing a resource, and `requires`.
 
-A `Variant` takes substitutions as keywords (`Variant("cpu", run="build/rvg-run
---stats")` makes `{run}`), an environment, `prepare` steps (`worktree(ref)`,
-`cmake(...)`), `verify(context[, variant])` against what the program reported
-about itself, `parse` for a runner whose output differs, `resources={"gpu"}`
-that no two running jobs share, and `requires`. `parse=parser` parses every
-suite that has no parser of its own (a `Command` without `parse`: the runner's
-stats line in each); `parse={suite: parser}` replaces the parser of the suites
-it names, and its `"*"` is the parser of every suite that has none of its own.
-A `Native` or `GoogleBenchmark` suite keeps its protocol unless the dict names
-it.
-`Config(matrix={"compiler": ["g++", "clang++"]})` crosses every variant with each
-value, named `this[g++]`, each compared with the reference of its own cell.
+`parse=parser` sets the parser for every suite that has no parser of its own;
+for a `Command` suite without `parse`, it parses the runner's stats line.
+`parse={suite: parser}` overrides the parser only for the named suites, with
+`"*"` as the fallback parser. A `Native` or `GoogleBenchmark` suite keeps its
+own protocol unless it is explicitly named.
+
+`Config(matrix={"compiler": ["g++", "clang++"]})` combines each variant with
+every value in the matrix. The resulting variants are named `this[g++]` and
+compared against the reference within the same matrix cell.
 
 ## Suites
 
-| suite | cases | a run |
+| suite | cases | how each case runs |
 |---|---|---|
-| `Native(name, binary)` | `binary --list` | `--run CASE`, the nbench protocol; `binary` may be `binary(variant) -> path`, called once per variant, which builds the program |
-| `GoogleBenchmark(name, binary)` | `--benchmark_list_tests` | `--benchmark_filter=^CASE$ --benchmark_format=json` |
-| `Command(name, run, values=...)` | each combination of values (or a list of them), or each entry of `run` when it is a dict | `sh -c`, parsed by `parse` and collectors |
-| `Programs(name, {title: command})` | each program whose tools are installed | alone, under `usage()` and perf stat (counters) |
-| `Python(name, cases, measure)` | names, or `{name: parameters}` | `measure(case, variant)` in the nbench process |
+| `Native("name", binary)` | `binary --list` | `--run CASE` using the nbench protocol; `binary` may be a function `binary(variant) -> path`, called once per variant, that builds the program |
+| `GoogleBenchmark("name", binary)` | `--benchmark_list_tests` | `--benchmark_filter=^CASE$ --benchmark_format=json` |
+| `Command("name", run, values=...)` | every combination of `values`, or every entry when `run` is a dict | `sh -c`, parsed by `parse` and collectors |
+| `Programs("name", {title: command})` | every program whose tools are installed | runs the program alone under `usage()` and perf stat |
+| `Python("name", cases, measure)` | names, or `{name: parameters}` | `measure(case, variant)` inside the nbench process |
 
-One run can report several cases: a harness case's sub-cases
-(`latency/malloc`), or a Python measure's `{"cases": {name: metrics}}` (each
-operation a program counts). Several suites can take their cases from one
-program with `include`.
+A single run can report sub-cases (for example `latency/malloc` from a harness
+case) or several cases from a Python measure (`{"cases": {name: metrics}}`).
+Several suites can select cases from one program with `include`.
 
-Options every suite takes: `include` (regex of the program's cases the suite
-takes), `params` (a case's parameters: a regex with named groups or
-`params(name) -> dict`; `NAME:VALUE` parts of a name are parameters too),
-`metrics` (Metric definitions of this suite's keys, before the config's),
-`operation` (what an operation is: units per operation say "per element"), `group`, `alone` (regex of cases that run alone),
-`placement`, `min_time` (`{regex: (full, quick)}`), `max_wall`,
-`min_iterations`, `stable`, `iterations` and `in_process` (how long a case runs; see
-[Running](running.md)), `timeout` and `memory` (what a run may take before it is killed),
-`quick`, `repetitions`,
-`agree` (keys every run of a case must agree on across variants), `derive`
-(`{"cycles_per_instr": "cycles / guest_instructions"}` per run), `variants`
-(names or a predicate), `requires`, `counters`, `collectors`, `parse`, `primary` (the metric
-that ranks; `ns_per_op` or `wall_s` by default), `aggregate` (`best-run` keeps
-every metric of the repetition best by primary; `best-each` the best of each),
-`env`, and `exit_codes` (`None` for runners that pass on their guest's status).
+Common suite options:
 
-Parsers: `native`, `gbench`, `regex(pattern, keys, stream, scale)`, or any
-`fn(stdout, stderr, returncode) -> dict`. Collectors: `usage()`
-(`/usr/bin/time`: wall, user, system, peak memory, faults, switches), or a
-`collectors.Collector` of the project's.
+- `include` — regex selecting the program's cases to run
+- `params` — parses a case's parameters, either as a regex with named groups
+  or `params(name) -> dict`; `NAME:VALUE` components are also parameters
+- `metrics` — metric definitions for this suite, applied before the config's
+  definitions
+- `operation` — noun for what one operation is, used in unit descriptions
+  (for example, "per element")
+- `group`, `alone` (regex of cases that must run alone), and `placement`
+- run limits: `min_time` (`{regex: (full, quick)}`), `max_wall`,
+  `min_iterations`, `stable`, `iterations`, `in_process`, `timeout`, and
+  `memory`; see [Running](running.md)
+- `quick`, `repetitions`, and `aggregate` (`best-run` keeps all metrics from
+  the repetition with the best primary metric; `best-each` keeps the best of
+  each metric independently)
+- `agree` — metric keys that must agree across variants for a case; `derive`
+  computes per-run metrics from an expression
+- `variants` — a list of variant names or a predicate selecting which variants
+  run this suite
+- `requires`, `counters`, `collectors`, `parse`, `primary` (the ranking metric;
+  defaults to `ns_per_op` or `wall_s`), `env`, and `exit_codes` (`None` when
+  the runner's exit status follows the guest program)
 
-`Config(derive=[...])` computes values from the aggregated results, each case's
-from one repetition: the best by primary, as `best-run` keeps it, whatever the
-suite's `aggregate`. Under `best-each` every metric is its own best, often of
-another repetition, and a difference of two (a case less the base, slots over
-cycles) would mix runs; so a `best-each` suite shows each metric's best, and its
-steady state is of the best run. When no repetition is best (not every run has
-the primary), the run warns that a derivation mixes them.
-`steady_state(suite, base, per, of={"cycles": "cycles_steady"})` (each case less a
-trivial program's fixed cost, per unit) adds metrics to the suite's cases;
-`difference(suite, {label: (later, earlier, count)}, metrics, params=...)` makes a
-suite of differences of cases; `Derive(name, fn, into=suite)` does either
-(`reads={suite: [keys]}` names what it needs, for the warning when a variant
-has none of a key).
+Parsers are `native`, `gbench`, `regex(pattern, keys, stream, scale)`, or any
+function `fn(stdout, stderr, returncode) -> dict`. Collectors include `usage()`
+(from `/usr/bin/time`: wall time, user/system time, peak memory, faults, and
+context switches) or a project-defined `collectors.Collector`.
 
-A steady state's `derive={key: expression}` is computed from it: each metric the
-expression names is the case's less the base's, per unit, so a ratio of two is
-theirs past the fixed cost; `metrics=[Metric(...)]` defines what it makes.
+`Config(derive=[...])` computes values from aggregated results. Each
+derivation uses one repetition per case: the repetition with the best primary
+metric, as `best-run` does, regardless of the suite's `aggregate` setting.
+With `best-each`, every metric can come from a different repetition, so a
+combination of metrics (for example, one case minus a base case, or a ratio of
+two metrics) could mix runs. For that reason, a `best-each` suite reports each
+metric's individual best, and its steady state is computed from the best run.
+If no repetition is best (not every run has the primary metric), nbench warns
+that the derivation mixes repetitions.
+
+`steady_state(suite, base, per, of={"cycles": "cycles_steady"})` adds metrics
+to the suite's cases by subtracting a trivial case's fixed cost and dividing
+by `per`. `difference(suite, {label: (later, earlier, count)}, metrics,
+params=...)` creates a suite of differences between cases.
+`Derive(name, fn, into=suite)` supports either form; `reads={suite: [keys]}`
+declares the inputs for warnings when a variant lacks a key.
+
+A steady state's `derive={key: expression}` is evaluated from the steady-state
+values: each named metric is the case's metric minus the base's, per unit. A
+ratio of two metrics therefore compares both after subtracting the fixed cost.
+Define the resulting metrics with `metrics=[Metric(...)]`.
 
 ```python
 steady_state("pipeline", "hello", "guest_instructions", of={"cycles": "cycles_steady"},
@@ -131,79 +140,96 @@ steady_state("pipeline", "hello", "guest_instructions", of={"cycles": "cycles_st
 
 ## Counters
 
-`Counters(events, source, limit=6)`, as `Config(counters=...)` or a suite's
-`counters=`, are the hardware counters of each run. `events` is `{metric key:
-perf event}`, any event `perf stat -e` takes (`"instructions:u"`,
-`"L1-dcache-load-misses:u"`, `"r01c2:u"`, `"cpu/event=0xc2,umask=0x01/u"`, a
-vendor's `"ls_dmnd_fills_from_sys.dram_io_all:u"`), counting the modes of its
-modifier's `u`, `k` and `h` (`u` without one); keys are of `a-z`, `0-9` and
-`_`. `source` is what counts them: `"harness"`, the program itself (a `Native`
-suite's), per operation; or `"perf"`, `perf stat` around the program (any
-suite that runs one), the whole process per run. Without a source, a `Native`
-suite's are the harness's and a `Programs` suite's perf's; other suites count
-none. Without events, the source's own: the harness's six (below), or the
-first `limit` of a list of common ones that the host's perf counts.
+`Counters(events, source, limit=6)` configures hardware counters either as
+`Config(counters=...)` or as a suite's `counters=`. `events` maps metric keys
+to perf events accepted by `perf stat -e` (for example `"instructions:u"`,
+`"L1-dcache-load-misses:u"`, `"r01c2:u"`,
+`"cpu/event=0xc2,umask=0x01/u"`, or a vendor event such as
+`"ls_dmnd_fills_from_sys.dram_io_all:u"`). Event modifiers select user (`u`),
+kernel (`k`), and hypervisor (`h`) modes; user mode is the default. Counter keys
+may contain `a-z`, `0-9`, and `_`.
 
-A suite without `counters=` takes the config's (by default `Counters()`), and
-`counters=None` counts none (the harness gets `--no-counters`). A suite's own
-of a source it cannot count with stops the config; the config's leave it
-counting none. A suite counts with one source: a case's counts are never
-partly of the whole process and partly per operation.
+`source` selects who counts the events:
 
-For the harness, nbench resolves each event to the `perf_event_attr` it opens
-(`--counter KEY=TYPE:CONFIG[:CONFIG1[:CONFIG2]]/MODES`), once on a host: perf's
-own (`perf stat -vv`), where perf is installed and knows the event; else the
-kernel's generic hardware, cache and software events by perf's names, a raw
-`rNNNN`, or `PMU/TERM=VALUE,.../` by the PMU's formats in sysfs. An event of a
-PMU of each kind of core (a hybrid CPU) is one counter, of their sum. A program
-that WSL runs on Windows counts by name (`cycles`). An event neither knows is
-warned of, and not counted.
+- `"harness"`: the program itself via its counters, reported per operation
+  (available to `Native` suites)
+- `"perf"`: `perf stat` around the process, reported per run (available to any
+  suite that launches a process)
 
-More events than `limit` (16 at most for the harness) run the command once per
-group of `limit` (passes; `nbench list` shows them), and a repetition is every
-pass, merged into one run: every metric of the first pass, and the counts each
-later pass adds. A key of `agree` that passes give differently fails the run
-(they did not run the same work); other metrics a later pass gives again (a
-runner's speed) are the first pass's. So `best-run` takes all of a case's
-counts from the passes of one repetition. perf counts each event the whole run
-rather than sharing one of the core's counters. An event the host does not
-count, and one that shared a counter (scaled from part of the run), is warned
-of. A key counted that nothing defines is a count of events (`min_events=10`)
-in the cache section, per operation (per run of perf).
+If `source` is omitted, `Native` suites use `"harness"` and `Programs` suites
+use `"perf"`; other suites count no events by default. If `events` is omitted,
+the source's defaults are used: the harness's six counters, or the first
+`limit` common events supported by the host.
+
+A suite without `counters=` inherits the config's setting (default:
+`Counters()`). `counters=None` disables counters for the suite and passes
+`--no-counters` to the harness. If a suite explicitly requests a source it
+cannot use, config loading fails; if the config-level setting cannot be used,
+the suite runs without counters. A suite uses exactly one source, so a case's
+counters never mix whole-process and per-operation measurements.
+
+For the harness source, nbench resolves each perf event once per host. It uses
+perf itself (`perf stat -vv`) when installed and able to resolve the event;
+otherwise it resolves generic hardware, cache, and software events by perf's
+names, raw `rNNNN` events, and `PMU/TERM=VALUE,.../` events using the PMU's
+format files under sysfs. A program run through WSL on Windows counts events
+by name (`cycles` only). Unknown events produce a warning and are not counted.
+
+If more events are requested than `limit` (at most 16 for the harness), nbench
+runs the command once per group of `limit` events and merges the passes into
+one run. The resulting run contains all metrics from the first pass plus the
+additional metrics from later passes. A key in `agree` whose value differs
+between passes fails the run, because the passes did not execute identical
+work; other metrics repeated in later passes (such as a runner's own speed)
+keep the first pass's value. `best-run` selects all counts for a case from one
+repetition's passes. When perf counts several events, each event is counted
+for the whole run rather than sharing a hardware counter with another event.
+Events unsupported by the host, or events that shared a counter and were
+scaled from partial runtime, produce warnings. An undefined count is reported
+as an event count in the cache section with `min_events=10`, normalized per
+operation (or per run for perf).
 
 ## Metrics
 
-`Metric(key, label, unit, better="lower"|"higher"|None, section, noise, abs_tol,
-min_events, explain)`, in `Config(metrics=...)` or a suite's `metrics=`, where a key means
-what it means in that suite (`instructions` per operation in one, per run in
-another: perf's counters are per run). A key with `*` defines a family (`phase/*`). `noise` is the relative
-change between runs of the same program (0 for sizes and counts of a
-deterministic program); `abs_tol` an absolute change that never counts;
-`min_events`, for a count of events, a difference of fewer events over the
-whole run that never counts (a count per operation, `/op`, is converted by
-the case's operations): small counts move by large fractions, so a relative
-noise alone cannot tell three stray page faults from a regression;
-`explain` the per-operation difference that lists a metric as a reason for a
-gap. The common keys (time, cycles, instructions, cache and TLB misses, faults,
-resident memory, process times) are defined already, the counts of events
-with `min_events=10`. A definition of a key defined already changes only what
-it gives: `Metric("minor_faults", min_events=100)` keeps the rest (one of
-another unit keeps neither `abs_tol` nor `explain`, which are in the unit).
+`Metric(key, label, unit, better="lower"|"higher"|None, section, noise,
+abs_tol, min_events, explain)` defines a metric in `Config(metrics=...)` or a
+suite's `metrics=`. A key has suite-specific meaning: `instructions` is per
+operation in a harness suite and per run in a perf suite. A key containing `*`
+defines a family such as `phase/*`.
 
-The unit is the one the values are recorded in; they are shown in one of
-their size. Bytes (`B`, `KiB`.., or `kB`..) go up to TiB, times (`ns`, `us`,
-`ms`, `s`) from ns to s, and every other unit, or none, counts with k, M, G,
-T (`/op` becomes `M/op`, `M guest instructions/s` can become
-`G guest instructions/s`); whatever follows a `/` or a space is kept
-(`ns/op`). Numbers shown side by side share one scale: a column, a chart, a
-metric's row, the rows of one metric in a list. It puts their median between
-1 and 1000 and gives every number the decimals that show the median to three
-digits, so `1,206 MiB` sits beside `793 MiB`, not beside `1.18 GiB`. The page,
-the Markdown report and the terminal answers write numbers alike
-(`python/nbench/scale.py`); the JSON and the agent interface keep them raw, in the
-recorded unit.
+- `noise` is the expected relative variation between identical runs (`0` for
+  deterministic sizes and counts).
+- `abs_tol` is an absolute difference that is never considered significant.
+- `min_events`, together with a relative `noise`, avoids treating a small
+  number of events over a whole run as a regression. For counts per operation
+  (`/op`), the threshold is converted using the case's operation count. For
+  example, three stray page faults should not look like a regression solely
+  because their relative difference is large.
+- `explain` is the per-operation difference threshold at which a metric is
+  listed as an explanation for a gap.
 
-A metric renamed is `Config(renamed={"faults": "minor_faults"})`: every run,
-older ones too, is read by the new name, so its trend goes on. Runs record
-the renames, and the latest run's apply to every run, so readers without the
-config (an imported run, `nbench mcp`) read the same.
+Common metric keys (time, cycles, instructions, cache and TLB misses, faults,
+resident memory, and process times) are predefined; event counts default to
+`min_events=10`. Overriding an existing key changes only the supplied fields:
+`Metric("minor_faults", min_events=100)` keeps all other fields. If the new
+definition uses a different unit, `abs_tol` and `explain` are dropped because
+they are unit-dependent.
+
+A metric's recorded unit is the unit of its raw values; displayed values may
+be scaled to a more readable unit. Bytes (`B`, `KiB`, ..., or `kB`, ...) are
+scaled up to TiB; times (`ns`, `us`, `ms`, `s`) are scaled from ns to s; other
+units are scaled with k, M, G, T (so `/op` can become `M/op`, and
+`M guest instructions/s` can become `G guest instructions/s`). Text after `/`
+or a space is preserved (`ns/op`). Values shown side by side share one scale:
+a table column, a chart, a metric's row, or rows of the same metric in a list.
+The scale places the median between 1 and 1000 and shows enough decimals to
+give the median three significant digits, so `1,206 MiB` appears next to
+`793 MiB` rather than `1.18 GiB`. The HTML report, Markdown report, and terminal
+output use the same rules (`python/nbench/scale.py`). JSON and the agent
+interface keep raw values in the recorded unit.
+
+Renamed metrics can be handled with `Config(renamed={"faults":
+"minor_faults"})`. Every run, including older ones, is read using the new key,
+so trends remain continuous. Runs record the rename mapping, and the latest
+run's mappings apply to all runs, so readers without the config (an imported
+run, `nbench mcp`) see the same names.

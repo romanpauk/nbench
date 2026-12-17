@@ -1,172 +1,199 @@
 # Running
 
-Every case runs in a fresh process per variant, with address randomization off,
-the variants' order rotated between repetitions. Runs go side by side on
-separate physical cores: a single-thread run takes one core, at most half the
-cores of a last-level cache group at once; a run with more threads takes a whole
-group; a run with more threads than a group, or marked alone, takes the machine.
-`--serial` runs one at a time. `nbench ab` runs chosen cases one at a time,
-interleaved, and prints the best of each; it is how one change is judged on a
-host whose speed drifts between minutes.
+Each case runs in a fresh process for each variant, with address-space
+randomization disabled and the variant order rotated between repetitions. Runs
+execute side by side on separate physical cores: a single-threaded run uses one
+core, with at most half the cores in a last-level cache group used at once. A
+run with more threads uses an entire cache group; a run whose thread count
+exceeds a group, or that is marked `alone`, uses the whole machine.
 
-How long a case runs is set by the command line, else by its suite, else by the
-config, each replacing the one after it:
+`--serial` runs one process at a time. `nbench ab` runs selected cases one at a
+time in interleaved order and reports the best result for each variant; this is
+the recommended way to compare a change on a host whose speed drifts between
+measurements.
 
-| option | a case has run enough |
+## Run limits
+
+Run duration is configured on the command line, then the suite, then the
+config; the more specific setting replaces the broader one.
+
+| option | condition that ends a case |
 |---|---|
-| `--min-time 5ms` | once it ran this long, unpaused |
-| `--max-wall 50ms` | once it ran this long in wall time, paused or not (default: ten times its minimum time) |
-| `--stable 2%` | once two spans in a row of a millisecond agree on its time per iteration within this (to a part per million: `0.1%`): a steady case ends in milliseconds; of a case of several threads, two attempts in a row |
-| `--min-iterations 1000` | after these iterations, whatever its time: counts (instructions) need no more |
-| `--iterations N` | after N iterations, not calibrated: the limits above mean nothing then, and nbench passes none |
-| `--budget 30s` | the programs' runs in all take about this long: each gets its share of the cores' time, half of it its minimum time, most of it its wall time |
-| `-r N` | N repetitions, in place of the suite's |
-| `--in-process` | the repetitions of a native case in one process, one after another, rather than a process each interleaved with the other variants' |
-| `--calibrate` | every case calibrates its iterations anew, rather than running those of the run it is compared with (below) |
+| `--min-time 5ms` | the case has run this long, excluding paused time |
+| `--max-wall 50ms` | the wall-clock duration reaches this value, including paused time (default: ten times the minimum time) |
+| `--stable 2%` | two consecutive 1 ms spans agree on time per iteration within this fraction (in ppm: `0.1%`); for a multi-threaded case, two consecutive attempts agree |
+| `--min-iterations 1000` | the case has run this many iterations, regardless of elapsed time; useful for counts such as instructions |
+| `--iterations N` | the case runs exactly N iterations without calibration; run limits do not apply and nbench passes no limit flags to the program |
+| `--budget 30s` | total runtime of the suite's programs is about this value; each program gets a share of core time, half of it as minimum time and most of it as wall time |
+| `-r N` | run N repetitions, overriding the suite's repetition count |
+| `--in-process` | run repetitions of a native case sequentially in one process instead of using a separate process for each variant |
+| `--calibrate` | recalibrate iterations for every case instead of reusing the iterations of the comparison run (see below) |
 
-Python suites measure as their functions do: the budget and the limits are of
-the programs nbench runs.
+Python suites are governed by their own function calls; the timing limits and
+budget apply only to programs launched by nbench.
 
 ## Runs that compare
 
-A case's count per operation (instructions, misses, faults) holds what it
-does once (a first fill of a cache, a first frame, an index built lazily)
-over its iterations, so it is the same number only for the same
-iterations. Calibrated by time, a case's iterations follow the machine's
-speed and load (under load, tenfold between runs, and a count per
-operation by several percent with them). So a case runs the
-iterations of the run it is compared with: `--baseline`'s, else the run
-that `nbench query changes` compares it with by default (the latest of its
-machine, and branch, that covers what it asks for: below), and calibrates
-only when
+A case's counters per operation (instructions, cache misses, faults) include
+work that happens once per case, such as the first cache fill, first frame, or
+lazy index construction, averaged over all iterations. Such counts are
+meaningful only when comparing the same iteration count. Because a case is
+calibrated by elapsed time, its iteration count changes with machine speed and
+load: under load it can vary by an order of magnitude, and per-operation counts
+can shift by several percent.
 
-- that run has no iterations of it (a case new since, or one that failed
-  there, or a suite whose programs do not calibrate: commands, Python),
-- its suite's limits (`min_time`, `max_wall`, `min_iterations`, `stable`,
-  of the command line, the suite and the config, as given) changed since,
-- that run's iterations took more than its wall time now, or less than a
-  tenth of its minimum time (its code, or the host, sped up or slowed down
-  that much),
-- or `--calibrate` asks for every case anew.
+For this reason, a case runs with the same iteration count as the run it is
+compared with: `--baseline`'s run, or by default the run used by
+`nbench query changes` (the latest run on the same machine and branch whose
+selection covers this run's selection; see below). Iterations are recalibrated
+only when:
 
-A case of fixed `iterations` runs those, as it always did. Quick and full
-runs share iterations (a minimum time of `(full, quick)` is one limit as
-given): a quick run after a full one runs the full one's, which a quick
-run's wall time holds. The run says how many cases ran the iterations of
-which run; its results list the cases that calibrated anew though that run
-had them, with why (`calibrated`, and report.md's "Calibrated anew").
+- the comparison run has no iterations for the case (the case is new, failed
+  there, or the suite does not calibrate, such as `Command` or `Python`),
+- the suite's limits changed (`min_time`, `max_wall`, `min_iterations`,
+  `stable`) on the command line, in the suite, or in the config,
+- the comparison run's iterations now take longer than its wall-time limit, or
+  less than one tenth of its minimum time (because the code or host changed
+  speed), or
+- `--calibrate` requests recalibration for every case.
 
-Which runs compare: per operation, two results of the same iterations. The
-harness runs one loop for iterations it is given and for those it
-calibrates, the same instructions an iteration (calibrating adds a clock
-read at each of its few checks), and places main's frame where it always
-is whatever the command line holds (below), so a count of calibrated
-iterations compares with one of the same iterations given. A program built
-with an older header ran two loops (the given one an instruction or two an
-iteration more): rebuild it. A case of other iterations is not compared per
-operation; its other values (memory, a program's own counts) are, and
-changes lists it as resized. A run of an nbench before this, which
-calibrated every case, is compared as it always was, its changes saying so
-(`counts_kept` false). A case of several threads runs attempts until one
-has run enough and reports the last, warm; given its iterations it runs
-one attempt: their counts of what the threads do once differ by the noise
-of such a case.
+Fixed-iteration cases (`iterations`) always run their configured count. Quick
+and full runs share iterations: a minimum time of `(full, quick)` is one
+setting for both. A quick run following a full run uses the full run's
+iterations, as long as they fit the quick run's wall-time limit. The run output
+reports how many cases reused another run's iterations; rerun cases that
+calibrated despite an existing comparison run are listed with a reason under
+`calibrated`.
 
-A gate's run (`--fail-on`) records what the gate decided (`gate`: its
-`fail_on`, whether it `failed`, the run it was compared with). The run of a
-gate that failed is never the run another is compared with by default (the
-previous run of `query changes`, `--baseline previous` or a reports
-directory, the iterations a run keeps, the explorer's run compared with),
-so that a regression run again does not become the new normal: the
-baseline line names each it left out (`skipped ID: its gate failed`), and
-`latest` does not move to it. Named, it is used: `--baseline-run ID`, its
-directory as `--baseline`, `--against ID`, as any run named is (no option
-of its own: naming a run is how one is chosen). A later run without a gate,
-or a gate that passed, is a baseline as always; a run recorded before runs
-kept the gate's decision is taken as accepted.
+Comparison is per operation only for runs with identical iteration counts. The
+harness uses one loop for both fixed and calibrated iteration counts, so the
+instruction count per iteration is the same apart from clock reads during
+calibration checks. `NBENCH_MAIN` also places the main stack frame at a fixed
+page offset regardless of command-line length (see below), so calibrated and
+fixed runs produce comparable counts. Programs linked against an older nbench
+header used two different loops (fixed-iteration runs were an instruction or
+two per iteration different) and must be rebuilt to compare reliably.
 
-A run records what it was asked to run (`selection`: the suites of `-s`,
-the cases of `-f`, quick or full, the variants), and how its iterations
-were found (`sizing`: the run they came from, `--calibrate`, each suite's
-limits). A run's selection covers another's when it took every case the
-other asks for: no suite or case filter, or the same; full, or quick as
-the other; every variant of the other's. The run compared with by default
-is the latest of the machine (and branch) whose selection covers this
-run's, else the latest, so that a run of chosen suites is compared with the
-latest run of every suite, not with a run of other suites after it; and
-what a run lacks of another is gone only when it asked for it, else it is
-outside its selection. A run recorded before runs kept their selection is
-taken as the latest, as before, and its suites are not called gone.
+A case with a different iteration count is still compared on non-per-operation
+values (memory and the program's own values), and is listed as resized by
+changes. Runs recorded before iteration reuse was introduced are treated as
+always calibrated (`counts_kept` is false). A multi-threaded case runs attempts
+until one meets the limit and reports the last, warmed attempt. With fixed
+iterations it runs one attempt; counts of one-time per-thread work can differ
+within normal noise.
 
-What a case's counts depend on, then: its code and its iterations (above);
-where its data and stack are, which the harness holds still for the main
-thread: the environment, the program's path, its arguments (and on Linux
-the working directory, as `PWD`) are on the stack above main's frame, and
-`NBENCH_MAIN` places main's frame at one offset in a page (`nbench::entry`)
-whatever they hold, so that a case whose work follows where its stack is
-in a line or a page (a buffer aligned on the way) counts the same under
-any of them (unplaced, one such case took four counts as the environment
-grew by 16 bytes at a time, and cases of a real project moved by 7
-instructions an operation with a period of 64 bytes). Address
-randomization is off (setarch -R), so the heap and the mappings start
-where they did. Not held: the stacks of threads (the harness's and a
-case's own, each mapped where nothing of the process's size moves them),
-what the program's own code places (a change of the code moves its
-layout: that is a change of the code), and a program with a main of its
-own, which calls `nbench::entry(argc, argv)` rather than `nbench::main` to
-have it. On Windows the environment and the command line are not on the
-stack; `nbench::entry` places the frame all the same (its variable
-`alloca` probes the stack through MinGW's `___chkstk_ms`, of libgcc,
-linked in).
+A gate run (`--fail-on`) records its decision in the result (`gate`: `fail_on`,
+`failed`, and the comparison run). A failed gate run is not used as a default
+baseline by later runs: it is skipped by `query changes`, `--baseline previous`,
+report-directory baselines, iteration reuse, and the explorer's default
+comparison until another run replaces it. The baseline line names each skipped
+run (`skipped ID: its gate failed`), and `latest` is not advanced to a failed
+gate run. A failed gate run can still be used explicitly by naming it with
+`--baseline-run ID`, using its directory with `--baseline`, or using
+`--against ID`. A later run without a gate, or a passing gate, becomes a normal
+baseline. Runs recorded before gate results were stored are treated as
+accepted.
 
-What a run of a program may take before nbench kills it is set the same way
-(`timeout` and `memory` in Config and Suite, a value or `{regex: value}`):
+Each run records its selection (`selection`: suite filters `-s`, case filters
+`-f`, quick/full mode, and variants) and how its iterations were determined
+(`sizing`: source run, `--calibrate`, and suite limits). One run's selection
+covers another's when it requested every case the other requested: no suite or
+case filter, or the same filters; full mode, or quick when the other is quick;
+and every variant the other requested. The default comparison run is the latest
+run on the same machine and branch whose selection covers this run's; otherwise
+it falls back to the latest run. This makes a filtered run compare against the
+latest complete run rather than another filtered run made after it. A case
+absent from another run is reported as gone only if this run requested it;
+otherwise it is outside the selection. Runs recorded before selection was
+tracked are treated as covering everything.
 
-| option | a run is killed, and fails with this as its error |
+### Environment and stack placement
+
+A case's counts depend on its code and iteration count, and on where its data
+and stack reside in cache lines and pages. For the main thread, nbench holds
+this placement fixed: the environment, program path, arguments, and (on Linux)
+working directory as `PWD` all sit above `main`'s stack frame. `NBENCH_MAIN`
+places `main`'s frame at a fixed offset in a page (`nbench::entry`), so cases
+whose work depends on stack alignment produce the same counts regardless of
+these strings. Without this placement, one alignment-sensitive case produced
+four distinct counts as the environment grew by 16-byte steps, and cases in a
+real project moved by seven instructions per operation with a 64-byte period.
+
+Address-space randomization is disabled (`setarch -R`), so heap and mappings
+start at the same addresses. Thread stacks are not fixed: both harness-created
+and case-created threads have stacks mapped at addresses that can move with
+process layout. Memory layout chosen by the program's own code also changes
+when that code changes; that is a code change, not harness-induced variation.
+A program that defines its own `main` must call `nbench::entry(argc, argv)`
+instead of `nbench::main` to get the same placement. On Windows, the environment
+and command line are not on the stack, but `nbench::entry` still places the
+frame; it probes the stack through MinGW's `__chkstk_ms` from libgcc, which is
+linked into the program.
+
+### Timeouts and memory limits
+
+`timeout` and `memory` can be set in `Config` and `Suite`, either as a single
+value or as `{regex: value}`.
+
+| option | behavior |
 |---|---|
-| `--timeout 10m` | still running after this: "timed out after 600 s". A native program's run gets twenty times its wall time, at least five minutes, unless set; other suites' none; `0` for none |
-| `--memory 4G` | using more memory than this, swap included (K, M, G, T are powers of 1024): "over the memory limit of 4 GiB" |
+| `--timeout 10m` | kills a run still executing after this duration and fails with `timed out after 600 s`. Native program runs default to twenty times their wall-time limit, at least five minutes, unless configured; other suites have no default timeout. `0` disables the timeout. |
+| `--memory 4G` | kills a run exceeding this memory limit, including swap. Suffixes K, M, G, T are powers of 1024. Failure text is `over the memory limit of 4 GiB`. |
 
-A run is a session of its own, so a timeout kills what it started too, and so
-does stopping nbench. The memory limit is a cgroup's (`systemd-run --user
---scope`, cgroup v2): where there is none, a run with a memory limit stops
-before it starts, as its results would not be of what was asked.
+Each run executes in its own session, so a timeout also terminates processes
+started by the case. The memory limit uses a cgroup via `systemd-run --user
+--scope` with cgroup v2. If no cgroup is available, a run with a memory limit
+fails before starting rather than producing results that do not match the
+requested limit.
 
-## Windows programs, from WSL
+## Run directory
 
-nbench in WSL runs a Native suite's Windows build (a MinGW-w64 build of
-[the harness](harness.md)) as it runs a Linux one: a program whose file is a
-Windows image (`MZ`), where WSL's interop runs it, is one. WSL starts it on Windows,
-outside WSL's Linux, so what reaches a Linux process does not reach it:
+Each run is stored under `build/nbench/reports/DATE-COMMIT/`, with `-2`, `-3`,
+and so on appended when multiple runs share a directory name, and `latest`
+linking to the last full run. A run directory contains:
 
-- taskset: the program pins itself to the CPUs the scheduler chose
-  (`--cpus 4`); and setarch -R: its address randomization is its image's,
-  so build it with `-Wl,--disable-dynamicbase` (its image and stack are then
-  where they were the last time; the heap is not quite);
-- a cgroup: a memory limit for its suite stops the run before it starts;
-- the environment: a suite's or variant's variables reach it only as
-  `WSLENV` names them.
+- `report.md` — variants, host, summary, gaps, per-suite tables by group and
+  metric section, thread scaling, disagreements, warnings, noisy cases,
+  failures, and skipped cases
+- `report.html` — the explorer page for that run
+- `results.json` — aggregates, metric definitions, and run metadata
+- `results.csv` — every run in the directory
+- `raw/` — captured output of every run
 
-A timeout kills it: killing the WSL process that started it ends it. It runs
-from any path of WSL's (its working directory is then `\\wsl.localhost\...`)
-or of Windows' (`/mnt/c/...`), and takes some 60 ms more to start. The CPU
-numbers are WSL's, given to Windows as its own: WSL's virtual machine has as
-many CPUs as Windows has logical processors (unless `.wslconfig` gives it
-fewer), but its CPUs are not pinned to them, and its topology in /sys (cores,
-caches) is the VM's, which says one cache of all; on a Ryzen 9 9950X both
-number a core's two siblings alike (2k, 2k+1) and nbench's groups of eight
-cores are the chiplets, but check your host's (Sysinternals coreinfo). The
-VM's CPUs float over all of Windows', so a Linux program run beside a
-Windows one may share its core: compare the two with `--serial`.
+A gap is a case where the reference's best result is worse than another
+variant's by more than the configured threshold and the reference's noise,
+along with the counters explaining where the extra work went. Warnings identify
+config requirements that a run did not satisfy, such as a `derive` expression
+or derived metric that no run of a variant provides (for example because its
+parser does not emit a key), so a column of missing values is explained.
 
-A run's directory (`build/nbench/reports/DATE-COMMIT/`, `-2`, `-3`... after
-the name of a run of the same second; `latest` links the last full run) holds `report.md`, `report.html` (the explorer of that run),
-`results.json` (aggregates, metric definitions, the run), `results.csv` (every
-run) and `raw/` (every run's output). The markdown report gives the variants and
-host, a summary, the **gaps** (cases where the reference's best is worse than
-another variant's by more than the threshold and its own noise, with the
-counters where it spends more), every suite by group and metric section, scaling
-over `threads:N`, disagreements, warnings, noisy cases, failures and skipped
-cases. A warning names what the config asks for and does not get: a `derive`
-expression or a derivation's metric that no run of a variant has (a variant
-whose parser does not give the key), so that a column of "–" says why.
+## Windows programs from WSL
+
+nbench under WSL can run a Native suite's Windows build (a MinGW-w64 build of
+[the harness](harness.md)) like a Linux build: a program whose file is a
+Windows image (`MZ`) is launched through WSL interop. Because Windows launches
+the process outside the Linux environment, some Linux mechanisms do not apply:
+
+- `taskset` is replaced by the program pinning itself to the CPUs chosen by the
+  scheduler (`--cpus 4`). `setarch -R` does not apply either; build with
+  `-Wl,--disable-dynamicbase` so the image and stack stay at fixed addresses
+  (the heap layout may still vary).
+- A cgroup memory limit cannot be applied; a suite with a memory limit skips
+  the run before starting.
+- Environment variables reach the Windows process only when named in
+  `WSLENV`.
+
+Timeouts work by killing the WSL process that launched the Windows process.
+The program can live on either the WSL filesystem or a Windows mount (`/mnt/c/...`).
+If launched from a WSL path, its working directory is exposed as
+`\\wsl.localhost\...`. Process startup takes roughly 60 ms longer.
+
+CPU numbers on WSL come from WSL's virtual machine, which sees Windows logical
+processors as its own CPUs (unless `.wslconfig` reduces them). These CPUs are
+not pinned to specific Windows CPUs, and `/sys` reports the VM's topology: one
+cache containing all cores. On a Ryzen 9 9950X, both topologies number the two
+siblings of a core in the same way (2k, 2k+1), and nbench's eight-core groups
+match the chiplets, but verify the topology on the actual host (for example
+with Sysinternals `coreinfo`). Because the VM's virtual CPUs can move across
+physical cores, a Linux program running beside a Windows program can share a
+core; use `--serial` when comparing them.

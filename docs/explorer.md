@@ -1,94 +1,116 @@
 # The explorer
 
-`explorer.html` in the reports directory, rewritten after every run (and by
-`nbench explore`), is one page of every run there. Every result is a variant in
-a run, with **dimensions**: the run's `machine` (`--machine NAME`, the config's
-`machine`, `NBENCH_MACHINE`, else the host's short name), `branch`, `commit` and
-tags (`--tag governor=performance`), and the variant's name (`variant`), its
-matrix cell (`compiler=clang++`) and its own `Variant(dims={...})`; `git:REF`
-adds `ref`. The bar above the tabs picks the run, the run it is compared with
-(by default the one before it), the scope (machine, branch, the last N runs,
-quick runs), and how every number shows: its value, relative to what it is
-compared with, or both. In each mode a number is tinted green where better
-and red where worse, deeper the further off. A table sorts by a column's header:
-a variant's column by its ratio to the reference (to the baseline in
-Compare), whichever way the numbers show. A commit links to its page in the
-repository: the `origin` remote's web page (GitHub, GitLab, Gitea, Bitbucket;
-credentials in the remote are left out), or the config's
-`commit_url="https://git.example/p/commit/{commit}"`; runs recorded before
-take the latest run's. Answers of `nbench query --json` and the agent
-interface give it as `commit_url`.
+`explorer.html` is a single-page report for every run in a reports directory.
+It is regenerated after every run and by `nbench explore`.
 
-- **Overview**: one run: each suite's geometric means against the reference,
-  the gaps (as many as there are, by suite and ratio), what changed past its
-  noise since the run compared with, unsteady cases and failures.
-- **Cases**: the suites and their cases on the left. A suite shows a metric of
-  every case under every variant, and a curve along a case parameter (time
-  along `threads` is scaling). A case shows every metric with each repetition,
-  and a metric over the runs: each run's best, the range of its repetitions,
-  and a band of the earlier runs give or take their noise, with the steps out of
-  it marked. A run on the trend shows what changed from the run before it,
-  whether the counters moved with the time (the code or the host), and the
-  `nbench ab` command that settles it.
-- **Compare**: one metric, its columns by one dimension (variant, compiler,
-  machine, branch, commit, a tag, run, or a case parameter: `case threads` is
-  scaling), one value of it the baseline (1×). Each row is a case with what
-  is chosen under "Same in a row" the same across it, so a row compares only
-  results that differ in the columns' dimension. By default what the variant
-  is stays the same and what the run is (machine, branch, commit, tags) does
-  not; each is a chip to switch. A value is the latest run's of its row and
-  column; when they come from more than one run or machine, each can first be
-  divided by its own run's reference, which cancels the drift between
-  sessions and machines (the only way their times compare).
-- **Runs**: every run with its dimensions, its variants and its failures.
+Each result is a variant within a run and has dimensions: the run's `machine`
+(set with `--machine NAME`, the config's `machine`, `NBENCH_MACHINE`, or the
+host's short hostname), `branch`, `commit`, and tags (`--tag
+governor=performance`); the variant name (`variant`); its matrix cell (for
+example `compiler=clang++`); and any `Variant(dims={...})`. Git-based variants
+also include `ref`.
 
-The view is in the address (`#tab=compare&dim=compiler&...`), so a link shows it.
-The results are packed in the page (columns of numbers, gzip, unpacked by the
-browser), and it loads nothing from the network. `nbench export -o FILE` writes
-the packed results alone. `nbench import PATH...` copies runs into the reports
-directory: run directories, `results.json` files, or another reports directory
-(another machine's, a CI artifact's), each once by its id, and rewrites the
+The toolbar selects the run, the run to compare against (default: the previous
+run), the scope (machine, branch, last N runs, quick runs), and the display
+mode for values: absolute, relative to the comparison run, or both. Values are
+shaded green when better and red when worse, with stronger shading for larger
+differences. Clicking a column header sorts by that column; variant columns sort
+by their ratio to the reference (or baseline in Compare), independent of display
+mode.
+
+A commit links to its page in the source repository. The URL comes from the
+`origin` remote (GitHub, GitLab, Gitea, or Bitbucket, with credentials removed),
+or from `commit_url="https://git.example/p/commit/{commit}"` in the config. Runs
+recorded before this setting existed use the latest run's value. `nbench query
+--json` and the agent interface expose the same value as `commit_url`.
+
+Tabs:
+
+- **Overview**: summary of one run, including each suite's geometric mean
+  relative to the reference, all gaps grouped by suite and ratio, changes past
+  noise since the comparison run, unstable cases, and failures.
+- **Cases**: suite and case navigation on the left. A suite view shows one
+  metric across all cases and variants, plus a curve as a case parameter varies
+  (for example time across `threads`). A case view shows every metric with each
+  repetition, and a metric over historical runs with each run's best value, the
+  range of its repetitions, and a noise band from earlier runs with outliers
+  marked. For a selected run, it shows what changed from the previous run,
+  whether counters moved with time (code or host effects), and the `nbench ab`
+  command that can confirm the change.
+- **Compare**: one metric with columns grouped by a dimension (variant,
+  compiler, machine, branch, commit, tag, run, or case parameter such as `case
+  threads`). One value is the baseline (1×). Each row is a case; dimensions
+  selected under "Same in a row" are held equal across the row, so a row only
+  compares results that differ along the column dimension. By default, variant
+  dimensions stay fixed while run dimensions (machine, branch, commit, tags)
+  can vary; each dimension is a toggle. Values come from the latest run for that
+  row and column. When a row or column spans multiple runs or machines, values
+  can first be normalized by their own run's reference to remove drift between
+  sessions and machines.
+- **Runs**: all runs with their dimensions, variants, and failures.
+
+The active view is encoded in the URL fragment (`#tab=compare&dim=compiler&...`),
+so views can be linked directly. Results are embedded in the page as columns
+of numbers compressed with gzip and unpacked in the browser; the page makes no
+network requests.
+
+`nbench export -o FILE` writes the packed dataset alone. `nbench import
+PATH...` copies runs into the reports directory from run directories,
+`results.json` files, or another reports directory (for example another
+machine's or a CI artifact), deduplicated by run id, and regenerates the
 explorer.
 
-`nbench run --baseline latest` (or `previous`: the run `query changes`
-would compare it with, or a report directory) lists what changed past
-each metric's noise since then; `--fail-on error|regression` sets the exit status
-for CI. `nbench diff A B [--pair OLD=NEW]` does the same for two reports.
-The lines, in order: how many metrics changed (`against BASELINE (...): N
-metrics changed past their noise: ...`); the baseline (`the baseline: run
-ID, a quick run of COMMIT, 3 commits before it (HEAD)`: the same commit, N
-commits before, or not before it, where the project is a git repository;
-and whether it was asked for less than this run; then `skipped ID: its
-gate failed` for each failed gate's run the choice left out); the changes of the
-metrics `--fail-on regression` judges, every one, each with the noise it
-moved past (`judged (instructions): 3 worse, 0 better, 0 other past their
-noise`); what was not compared, by name (`not compared: 1 new, 2 gone, 1 of
-other iterations`, then `new`, `gone` and `resized` lines, a resized case
-with its iterations before and now and why it calibrated anew); then the 60
-largest changes of every metric (all of them when every metric is judged);
-and last `N worse of KEYS, which --fail-on regression judges`. A case or
-suite gone is listed, not failed; `--fail-gone` fails it too.
+## Baseline comparisons and gates
 
-## The explorer's source
+`nbench run --baseline latest` (or `previous`, or a report directory) lists
+metrics that changed beyond their noise relative to that baseline.
+`--fail-on error|regression` controls the exit status for CI. `nbench diff A B
+[--pair OLD=NEW]` performs the same comparison between two reports.
 
-The page is an application in `explorer/` (TypeScript, Preact, Observable Plot),
-built by Vite into one HTML file, `python/nbench/report/explorer.html`, which is
-committed: nbench needs neither Node nor the network to write a page. The data
-goes in its `nbench-data` slot.
+The output lists, in order:
+
+1. How many metrics changed (`against BASELINE (...): N metrics changed past
+   their noise: ...`).
+2. The baseline identity: run id, whether it was quick, commit and relation to
+   the current commit (same commit, N commits behind, or not an ancestor), and
+   whether it requested less than the current run. Failed-gate runs skipped
+   from the baseline are listed as `skipped ID: its gate failed`.
+3. Every change for metrics selected by `--fail-on regression`, each with the
+   noise it exceeded (`judged (instructions): 3 worse, 0 better, 0 other past
+   their noise`).
+4. What was not compared, grouped by reason (`not compared: 1 new, 2 gone, 1
+   of other iterations`), followed by `new`, `gone`, and `resized` lines. A
+   resized case shows its old and new iteration counts and why it calibrated
+   again.
+5. The 60 largest changes for every metric (all changes when every metric is
+   judged).
+6. The final summary: `N worse of KEYS, which --fail-on regression judges`.
+
+A missing case or suite is reported but does not fail the command unless
+`--fail-gone` is given.
+
+## Explorer source
+
+The page source is in `explorer/` (TypeScript, Preact, Observable Plot) and is
+built by Vite into a single file, `python/nbench/report/explorer.html`, which is
+checked into the repository. nbench itself needs neither Node nor network access
+to generate reports. Report data is inserted into the `nbench-data` slot.
 
 ```sh
 cd explorer && npm ci
-npm run dev        # http://localhost:5173/?fixture=nalloc: the fixtures in public/fixtures
-npm run build      # type check, build, install into python/nbench/report/explorer.html
-npm test           # the analysis, on the fixtures, against test/vectors.json
-npx playwright install chromium-headless-shell && npm run e2e   # every view in a browser; screenshots in e2e/screens
+npm run dev        # http://localhost:5173/?fixture=nalloc: fixtures in public/fixtures
+npm run build      # type-check, build, and install python/nbench/report/explorer.html
+npm test           # analysis tests against test/vectors.json
+npx playwright install chromium-headless-shell && npm run e2e   # browser tests; screenshots in e2e/screens
 ```
 
-A fixture is `nbench export -o explorer/public/fixtures/NAME.b64` of a reports
-directory. `python3 python/tests/vectors.py` writes `explorer/test/vectors.json`: what
-`python/nbench/analysis.py` computes from each fixture (changes, explanations, noise
-bands, comparisons, flags), which the page's analysis must compute too. A test
-fails when the file is not what the script writes, so a rule changed in one
-language is changed in both. `src/data` unpacks the results into suites, cases and variants,
-`src/analysis` is what is computed from them (changes, gaps, bands, comparisons),
-`src/state` the view in the address and `src/ui` the tabs.
+A fixture is generated with `nbench export -o explorer/public/fixtures/NAME.b64`
+from a reports directory. `python3 python/tests/vectors.py` generates
+`explorer/test/vectors.json` and `explorer/test/scales.json` from those fixtures
+and from `python/nbench/analysis.py` and `python/nbench/scale.py`. Tests fail if
+the committed files differ, so changes to analysis or scaling rules must be
+made consistently in both Python and TypeScript.
+
+`src/data` unpacks packed results into suites, cases, and variants;
+`src/analysis` implements the analysis rules; `src/state` manages URL state; and
+`src/ui` contains the tab views.
