@@ -1,19 +1,19 @@
 # Writing benchmarks
 
-This page describes how to write a benchmark program with the nbench
-harness, the C++ library in [cpp/include/nbench](../cpp/include/nbench).
+A benchmark program links the nbench harness, the C++ library in
+[cpp/include/nbench](../cpp/include/nbench).
 [examples/minimal/bench.cpp](../examples/minimal/bench.cpp) is a complete
-program that uses most of what this page describes. For a precise definition
-of the API, the command line and the output, see the comment at the top of
-[cpp/include/nbench/bench.hpp](../cpp/include/nbench/bench.hpp).
+program that exercises most of the API. The comment at the top of
+[cpp/include/nbench/bench.hpp](../cpp/include/nbench/bench.hpp) is the
+normative definition of the API, the command line and the output.
 
-[Building nbench](building.md) describes how to add the harness to a CMake
-project. [Running](running.md) describes how `nbench run` runs the program.
+[Building nbench](building.md) describes CMake integration.
+[Running](running.md) describes how `nbench run` executes the program.
 
-## A first benchmark
+## Minimal program
 
 A benchmark program consists of cases. A case is a function that takes an
-`nbench::State &` and runs a loop over it:
+`nbench::State &` and iterates over it:
 
 ```cpp
 #include <nbench/bench.hpp>
@@ -39,23 +39,21 @@ NBENCH(hash, "hash");
 NBENCH_MAIN();
 ```
 
-`NBENCH` registers the function as a case under a name. Each pass through the
-loop body is one iteration. The harness decides how many iterations to run,
-and it measures time and hardware counters from the start of the loop to its
-end. `nbench::keep(x)` tells the compiler that `x` is used, so it cannot
-remove the work that computed it.
+`NBENCH` registers the function as a case under the given name. One
+execution of the loop body is an iteration. The harness determines the
+iteration count and measures time and hardware counters from the start of
+the loop to its end. `nbench::keep(x)` marks `x` as used, which prevents the
+compiler from eliminating the computation that produced it.
 
-`NBENCH_MAIN()` defines `main`. Instead of using it, you can link the
-program against `nbench::main`. If you write `main` yourself, have it return
-`nbench::entry(argc, argv)`, which runs the cases that the command line
-selects. `nbench::entry` places the stack frame of `main` at a fixed offset
-in a page, so that the length of the environment and the arguments does not
-change the counts of a case. `nbench::main(argc, argv)` runs the cases
-without this placement.
+`NBENCH_MAIN()` defines `main`. Alternatively, link the program against
+`nbench::main`, or define `main` to return `nbench::entry(argc, argv)`, which
+runs the cases selected by the command line. `nbench::entry` places the
+stack frame of `main` at a fixed offset within a page, so that the size of
+the environment and the arguments does not affect the counts of a case.
+`nbench::main(argc, argv)` runs the cases without this placement.
 
-Run without arguments, the program runs every case and prints a table with
-the time, cycles and instructions per operation and the number of
-iterations:
+Without arguments, the program runs every case and prints a table of time,
+cycles and instructions per operation and the iteration count:
 
 ```
 $ ./first
@@ -64,8 +62,8 @@ $ ./first --list
 hash
 ```
 
-nbench itself runs each case in a fresh process with `--run NAME` and reads
-its results as JSON lines:
+nbench runs each case in a separate process with `--run NAME` and reads the
+results as JSON lines:
 
 ```
 $ ./first --run hash
@@ -73,21 +71,21 @@ $ ./first --run hash
 {"case":"hash","threads":1,"iterations":52389887,"operations":52389887,"ns":100000877,"per_op":{"instructions":733465166,"cycles":369394014,"branch_misses":966,"l1d_misses":1437,"l2_misses":2629,"dtlb_misses":80,"minor_faults":0,"cpu_ns":71794491},"values":{"rss_kb":3836,"peak_rss_kb":3900}}
 ```
 
-To compare builds of this program with nbench, describe it as a `Native`
+To compare builds of the program with nbench, declare it as a `Native`
 suite in `nbench_conf.py`. See [Configuration](configuration.md).
 
 ## Cases and their names
 
-A case can take options after its name. Each option adds a dimension to the
-case, and the harness registers one instance of the case for each
-combination. Every instance has its own name, which is what `--list` prints
-and what `--run` selects.
+Options after the case name add dimensions to the case. The harness
+registers one instance of the case for each combination of their values.
+Each instance has a distinct name, which `--list` prints and `--run`
+selects.
 
 ### Arguments
 
-`nbench::args` gives the case rows of arguments. Each row holds up to four
-values, and a case can have up to 64 rows. In the case, `s.arg(i)` returns
-value `i` of the current row, or 0 if the row has no such value:
+`nbench::args` specifies rows of arguments: at most 64 rows of at most four
+values each. `s.arg(i)` returns value `i` of the current row, or 0 if the
+row has fewer values:
 
 ```cpp
 static void sum(nbench::State &s) {
@@ -103,11 +101,11 @@ static void sum(nbench::State &s) {
 NBENCH(sum, "sum", nbench::args{{64}, {4096}});
 ```
 
-This registers `sum/64` and `sum/4096`. Each value is appended to the name
+This registers `sum/64` and `sum/4096`: each value is appended to the name
 after a `/`.
 
-`nbench::arg_names` names the arguments in order. A named argument appears
-in the case name as `NAME:VALUE`:
+`nbench::arg_names` assigns names to the arguments in order. A named
+argument appears in the case name as `NAME:VALUE`:
 
 ```cpp
 NBENCH(copy, "copy", nbench::args{{4096, 1}, {4096, 8}},
@@ -118,11 +116,11 @@ This registers `copy/size:4096/stride:1` and `copy/size:4096/stride:8`.
 
 ### Threads
 
-`nbench::threads` runs the case on several threads at once. It takes up to
-16 thread counts, each from 1 to 1024. The harness starts the threads, and
-each of them calls the case function with its own `State`. The calling
-thread is thread 0. In the case, `s.threads()` returns the thread count and
-`s.thread_index()` returns the index of the current thread.
+`nbench::threads` takes up to 16 thread counts in the range 1 to 1024. For
+each count N, the harness runs N threads, each of which calls the case
+function with its own `State`; the calling thread has index 0.
+`s.threads()` returns the thread count and `s.thread_index()` the index of
+the current thread.
 
 ```cpp
 static void spin(nbench::State &s) {
@@ -135,10 +133,10 @@ static void spin(nbench::State &s) {
 NBENCH(spin, "spin", nbench::args{{1}, {2}}, nbench::threads{1, 4});
 ```
 
-A case with `nbench::threads` gets `/threads:N` at the end of its name.
-nbench reads the thread count from this suffix and places the process on
-enough cores. Arguments vary slowest, so the instances of this case are
-listed in this order:
+The name of a case with `nbench::threads` ends in `/threads:N`. nbench
+parses the thread count from this suffix and sets the CPU affinity of the
+process to a sufficient number of cores. Arguments vary slowest, so the
+instances are listed in this order:
 
 ```
 $ ./cases --list
@@ -149,33 +147,30 @@ spin/2/threads:1
 spin/2/threads:4
 ```
 
-These names follow the conventions of Google Benchmark.
+The naming scheme follows Google Benchmark.
 
 ### Fixed iterations
 
-`nbench::iterations` makes the case run exactly that many iterations, with
-no calibration. Use it for cases where each iteration is long or where the
-iteration count is part of what you measure:
+`nbench::iterations{N}` fixes the iteration count at N and disables
+calibration. The `--iterations` option overrides it.
 
 ```cpp
 NBENCH(latency, "latency", nbench::iterations{200000});
 ```
 
-The `--iterations` option on the command line overrides it.
-
 ### Templates and macros
 
-`NBENCH` takes the function as its first macro argument. If the function is a
-template instance whose arguments contain a comma, put it in parentheses:
+`NBENCH` takes the function as its first macro argument. A template
+specialization whose argument list contains a comma must be parenthesized:
 
 ```cpp
 NBENCH((insert<uint32_t, uint64_t>), "insert<uint32_t, uint64_t>");
 ```
 
-`NBENCH` names its static object after the source line, so two `NBENCH` on
-the same line do not compile. This matters for a macro of your own that
-registers several cases. Such a macro can define `nbench::Case` objects with
-names of its own instead:
+`NBENCH` derives the name of its static object from the source line, so two
+`NBENCH` invocations on one line do not compile. A user-defined macro that
+registers several cases must therefore define `nbench::Case` objects with
+distinct names itself:
 
 ```cpp
 #define SIZES(function)                                              \
@@ -190,15 +185,15 @@ This registers `sum/small/64` and `sum/large/65536`.
 
 ### Registration order
 
-Cases are listed and run in the order they are registered. Within a file,
-that is the order in which they are written. Across files, it is the order
-in which the static objects are constructed, which with GCC and Clang is the
-link order. A case name, including its arguments and thread count, is at
-most 255 characters long. The harness truncates longer names.
+Cases are listed and run in registration order. Within a translation unit,
+this is the order of definition. Across translation units, it is the order
+of static initialization, which with GCC and Clang follows the link order.
+A case name, including its arguments and thread count, has at most 255
+characters; the harness truncates longer names.
 
 ## The benchmark loop
 
-The loop can be written in two ways, which compile to the same instructions:
+The loop has two equivalent forms, which compile to the same instructions:
 
 ```cpp
 for (auto _ : s) {
@@ -210,58 +205,58 @@ while (s.keep_running()) {
 }
 ```
 
-clang-tidy's static analyzer reports the unused variable of the range-based
-form as a dead store, so you may prefer `while (s.keep_running())` in a
-project that uses it.
+The clang-tidy static analyzer reports the unused variable of the
+range-based form as a dead store; projects that use it may prefer
+`while (s.keep_running())`.
 
-Only the loop is measured. Code before the loop prepares the case, and code
-after it reports results. Every case must run its loop. A case that returns
+Only the loop is measured. Code before the loop is setup, and code after it
+reports results. Every case must execute its loop; a case that returns
 without entering it fails with `the case did not run its loop`.
 
-`break` leaves the loop early. The harness then reports the iterations that
-ran.
+`break` terminates the loop early, and the harness reports the iterations
+that ran.
 
-`s.iterations()` returns the number of iterations. When the case has fixed
-iterations or several threads, the number is known before the loop starts.
-When the harness calibrates a single-threaded case, the number is final only
-after the loop ends. After the loop, `s.iterations()` returns the iterations
-that the current thread ran.
+`s.iterations()` returns the iteration count. For a case with fixed
+iterations or several threads, the count is known before the loop starts.
+For a calibrated single-threaded case, it is final only after the loop
+ends. After the loop, `s.iterations()` returns the iterations that the
+current thread ran.
 
-In a case with several threads, all threads wait for each other before the
+In a multi-threaded case, all threads synchronize on a barrier before the
 loop, start together and run the same number of iterations.
 
-### Keeping work from being optimized away
+### Optimization barriers
 
-- `nbench::keep(value)` makes the compiler treat `value` as read and possibly
-  changed, so it cannot remove the code that computed it.
-- `nbench::clobber()` makes the compiler treat every write to memory so far
-  as used.
+- `nbench::keep(value)` forces the compiler to treat `value` as read and
+  possibly modified, so the code that computed it is not eliminated.
+- `nbench::clobber()` forces the compiler to treat all preceding memory
+  writes as observable.
 
-Both are empty `asm` statements. They emit no instructions themselves, but
-they limit what the compiler can optimize around them.
+Both are empty `asm` statements. They emit no instructions but constrain
+the optimizations the compiler may perform across them.
 
 ## Operations and custom values
 
-By default, an iteration is one operation. Reports divide the time and every
-counter by the number of operations, so they show cost per operation.
+By default, one iteration is one operation. Reports divide the time and
+every counter by the operation count and thus show cost per operation.
 
-`s.operations(n)` sets the number of operations in one iteration of the
-current thread. `s.total_operations(n)` sets the thread's total number of
-operations instead. The operations of all threads are added together.
+`s.operations(n)` sets the number of operations per iteration of the
+current thread. `s.total_operations(n)` sets the total operation count of
+the thread instead. The operation counts of all threads are summed.
 
-A case can report values of its own:
+A case can report its own metrics:
 
-- `s.add(name, n)` adds `n` to a count. The counts of all threads are added
-  together, and reports show them per operation, like the hardware counters.
-- `s.counter(name, x)` records `x` as it is, such as a size or a ratio. If
-  the case sets the same name again, the last value wins.
+- `s.add(name, n)` adds `n` to a count. Counts are summed over all threads
+  and reported per operation, like the hardware counters.
+- `s.counter(name, x)` records the value `x` unchanged, such as a size or a
+  ratio. A later call with the same name overwrites the value.
 - `s.counter(sub, name, x)` records a value for the sub-case `NAME/SUB`,
-  which appears in results as a case of its own. Histograms use it to report
-  latency percentiles.
+  which appears in the results as a separate case. Histograms use it to
+  report latency percentiles.
 
-The name and `sub` must be strings that live as long as the program, such as
-literals, because the harness stores the pointers. A case can report up to
-32 counts and 32 values. Further names are ignored.
+The harness stores `name` and `sub` as pointers, so both must have static
+storage duration, such as string literals. A case can report up to 32
+counts and 32 values; further names are ignored.
 
 ```cpp
 static void sum(nbench::State &s) {
@@ -295,14 +290,15 @@ The count appears in `per_op` as a total, which nbench divides by
 
 ### Reserved names
 
-A case cannot use a name that the harness or nbench uses itself. These are
-the names of the counters (by default `instructions`, `cycles`,
+A case cannot use a name that the harness or nbench reports itself. The
+reserved names are the counter names (by default `instructions`, `cycles`,
 `branch_misses`, `l1d_misses`, `l2_misses` and `dtlb_misses`) and the keys
 `minor_faults`, `cpu_ns`, `rss_kb`, `peak_rss_kb`, `rss_mb`, `peak_rss_mb`,
 `ns_per_op`, `iterations`, `operations`, `threads`, `off_cpu`, `error`,
 `context`, `subcases`, `repeated`, `suite`, `case`, `variant` and
-`repetition`. A name given to `s.add` also cannot be given to `s.counter`.
-A case that breaks either rule fails with an error that names the key:
+`repetition`. A name passed to `s.add` cannot also be passed to
+`s.counter`. A case that violates either rule fails with an error that
+names the key:
 
 ```
 {"case":"bad","error":"the case's metric \"cycles\" is a key nbench reports itself"}
@@ -310,9 +306,9 @@ A case that breaks either rule fails with an error that names the key:
 
 ### Failing a case
 
-`s.fail(message)` fails the case. Return from the case function after
-calling it. The message must live as long as the program, such as a
-literal. `s.failed()` returns whether the case has failed.
+`s.fail(message)` marks the case as failed; the case function should return
+immediately afterwards. The message must have static storage duration.
+`s.failed()` returns whether the case has failed.
 
 ```cpp
 static void sum(nbench::State &s) {
@@ -336,8 +332,8 @@ The program then exits with status 1.
 ## Pausing
 
 `s.pause()` and `s.resume()` exclude part of an iteration from the time and
-the counters. Use them for work that the measured part consumes, such as
-creating the objects that the iteration destroys:
+the counters. They are intended for work that the measured part consumes,
+such as constructing the objects that the iteration destroys:
 
 ```cpp
 static void pop(nbench::State &s) {
@@ -357,29 +353,29 @@ static void pop(nbench::State &s) {
 }
 ```
 
-The time of a case that pauses is the time it ran unpaused. The run limits
-still apply: `--min-time-ns` counts only unpaused time, and `--max-wall-ns`
-counts all of it.
+The time of a case that pauses is its unpaused time. The run limits still
+apply: `--min-time-ns` counts unpaused time only, and `--max-wall-ns`
+counts all wall time.
 
-Pausing is expensive. Each pause and resume reads the counters, the thread's
-CPU time and its page faults through system calls, which takes a few
-microseconds of wall time that is not measured. The counters also count the
-two clock reads of each pause and resume pair, which is about 200
-instructions. Pause once for a batch of operations, as in the example above,
-not once for each operation.
+Pausing is expensive. Each pause and resume reads the counters, the CPU
+time of the thread and its page faults through system calls, which costs a
+few microseconds of unmeasured wall time. The counters also include the two
+clock reads of each pause and resume pair, about 200 instructions. Pause
+once per batch of operations, as in the example above, rather than once per
+operation.
 
 ## Hardware counters
 
 On Linux, each thread of a case counts hardware events through
-`perf_event_open` while it runs its loop. By default, it counts six events in
-user mode: `instructions`, `cycles`, `branch_misses`, `l1d_misses`,
-`l2_misses` and `dtlb_misses`. The harness also measures each thread's minor page faults
-(`minor_faults`) and CPU time (`cpu_ns`). It adds the counts of all threads
-together. After the case, it reads the resident memory of the process
-(`rss_kb`) and its peak (`peak_rss_kb`).
+`perf_event_open` while it executes its loop. The default events, counted
+in user mode, are `instructions`, `cycles`, `branch_misses`, `l1d_misses`,
+`l2_misses` and `dtlb_misses`. The harness also measures the minor page
+faults (`minor_faults`) and CPU time (`cpu_ns`) of each thread and sums the
+counts of all threads. After the case, it reads the resident set size of
+the process (`rss_kb`) and its peak (`peak_rss_kb`).
 
-The `--counter` option replaces the default counters. Give it once for each
-counter. `--counter NAME` selects one of the defaults by name, and
+The `--counter` option replaces the default counters and is given once per
+counter. `--counter NAME` selects a default counter by name, and
 `--counter NAME=EVENT` defines a counter for a perf event:
 
 ```
@@ -390,43 +386,45 @@ $ ./nbench_example --run hash --counter instructions --counter retired=4:0xc0 --
 ```
 
 `EVENT` has the form `TYPE:CONFIG[:CONFIG1[:CONFIG2]][/MODES]`. The numbers
-are the fields of `perf_event_attr` with the same names, in decimal or in hex
-with `0x`. `MODES` is any of `u` (user), `k` (kernel) and `h` (hypervisor),
-and is `u` by default. A name given twice counts the sum of its events, which
-is how you count one event on each core type of a hybrid CPU. A name consists
-of `a-z`, `0-9` and `_`, is at most 63 characters long and cannot be a
-[reserved name](#reserved-names). There can be at most 16 events.
-`--no-counters` turns counting off and cannot be combined with `--counter`.
+are the `perf_event_attr` fields of the same names, in decimal or in
+hexadecimal with a `0x` prefix. `MODES` is any combination of `u` (user),
+`k` (kernel) and `h` (hypervisor) and defaults to `u`. A name given more
+than once counts the sum of its events; this counts one event on each core
+type of a hybrid CPU. A name consists of `a-z`, `0-9` and `_`, has at most
+63 characters and must not be a [reserved name](#reserved-names). At most
+16 events can be specified. `--no-counters` disables counting and is
+mutually exclusive with `--counter`.
 
-In practice, you rarely give `--counter` yourself. nbench passes it when the
-configuration asks for other counters. See [Configuration](configuration.md).
+nbench passes `--counter` when the configuration selects non-default
+counters; it is rarely given by hand. See [Configuration](configuration.md).
 
 The harness opens all events as one group, so that they count the same
-instructions. If the hardware cannot schedule the whole group, the harness
-moves events out of it one at a time and counts them on their own. The kernel
-then shares the hardware counters among them and the harness scales their
-counts. A result line lists such counters under `scaled`, with the share of
-the time they were counted. A counter that could not be counted at all is
-missing from `per_op` and listed under `uncounted` with the reason, as
-`kernel_cycles` is in the example above.
+instructions. If the PMU cannot schedule the whole group, the harness
+removes events from the group one at a time and opens them individually.
+The kernel then multiplexes the hardware counters among them, and the
+harness scales their counts. A result line lists such counters under
+`scaled`, with the fraction of time each was counted. A counter that could
+not be counted at all is absent from `per_op` and listed under `uncounted`
+with the reason, as `kernel_cycles` is in the example above.
 
-Each thread holds one file descriptor for each event, so a case with many
-threads may need a higher `ulimit -n`.
+Each thread holds one file descriptor per event, so a case with many
+threads may require a higher `ulimit -n`.
 
-On Windows, the only counter is `cycles`. See
-[Building nbench](building.md#windows) for what it counts there. A build with
-`NBENCH_PERF=OFF` counts nothing on Linux and lists every counter as
+On Windows, the only counter is `cycles`; see
+[Building nbench](building.md#windows) for its definition there. A Linux
+build with `NBENCH_PERF=OFF` counts nothing and lists every counter as
 uncounted.
 
 ## Cases that start their own threads
 
-The harness counts only the threads it starts itself. A case that starts its
-own threads, instead of using `nbench::threads`, has to count them. Each of
-its threads creates an `nbench::Counters`, which counts the calling thread.
-The case adds the counts to its result with `s.add_counts(counts, faults)`.
-The second argument is the thread's minor faults, or a negative number if
-they are not known. The case can also measure its own time and report it with
-`s.set_ns(ns)`, which replaces the time of the loop. This is shortened from
+The harness counts only the threads it starts. A case that starts its own
+threads instead of using `nbench::threads` must count them itself. Each of
+its threads creates an `nbench::Counters`, which counts the calling thread,
+and the case adds the counts to its result with
+`s.add_counts(counts, faults)`. The second argument is the minor fault count
+of the thread, or a negative number if it is unknown. The case can also
+measure its own time and report it with `s.set_ns(ns)`, which replaces the
+measured loop time. The following is abridged from
 [examples/minimal/bench.cpp](../examples/minimal/bench.cpp):
 
 ```cpp
@@ -477,22 +475,22 @@ static void own(nbench::State &s) {
 NBENCH(own, "own", nbench::args{{2}, {4}}, nbench::arg_names{"threads"});
 ```
 
-The thread count is an argument named `threads`, so the cases are named
-`own/threads:2` and `own/threads:4`. nbench reads the count from the name and
-places the process on enough cores, as it does for `nbench::threads`.
+The thread count is an argument named `threads`, so the instances are named
+`own/threads:2` and `own/threads:4`. nbench parses the count from the name
+and sets the CPU affinity as it does for `nbench::threads`.
 
-`nbench::platform::Thread`, `now_ns` and `minor_faults` come from
-[cpp/include/nbench/platform.hpp](../cpp/include/nbench/platform.hpp). A case
-can also use `std::thread` or any other thread library.
+`nbench::platform::Thread`, `now_ns` and `minor_faults` are declared in
+[cpp/include/nbench/platform.hpp](../cpp/include/nbench/platform.hpp). A
+case can equally use `std::thread` or any other thread library.
 
-When a case calls `s.set_ns` from several threads, the run's time is the
-longest time that any thread set.
+When several threads call `s.set_ns`, the time of the run is the largest
+value set by any thread.
 
 ## Latency histograms
 
-The time per operation is an average. To measure the distribution of single
-calls, time each call with `nbench::ticks()` and add it to an
-`nbench::Histogram`:
+The time per operation is a mean. To measure the distribution of individual
+call latencies, time each call with `nbench::ticks()` and add the result to
+an `nbench::Histogram`:
 
 ```cpp
 static void latency(nbench::State &s) {
@@ -510,8 +508,8 @@ NBENCH(latency, "latency", nbench::iterations{200000});
 ```
 
 `nbench::ticks()` reads the time-stamp counter on x86 and the virtual
-counter on Arm. On other architectures it returns the clock in nanoseconds.
-`nbench::ticks_per_ns()` measures the rate of the tick counter once, over
+counter on Arm; on other architectures, it returns the clock in
+nanoseconds. `nbench::ticks_per_ns()` measures the tick rate once, over
 20 ms.
 
 `report(s, "mix", rate)` reports the sub-case `latency/mix` with the values
@@ -525,17 +523,16 @@ $ ./nbench_example --run latency
 {"case":"latency/mix","parent":"latency","values":{"p50_ns":10.0002553320351,"p99_ns":10.0002553320351,"p999_ns":10.0002553320351,"p9999_ns":66.7458902393968,"max_ns":4334020.65860601}}
 ```
 
-A histogram has eight buckets for each power of two, so a percentile is
-within 12.5% of the true value. The maximum is exact. A histogram takes
+A histogram has eight buckets per power of two, which bounds the relative
+error of a percentile at 12.5%. The maximum is exact. A histogram occupies
 4 KiB and does not allocate. `h.quantile(q)`, `h.maximum()` and
-`h.samples()` return a quantile in ticks, the maximum and the number of
-samples.
+`h.samples()` return a quantile in ticks, the maximum and the sample count.
 
 ## Context
 
-A program can report facts about itself before any case runs, such as which
-allocator or library build it uses. `NBENCH_CONTEXT` registers a hook that
-reports them with `c.put(key, value)`:
+A program can report properties of its build or environment, such as the
+allocator or library build it uses, before any case runs. `NBENCH_CONTEXT`
+registers a hook that reports them with `c.put(key, value)`:
 
 ```cpp
 static bool allocator(nbench::Context &c) {
@@ -555,9 +552,9 @@ A hook can also be a lambda:
 NBENCH_CONTEXT(+[](nbench::Context &c) { return c.put("example", "minimal"); });
 ```
 
-With `--run` and `--json`, each value becomes a `context` line after the
-protocol line. In a table, the values are printed on standard error as
-`key: value`:
+With `--run` and `--json`, each value is emitted as a `context` line after
+the protocol line. With table output, the values are printed to standard
+error as `key: value`:
 
 ```
 $ ALLOCATOR=glibc ./context --run hash
@@ -569,53 +566,53 @@ allocator: glibc
 hash                                                    1.27 ns/op      7.00 cycles     14.00 instr      78978666 it
 ```
 
-nbench stores the context with the results. A variant's `verify` function
-can check it, for example to make sure that a preloaded library replaced
-`malloc`. See [Configuration](configuration.md).
+nbench stores the context with the results. The `verify` function of a
+variant can check it, for example to confirm that a preloaded library
+interposed `malloc`. See [Configuration](configuration.md).
 
 The hooks also run for `--list`, with their output suppressed. A hook that
-returns false stops the program with exit status 1 before it lists or runs
-any case. The harness prints nothing in that case, so the hook should say
-why:
+returns false terminates the program with exit status 1 before any case is
+listed or run. The harness prints no diagnostic, so the hook must print the
+reason itself:
 
 ```
 $ ./context --list
 ALLOCATOR is not set
 ```
 
-This lets a program refuse to run in an environment where its results would
-be wrong. Because `--list` fails too, nbench skips the suite under that
-variant. The reason it records includes the last line that the program
-printed on standard error.
+A program can thus refuse to run in an environment that would invalidate
+its results. Because `--list` fails as well, nbench skips the suite under
+that variant and records a reason that includes the last line the program
+printed to standard error.
 
 ## The program's command line
 
 | Option | Description |
 |---|---|
-| `--list` | Prints the name of every case, one per line. It prints nothing else on standard output. |
-| `--run NAME` | Runs the case with this exact name and prints its results as JSON lines. |
+| `--list` | Prints the name of every case, one per line. Nothing else is printed to standard output. |
+| `--run NAME` | Runs the case with exactly this name and prints its results as JSON lines. |
 | `--filter TEXT` | Without `--run`, runs every case whose name contains `TEXT`. Without `--filter`, every case runs. |
 | `--json` | Without `--run`, prints the results as JSON lines instead of a table. |
-| `--min-time-ns N` | Stops calibrating once the case has run for `N` ns unpaused. The default is 100 ms. |
-| `--max-wall-ns N` | Stops calibrating once the case has run for `N` ns of wall time, paused or not. By default there is no limit. |
-| `--min-iterations N` | Stops calibrating once the case has run `N` iterations. |
-| `--stable-ppm N` | Stops calibrating once two consecutive spans agree on the time per iteration within `N` parts per million. |
+| `--min-time-ns N` | Ends calibration once the case has run for `N` ns unpaused. The default is 100 ms. |
+| `--max-wall-ns N` | Ends calibration once the case has run for `N` ns of wall time, paused or not. By default there is no limit. |
+| `--min-iterations N` | Ends calibration once the case has run `N` iterations. |
+| `--stable-ppm N` | Ends calibration once two consecutive spans agree on the time per iteration within `N` parts per million. |
 | `--iterations N` | Runs exactly `N` iterations without calibration. The four options above then have no effect. |
-| `--repetitions N` | Runs each selected case `N` times in this process, one after another. |
+| `--repetitions N` | Runs each selected case `N` times in succession within this process. |
 | `--no-counters` | Counts no hardware events. |
 | `--counter NAME[=EVENT]` | Counts this counter instead of the defaults. See [Hardware counters](#hardware-counters). |
-| `--cpus LIST` | Pins the process to these CPUs before any case runs, for example `0-3,8`. |
+| `--cpus LIST` | Sets the CPU affinity of the process to these CPUs, such as `0-3,8`, before any case runs. |
 
 `--list` always lists every case, and `--run` ignores `--filter`.
 
-A case calibrates until the first of the limits is reached. When nbench runs
-the program, it sets these options from the run limits of the suite. See
-[Running](running.md) for those limits.
+Calibration ends at the first limit reached. When nbench runs the program,
+it derives these options from the run limits of the suite; see
+[Running](running.md).
 
 The program exits with status 0 when every selected case ran, and 1 when a
-case failed or no case matched. The program prints the usage on standard
-error and exits with status 2 when it gets an unknown option, a missing or
-invalid value or a `--counter` that it cannot count:
+case failed or no case matched. On an unknown option, a missing or invalid
+value or a `--counter` it cannot count, the program prints the usage to
+standard error and exits with status 2:
 
 ```
 $ ./nbench_example --bogus
@@ -627,48 +624,49 @@ usage: [--list] [--run NAME] [--filter TEXT] [--json]
        [--counter NAME[=TYPE:CONFIG[:CONFIG1[:CONFIG2]][/MODES]]]...
 ```
 
-When `--cpus` cannot be applied, the program prints the reason on standard
-error and exits with status 1. With `--run`, it also prints the protocol
-line and an error line for the case. On Windows, the CPUs must be in one
-processor group. nbench passes `--cpus` to programs that `taskset` cannot
-reach, such as a Windows program run from WSL.
+If the affinity of `--cpus` cannot be set, the program prints the reason to
+standard error and exits with status 1; with `--run`, it also prints the
+protocol line and an error line for the case. On Windows, the CPUs must
+belong to one processor group. nbench passes `--cpus` to programs that
+`taskset` cannot reach, such as a Windows program run from WSL.
 
-## How calibration works
+## Calibration
 
-A single-threaded case calibrates inside its loop, in one attempt. The
-harness reads the clock after the first iteration and then at points that
-are at most twice as many iterations apart as it has run so far. When the
-time per iteration so far predicts that the minimum time will be reached
-sooner, it checks sooner. It stops at the first check where a limit is met.
-No iterations are discarded: the reported iterations include those that
-calibrated the case. The loop runs the same instructions per iteration
-whether the case calibrates or runs a fixed number of iterations.
-Calibration adds only the clock reads at its checks.
+A single-threaded case calibrates within its loop, in a single attempt. The
+harness reads the clock after the first iteration and then at checkpoints
+at which the total iteration count at most doubles. When the time per
+iteration measured so far predicts that the minimum time or the maximum
+wall time will be reached sooner, the next checkpoint is placed at that
+predicted iteration. Calibration ends at the first checkpoint at
+which a limit is met. No iterations are discarded: the reported iterations
+include those spent on calibration. The loop executes the same instructions
+per iteration whether the case calibrates or runs a fixed iteration count;
+calibration adds only the clock reads at its checkpoints.
 
 With `--stable-ppm`, the harness compares the time per iteration of
-consecutive spans between checks. Each span is at least a millisecond long,
-or a quarter of the minimum time if that is shorter.
+consecutive spans between checkpoints. Each span lasts at least one
+millisecond, or a quarter of the minimum time if that is shorter.
 
-A case with several threads cannot stop all threads at the same point, so it
-runs whole attempts instead. Each attempt runs a fixed number of iterations
-on every thread, up to ten times more than the previous one. The harness
-reports the first attempt that meets a limit. If the next attempt would not
-fit in the remaining wall time, it reports the last attempt instead. With
-`--stable-ppm`, it compares consecutive attempts.
+A multi-threaded case cannot stop all threads at the same point, so it runs
+complete attempts instead. Each attempt runs a fixed iteration count on
+every thread, up to ten times the count of the previous attempt. The
+harness reports the first attempt that meets a limit. If the next attempt
+would not fit in the remaining wall time, it reports the last attempt
+instead. With `--stable-ppm`, it compares consecutive attempts.
 
-Neither form runs far past `--max-wall-ns`, because the next check or
-attempt is sized from the time per iteration measured so far.
+Neither mode overruns `--max-wall-ns` significantly, because each
+checkpoint or attempt is sized from the time per iteration measured so far.
 
-The time of a case is wall time from the moment the first thread starts its
-loop to the moment the last thread finishes it, or the longest time that a
-thread set with `s.set_ns`.
+The time of a case is the wall time from the start of the loop on the first
+thread to the end of the loop on the last thread, or the largest value set
+by any thread with `s.set_ns`.
 
 ## Using the counters without the harness
 
-[cpp/include/nbench/counters.hpp](../cpp/include/nbench/counters.hpp) can be
-used on its own by a program that measures its own operations. It provides
-`nbench::Counters`, which counts the calling thread, and `nbench::Line`,
-which writes one JSON object per line:
+[cpp/include/nbench/counters.hpp](../cpp/include/nbench/counters.hpp) is
+usable standalone by a program that measures its own operations. It
+provides `nbench::Counters`, which counts the calling thread, and
+`nbench::Line`, which writes one JSON object per line:
 
 ```cpp
 #include <nbench/counters.hpp>
@@ -711,32 +709,32 @@ $ ./standalone
 {"operation":"work","calls":1000000,"instructions_per_call":4.000041}
 ```
 
-`start` and `stop` can be called many times. `stop` returns the counts of all
-intervals so far. A counter that was not counted has the value -1, and
-`Counters::why(counts.error[k])` describes the reason. `Counters::size()` and
-`Counters::name(k)` list the counters. `Counters::configure(specs, count)`
-selects other counters, with the same syntax as `--counter`, before any
-`Counters` object is created.
+`start` and `stop` can be called repeatedly; `stop` returns the accumulated
+counts of all intervals so far. A counter that was not counted has the
+value -1, and `Counters::why(counts.error[k])` describes the reason.
+`Counters::size()` and `Counters::name(k)` enumerate the counters.
+`Counters::configure(specs, count)` selects other counters, in the
+`--counter` syntax, and must be called before any `Counters` object is
+created.
 
-`Line` has `str`, `num` and `real` for fields, and `open` and `close` for
-nested objects. It writes the line to standard output with `emit`.
+`Line` provides `str`, `num` and `real` for fields and `open` and `close`
+for nested objects. `emit` writes the line to standard output.
 
-nbench can read such output with a `Command` suite and a `regex` parser, as
-[examples/overhead/nbench_conf.py](../examples/overhead/nbench_conf.py)
-does.
+nbench reads such output through a `Command` suite with a `regex` parser,
+as in [examples/overhead/nbench_conf.py](../examples/overhead/nbench_conf.py).
 
 ## The output protocol
 
-nbench reads the output of `--run` through the nbench protocol, version 3.
-A program that does not use the harness can implement the protocol itself
-and run as a `Native` suite. The comment at the top of
+nbench reads the output of `--run` according to the nbench protocol,
+version 3. A program that does not use the harness can implement the
+protocol and run as a `Native` suite. The comment at the top of
 [cpp/include/nbench/bench.hpp](../cpp/include/nbench/bench.hpp) is its
 specification.
 
-The program must answer `--list` and `--run NAME` with the run options from
-[the command line](#the-programs-command-line), and exit with status 2 for an
-option it does not take. `--run` prints JSON objects, one per line, on
-standard output:
+The program must accept `--list`, `--run NAME` and the run options listed
+under [the command line](#the-programs-command-line), and exit with status 2
+on an option it does not support. `--run` prints JSON objects, one per
+line, to standard output:
 
 ```
 $ ./nbench_example --run latency --repetitions 2
@@ -752,15 +750,15 @@ $ ./nbench_example --run nope
 {"case":"nope","error":"no such case"}
 ```
 
-The lines are:
+The line types are:
 
-- `{"protocol": 3}` comes first and gives the protocol version.
-- `{"context": KEY, "value": TEXT}` reports a context value. These lines come
-  before any result.
+- `{"protocol": 3}` is the first line and states the protocol version.
+- `{"context": KEY, "value": TEXT}` reports a context value. Context lines
+  precede all results.
 - `{"case": NAME, ...}` with `threads`, `iterations`, `operations`, `ns`,
   `per_op` and `values` is a result.
 - `{"case": NAME/SUB, "parent": NAME, "values": {...}}` is a sub-case. It
-  follows the result of its case.
+  immediately follows the result of its case.
 - `{"case": NAME, "error": TEXT}` reports that the case failed or does not
   exist.
 
@@ -769,21 +767,21 @@ The fields of a result are:
 | Field | Description |
 |---|---|
 | `threads` | The number of threads the harness ran. |
-| `iterations` | The most iterations that any thread ran. |
-| `operations` | The operations of all threads. |
+| `iterations` | The largest iteration count of any thread. |
+| `operations` | The sum of the operations of all threads. |
 | `ns` | The wall time of the run, in nanoseconds. |
-| `per_op` | Totals that nbench divides by `operations`. These are the counters, `minor_faults`, `cpu_ns` and the case's own counts. |
-| `values` | Values that nbench stores unchanged. These are `rss_kb`, `peak_rss_kb` and the case's own values. |
-| `repetition` | The repetition, starting at 0. It is present only with `--repetitions` greater than 1, on results, sub-cases and errors. |
+| `per_op` | Totals that nbench divides by `operations`: the counters, `minor_faults`, `cpu_ns` and the counts of the case. |
+| `values` | Values that nbench stores unchanged: `rss_kb`, `peak_rss_kb` and the values of the case. |
+| `repetition` | The zero-based repetition index. Present only when `--repetitions` is greater than 1, on results, sub-cases and errors. |
 | `uncounted` | The counters that were not counted, each with the reason. |
-| `scaled` | The counters that were counted only part of the time, each with that share of the time. |
+| `scaled` | The counters that were multiplexed, each with the fraction of time it was counted. |
 
-nbench converts `rss_kb` and `peak_rss_kb` into `rss_mb` and `peak_rss_mb`.
-It reports the `uncounted` and `scaled` counters as warnings of the run.
+nbench converts `rss_kb` and `peak_rss_kb` to `rss_mb` and `peak_rss_mb`
+and reports `uncounted` and `scaled` counters as warnings of the run.
 Integers are written as integers. Other numbers have up to 15 significant
-digits, and a value that is not a number is written as `null`.
+digits; a value that is not a number is written as `null`.
 
-nbench reads version 3 only. When a program reports another version, or no
-version at all, nbench fails its runs with an error that says so. When a
-program rejects an option that nbench passes, the error suggests rebuilding
-the program with the current header.
+nbench accepts version 3 only. If a program reports another version or
+none, nbench fails its runs with an error that says so. If a program
+rejects an option that nbench passes, the error suggests rebuilding the
+program with the current header.

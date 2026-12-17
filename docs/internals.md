@@ -1,135 +1,131 @@
 # Internals
 
-This page describes how the Python package is organized and how nbench
-stores and versions results. It also lists how nbench reads runs and
-programs from older versions.
-
 ## Package layout
 
-The package is in [python/nbench](../python/nbench). One group of modules
-measures and writes a run:
+The package is in [python/nbench](../python/nbench). The following modules
+measure and record a run:
 
 | Module | Description |
 |---|---|
-| `config.py` | Loads the project's `nbench_conf.py`. |
+| `config.py` | Loads the `nbench_conf.py` of the project. |
 | `variants.py` | Defines variants and the steps that prepare them, such as Git worktrees and CMake builds. |
-| `suites.py` | Defines suites: where their cases come from, how a case runs and how its output is read. |
-| `settings.py` | Combines the run limits of the command line, the suites and the config. |
-| `counters.py` | Chooses the hardware counters of a suite and resolves perf event names to the events that the harness takes. |
-| `collectors.py` | Wraps a command to add metrics of the whole process, such as `perf stat`. |
-| `parsers.py` | Turns the output of one run into metrics. It implements the nbench protocol, the Google Benchmark format and regular expressions. |
-| `topology.py` | Reads the host's CPUs, physical cores and last-level cache groups. |
-| `scheduler.py` | Runs jobs pinned to cores, side by side where they do not disturb each other. |
+| `suites.py` | Defines suites: the source of their cases, how a case is executed and how its output is parsed. |
+| `settings.py` | Merges the run limits of the command line, the suites and the config. |
+| `counters.py` | Selects the hardware counters of a suite and resolves perf event names to the event specifications that the harness accepts. |
+| `collectors.py` | Wraps a command to collect whole-process metrics, such as `perf stat`. |
+| `parsers.py` | Converts the output of one run into metrics. It implements the nbench protocol, the Google Benchmark format and regular expressions. |
+| `topology.py` | Reads the CPUs, physical cores and last-level cache groups of the host. |
+| `scheduler.py` | Runs jobs pinned to cores, concurrently where they do not interfere. |
 | `runner.py` | Runs every case of every suite under each variant and writes the run directory. |
 | `aggregate.py` | Reduces the repetitions of a case and variant to one result. |
 | `derive.py` | Computes derived metrics within a run and across the cases of a suite. |
 | `document.py` | Builds the results document of a run. |
-| `meta.py` | Records the run's commit, host and compared artifacts. |
-| `metrics.py` | Defines metrics: what a key means, which direction is better and how much it varies between runs. |
+| `meta.py` | Records the commit, host and compared artifacts of the run. |
+| `metrics.py` | Defines metrics: the meaning of a key, the better direction and the expected variation between runs. |
 
-The other group reads results:
+The following modules read results:
 
 | Module | Description |
 |---|---|
-| `store.py` | Finds and loads runs from a reports directory, a history or an archive, upgrades old documents and imports runs. Every reader loads runs through it. |
-| `history.py` | Adds runs to histories and prunes them, as CI keeps them. |
+| `store.py` | Locates and loads runs from a reports directory, a history or an archive, upgrades old documents and imports runs. All readers load runs through it. |
+| `history.py` | Appends runs to histories and prunes them, as CI maintains them. |
 | `model.py` | Holds runs, entries, suites, cases and metric definitions. An entry is one variant in one run, with its dimensions and its reference. |
 | `analysis.py` | Computes noise, changes, gaps, explanations, noise bands and comparisons. |
-| `query.py` | Answers queries with plain records. It also names runs and builds `view` links. |
-| `cli.py`, `present.py` | Print the answers of `nbench query`, `diff` and `run --baseline` as text or JSON. |
-| `mcp.py` | Implements `nbench mcp`, which offers the query functions as tools with schemas generated from their signatures. |
-| `jobs.py` | Runs `nbench run` or `nbench ab` in the background for agents and records them under `.jobs/` in the reports directory. |
-| `scale.py` | Chooses units and decimals for displayed numbers. |
-| `report/` | Writes `report.md` and packs the explorer's data (`dataset.py`). |
+| `query.py` | Answers queries with plain records, names runs and builds `view` links. |
+| `cli.py`, `present.py` | Format the answers of `nbench query`, `diff` and `run --baseline` as text or JSON. |
+| `mcp.py` | Implements `nbench mcp`, which exposes the query functions as tools with schemas generated from their signatures. |
+| `jobs.py` | Runs `nbench run` or `nbench ab` in the background for agents and records the jobs under `.jobs/` in the reports directory. |
+| `scale.py` | Selects units and decimal places for displayed numbers. |
+| `report/` | Writes `report.md` and packs the explorer data (`dataset.py`). |
 
-The explorer's source in [explorer](../explorer) reads the packed data with
+The explorer source in [explorer](../explorer) reads the packed data with
 `src/data/model.ts` and reimplements the rules of `analysis.py` in
 `src/analysis`. [Developing nbench](development.md#the-explorer-source)
-describes how the two are kept in agreement.
+describes how the two implementations are kept consistent.
 
-When runs define a metric differently, every run uses the definition from
-the latest run that defines the metric.
+When runs define a metric differently, the definition from the latest run
+that defines the metric applies to all runs.
 
 ## Result storage
 
-Each run stores its results in `results.json`, which nbench keeps small:
+Each run stores its results in `results.json`, which is kept compact:
 
-- The file is compact JSON.
-- Values have six significant digits. This is about a hundred times finer
-  than the smallest noise of any metric, and further digits would only store
-  noise.
-- When every repetition of a result is kept, the median, worst value, spread
-  and noise of the primary metric are left out, because nbench computes them
-  again when it loads the run.
+- The file is minified JSON.
+- Values are rounded to six significant digits. This resolution is about a
+  hundred times finer than the smallest noise of any metric; further
+  digits would record only noise.
+- When every repetition of a result is kept, the median, worst value,
+  spread and noise of the primary metric are omitted, because nbench
+  recomputes them when it loads the run.
 
-`nbench import` stores imported runs in the same form.
+`nbench import` stores imported runs in the same format.
 
 ## Versions
 
-`results.json` has a `schema` field with the version of its format. The
-current version is `store.SCHEMA` in [store.py](../python/nbench/store.py).
-The explorer's packed data has a version of its own, `dataset.SCHEMA` in
+The `schema` field of `results.json` holds the format version. The current
+version is `store.SCHEMA` in [store.py](../python/nbench/store.py). The
+packed explorer data has a separate version, `dataset.SCHEMA` in
 [report/dataset.py](../python/nbench/report/dataset.py), which
 `explorer/src/data/schema.ts` reads.
 
-Adding a field does not change the version. This applies to new keys,
-metrics and fields of metric definitions. Readers ignore fields they do not
-know, and `store.fill` gives older documents default values for fields they
-lack. The explorer treats new fields as optional.
+Adding a field, such as a new key, metric or field of a metric definition,
+does not change the version. Readers ignore unknown fields, and
+`store.fill` supplies defaults for fields that older documents lack. The
+explorer treats new fields as optional.
 
-Changing the shape or meaning of an existing field increments the version.
-Such a change also adds a step to `store.STEPS` that converts a document of
-the previous version. When nbench loads a document, it applies the steps in
-order and then fills in missing fields.
-[python/tests/schemas](../python/tests/schemas) keeps a sample document of
-every version, and a test checks that each one still loads.
+Changing the shape or meaning of an existing field increments the version
+and adds a step to `store.STEPS` that converts a document from the previous
+version. On load, nbench applies the steps in order and then fills in
+missing fields. [python/tests/schemas](../python/tests/schemas) contains a
+sample document of every version, and a test verifies that each still
+loads.
 
-A run written by a newer version of nbench than the reader supports is left
-out with a warning. The explorer rejects data of a version it does not
-support and asks you to generate the page again with `nbench explore`. The
-JSON answers of `nbench query --json` and `nbench mcp` only gain fields over
-time.
+A run written by a newer nbench than the reader supports is skipped with a
+warning. The explorer rejects data of an unsupported version and instructs
+the user to regenerate the page with `nbench explore`. The JSON output of
+`nbench query --json` and `nbench mcp` only gains fields over time.
 
 ## Runs from older versions
 
-nbench reads runs recorded by older versions. Fields that those versions did
-not record get these defaults:
+nbench reads runs recorded by older versions. Fields that those versions
+did not record take these defaults:
 
 - A run without a recorded selection has no known suite filter, case filter
-  or variant list. nbench prefers a run whose selection covers the new run as
-  the default comparison run, and it uses a run without a selection only
-  when there is no such run. The baseline line says
-  `recorded before runs kept what they were asked for`. When nbench decides
-  which cases are gone, it assumes that such a run asked for every case if
-  it had no case filter and was a full run. Because it does not know the
-  suite filter, it does not report a missing suite as gone.
-- A run without a record of how its iterations were sized counts as having
-  calibrated every case afresh, and `counts_kept` is false. A new run can
-  still take its iteration counts from it. Because the old run did not record
-  its limits, nbench cannot tell whether they changed, and it reuses the
-  counts.
-- A run without a gate record counts as accepted. It can be a baseline like
-  any other run.
-- A run without a commit link uses the link of the latest run that has one.
-  This applies to the explorer and to `commit_url` in `nbench query --json`.
+  or variant list. As the default comparison run, nbench prefers a run
+  whose selection covers the new run and falls back to a run without a
+  selection only if no such run exists. The baseline line then reads
+  `recorded before runs kept what they were asked for`. To determine which
+  cases are gone, nbench assumes that such a run requested every case if it
+  had no case filter and was a full run. Because the suite filter is
+  unknown, a missing suite is not reported as gone.
+- A run without a record of how its iterations were sized is treated as
+  having calibrated every case afresh, with `counts_kept` false. A new run
+  can still reuse its iteration counts. Because the old run did not record
+  its limits, nbench cannot detect a change in them and reuses the counts.
+- A run without a gate record is treated as accepted and can serve as a
+  baseline like any other run.
+- A run without a commit link inherits the link of the latest run that has
+  one. This applies to the explorer and to `commit_url` in
+  `nbench query --json`.
 - A run without an id is identified by its metadata.
 
-Metrics renamed with `Config(renamed=...)` are read under their new names in
-older runs too. See [Configuration](configuration.md).
+Metrics renamed with `Config(renamed=...)` are read under their new names
+in older runs as well. See [Configuration](configuration.md).
 
 ### Programs built with an older header
 
 nbench reads only version 3 of the [output
 protocol](writing-benchmarks.md#the-output-protocol). A program built with
-an older header reports an older version or none, and its runs fail with an
-error that says so:
+an older header reports an older version or none, and its runs fail with
+this error:
 
 ```
 the program says no nbench protocol version: built with an older nbench header? rebuild it with this nbench's cpp/include/nbench (protocol 3)
 ```
 
-A program that rejects an option nbench passes fails with a similar hint.
+A program that rejects an option passed by nbench fails with a similar
+hint.
 
-Older headers also ran fixed and calibrated iterations in two different
-loops, which differed by an instruction or two per iteration. Rebuild such a
-program before you compare its counts with those of a current build.
+Older headers ran fixed and calibrated iterations in two separate loops,
+which differed by one or two instructions per iteration. Rebuild such a
+program before comparing its counts with those of a current build.

@@ -1,22 +1,24 @@
 # nbench
 
-nbench measures and compares workloads. You describe your benchmarks in a
-Python file, `nbench_conf.py`, and nbench runs them under each build or setup
-that you want to compare. nbench calls each of these a variant. It runs every
-case in a fresh process on a core of its own, repeats it, keeps the best
+nbench measures and compares workloads. A project defines its benchmark
+suites and the variants to compare in `nbench_conf.py`. A variant is a build
+or execution setup: a Git commit, a set of CMake options, a library loaded
+through `LD_PRELOAD`, a compiler or a runner. nbench runs every case in a
+separate process pinned to dedicated cores, repeats it, keeps the best
 repetition and writes a report that compares the variants.
 
-nbench has two parts:
+nbench consists of two parts:
 
-- The `nbench` command runs benchmarks, stores their results and writes
-  reports. It needs Python 3.14 or later and uses only the standard library.
+- The `nbench` command runs benchmarks, stores their results and generates
+  reports. It requires Python 3.14 or later and depends only on the standard
+  library.
 - The C++17 harness in
   [cpp/include/nbench/bench.hpp](cpp/include/nbench/bench.hpp) is a library
-  for writing benchmarks. It does not allocate memory, throw exceptions or
-  use RTTI. You can use it as a header-only library or build it as a static
-  or shared library.
+  for writing benchmarks. It does not allocate memory and uses neither
+  exceptions nor RTTI. It can be used header-only or built as a static or
+  shared library.
 
-nbench can also run Google Benchmark programs, shell commands and Python
+nbench also runs Google Benchmark programs, shell commands and Python
 functions.
 
 ## Example
@@ -63,8 +65,8 @@ NBENCH_MAIN();
 ```
 
 The program registers four cases: `hash`, `sum/64`, `sum/4096` and
-`sum/65536`. The `nbench_conf.py` next to it tells nbench how to build the
-program and which cases to run:
+`sum/65536`. The accompanying `nbench_conf.py` defines how the program is
+built and which cases run:
 
 ```python
 from nbench import Config, Native, cmake
@@ -76,13 +78,13 @@ config = Config(
 )
 ```
 
-`Native` is a suite that runs every case of a program built with the harness.
-`cmake` is the build step that nbench uses when a variant names a commit or
-CMake options instead of an existing build.
+A `Native` suite runs every case of a program built with the harness.
+`cmake` is the build step that nbench applies when a variant names a commit
+or CMake options instead of an existing build directory.
 
-Suppose you add a second multiplication to `mix()` and want to know what it
-costs. This command builds the committed code as the variant `base` and the
-working tree as the variant `new`, and runs every case under both:
+In the following example, the working tree adds a second multiplication to
+`mix()`. The command builds the committed code as variant `base` and the
+working tree as variant `new`, and runs every case under both:
 
 ```
 $ nbench run -v base=git:main -v new=cmake:
@@ -94,8 +96,8 @@ build/nbench/reports/2026-12-17-222855-c786cd0/report.html
 build/nbench/reports/explorer.html
 ```
 
-nbench prints absolute paths. They are shortened here. The report in
-`report.md` has a table for each group of metrics. This is part of it:
+nbench prints absolute paths; they are shortened here. `report.md`
+contains one table per group of metrics. An excerpt:
 
 ```
 ### hash
@@ -113,23 +115,24 @@ Cycles (/op) / Instructions (/op):
 | `hash` | 7.00 / 14.0 | 1.71 / 1.29 |
 ```
 
-`base` is the reference, the variant that the others are compared to. Its
-column shows absolute values. The other columns show ratios to the
-reference, so `new` takes 1.72 times as long per call and runs 1.29 times as
-many instructions. nbench ranks the variants by one primary metric, here the
-time per operation. In its table, the best value in each row is bold.
+`base` is the reference, the variant against which the others are
+compared. Its column contains absolute values and the other columns contain
+ratios to the reference: `new` takes 1.72 times as long per call and executes
+1.29 times as many instructions. Variants are ranked by a single primary
+metric, here the time per operation. In the primary metric's table, the best
+value in each row is set in bold.
 
 ## Getting started
 
-Install nbench with pip, or add it to a uv project:
+Install nbench with pip or add it to a uv project:
 
 ```sh
 pip install git+https://github.com/romanpauk/nbench
 uv add --dev git+https://github.com/romanpauk/nbench
 ```
 
-Add the harness to your CMake project and link your benchmark program
-against `nbench::nbench`:
+Add the harness to the CMake project and link the benchmark program against
+`nbench::nbench`:
 
 ```cmake
 include(FetchContent)
@@ -142,10 +145,10 @@ add_executable(bench bench.cpp)
 target_link_libraries(bench PRIVATE nbench::nbench)
 ```
 
-Write `nbench_conf.py` in the root of your repository, or as
-`benchmarks/nbench_conf.py`. nbench looks for it in the current directory and
-its parents, up to the root of the Git repository. Then build the program and
-run it as a single variant, or compare variants:
+Place `nbench_conf.py` in the repository root or at
+`benchmarks/nbench_conf.py`. nbench searches the current directory and its
+parents up to the root of the Git repository. Build the program, then run it
+as a single variant or compare variants:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
@@ -154,8 +157,9 @@ nbench run -v base=git:main -v new=cmake:    # the last commit against the worki
 ```
 
 Each run writes its reports to a new directory under `build/nbench/reports/`
-in the repository. `build/nbench/reports/latest` links to the latest complete
-run, and `build/nbench/reports/explorer.html` shows every run on one page.
+in the repository. `build/nbench/reports/latest` points to the latest
+complete run, and `build/nbench/reports/explorer.html` shows all runs on a
+single page.
 
 ## Documentation
 
