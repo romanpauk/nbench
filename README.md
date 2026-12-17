@@ -862,6 +862,15 @@ uv run coverage run -m unittest discover -s python/tests && uv run coverage comb
 uv run pre-commit install         # the same before each commit
 ```
 
+`overhead` measures nbench's own cost with nbench itself: `examples/overhead/bench.cpp`
+is built twice, as a program of cases (`overhead/empty`, one mix per iteration,
+64 mixes per iteration) and with the same loops without the harness
+(`-DOVERHEAD_RAW`); `examples/overhead/nbench_conf.py` runs both as two suites,
+"Through the harness" and "Without the harness", and reports their
+instructions per operation. Run it with
+`nbench run -C examples/overhead/nbench_conf.py` (or
+`PYTHONPATH=python python3 -m nbench run -C examples/overhead/nbench_conf.py`).
+
 `.github/workflows/ci.yml` runs all of these on changes and daily: the
 harness's tests in a tree of each form, by GCC 14/15 and Clang 20/22 on Ubuntu
 26.04 x86_64 and arm64, a MinGW-w64 cross build's Windows checks, and the

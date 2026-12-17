@@ -391,4 +391,22 @@ if(NBENCH_BUILD_TESTS)
     set_tests_properties(python PROPERTIES ENVIRONMENT
       "NBENCH_EXAMPLE=$<TARGET_FILE:nbench_example>;NBENCH_PROTOCOL=$<TARGET_FILE:nbench_protocol>;PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python")
   endif()
+
+  # nbench's own overhead benchmark: cases of nothing or small work, and the
+  # same loops without the harness (-DOVERHEAD_RAW), run by nbench itself.
+  add_executable(nbench_overhead examples/overhead/bench.cpp)
+  add_executable(nbench_overhead_raw examples/overhead/bench.cpp)
+  target_compile_definitions(nbench_overhead_raw PRIVATE OVERHEAD_RAW)
+  foreach(program nbench_overhead nbench_overhead_raw)
+    target_link_libraries(${program} PRIVATE nbench::nbench)
+    target_compile_options(${program} PRIVATE ${strict})
+    target_link_options(${program} PRIVATE -nostdlib++)
+  endforeach()
+  if(nbench_perf)
+    add_test(NAME overhead COMMAND Python3::Interpreter -m nbench run
+      -C ${CMAKE_CURRENT_SOURCE_DIR}/examples/overhead/nbench_conf.py
+      -v this=${CMAKE_BINARY_DIR})
+    set_tests_properties(overhead PROPERTIES ENVIRONMENT
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python")
+  endif()
 endif()
