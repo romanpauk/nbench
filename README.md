@@ -14,7 +14,7 @@ Two parts:
 - `nbench` (Python 3.14+, standard library only): the runner, `nbench run`,
   `ab`, `list`, `report`, `diff`, and `query`: answers from the results, as text
   or JSON, for people, scripts and agents.
-- `include/nbench/bench.hpp` (C++17; header-only, or a static or shared
+- `cpp/include/nbench/bench.hpp` (C++17; header-only, or a static or shared
   library): a harness for cases, with no heap, exceptions, RTTI or C++ library
   code out of line. nbench also runs
   Google Benchmark programs, shell commands, and Python functions.
@@ -235,7 +235,7 @@ metric's row, the rows of one metric in a list. It puts their median between
 1 and 1000 and gives every number the decimals that show the median to three
 digits, so `1,206 MiB` sits beside `793 MiB`, not beside `1.18 GiB`. The page,
 the Markdown report and the terminal answers write numbers alike
-(`nbench/scale.py`); the JSON and the agent interface keep them raw, in the
+(`python/nbench/scale.py`); the JSON and the agent interface keep them raw, in the
 recorded unit.
 
 A metric renamed is `Config(renamed={"faults": "minor_faults"})`: every run,
@@ -645,9 +645,9 @@ find_package(nbench REQUIRED)
 target_link_libraries(bench PRIVATE nbench::nbench)
 ```
 
-One implementation: the headers declare what `include/nbench/detail/*_impl.hpp`
+One implementation: the headers declare what `cpp/include/nbench/detail/*_impl.hpp`
 defines, which they include themselves, or, with `NBENCH_LINKED`,
-`src/nbench.cpp` compiles once (`NBENCH_SHARED` too for a shared one, built
+`cpp/src/nbench.cpp` compiles once (`NBENCH_SHARED` too for a shared one, built
 `-fvisibility=hidden`). `nbench::nbench` carries the definitions and flags a
 program compiled for it needs, and a program compiled for one harness does not
 link with a library built for another: the harness's names are in an inline
@@ -722,7 +722,7 @@ each.
 - `nbench::Histogram` (buckets of eight per power of two) and `nbench::ticks()`
   for the latency of single calls: `h.report(s, "malloc", nbench::ticks_per_ns())`
   reports the sub-case `latency/malloc` with `p50_ns` … `max_ns`.
-- `nbench/counters.hpp` alone (`Counters`, and `Line` for JSON lines) serves a
+- `cpp/include/nbench/counters.hpp` alone (`Counters`, and `Line` for JSON lines) serves a
   program that measures its own operations without the harness.
 - `NBENCH_FREESTANDING` (with `-ffreestanding`): no C library, one thread.
   The program supplies `memset` and the like, as any freestanding program of
@@ -739,8 +739,8 @@ each.
   `nbench_cycles` and `nbench_instret`, which count `cycles` and
   `instructions` wherever perf does not (also with `NBENCH_NO_PERF`); there
   is no `cpu_ns`, `minor_faults`, memory or `--cpus` then.
-  `tests/freestanding.cpp` is one with the hooks, which the `freestanding`
-  test builds (with perf, or without) and runs; `tests/freestanding_linux.cpp`
+  `tests/cpp/freestanding.cpp` is one with the hooks, which the `freestanding`
+  test builds (with perf, or without) and runs; `tests/cpp/freestanding_linux.cpp`
   one with neither the C library nor hooks, its own `_start`, linked
   `-nostdlib -static`.
 - Windows, with MinGW-w64's GCC or Clang (not MSVC): Win32 alone, without
@@ -767,7 +767,7 @@ no `LD_PRELOAD` to count with: the Windows build's object calls no allocator.
 ### Protocol
 
 `--run` prints JSON lines; a program that is not built with the harness can
-print them too. The comment at the top of `include/nbench/bench.hpp` is the
+print them too. The comment at the top of `cpp/include/nbench/bench.hpp` is the
 specification, of version 3:
 
 ```
@@ -795,7 +795,7 @@ nbench passes with a hint to rebuild it.
 
 ```sh
 cmake -S . -B build && cmake --build build && ctest --test-dir build
-python3 -m unittest discover -s tests
+PYTHONPATH=python python3 -m unittest discover -s tests/python
 ```
 
 A build tree's tests check the form its options choose, and no other; CI
@@ -807,12 +807,12 @@ cmake -S . -B build/static -DNBENCH_HEADER_ONLY=OFF && cmake --build build/stati
 ctest --test-dir build/static
 ```
 
-`consumer` uses nbench as another project does (`tests/consumer`), by
+`consumer` uses nbench as another project does (`tests/cpp/consumer`), by
 `add_subdirectory` and `FetchContent`, header-only and static: it builds and
 runs, installs nothing of nbench, registers none of its tests, and builds no
 library nothing links. Only the header-only tree runs it.
 
-`unit` tests the harness's C++ in its process (`tests/unit_*.cpp`), with
+`unit` tests the harness's C++ in its process (`tests/cpp/unit_*.cpp`), with
 [ntest](https://github.com/romanpauk/ntest), nbench's sibling, which the
 tests alone fetch (pinned; `-DFETCHCONTENT_SOURCE_DIR_NTEST=PATH` takes a
 checkout instead): `Line`'s JSON (escapes, integers, reals of 15 digits,
@@ -838,7 +838,7 @@ without, by its hooks; `freestanding_linux` checks the one without the C
 library (x86_64 and aarch64 Linux, with perf): no undefined symbol, perf's
 counters, faults, memory and `--cpus`, and `freestanding_linux_counters` its
 `--counter` as `harness_counters` does. Where `x86_64-w64-mingw32-g++` is
-found, a hosted tree makes the example and `tests/protocol.cpp` for Windows
+found, a hosted tree makes the example and `tests/cpp/protocol.cpp` for Windows
 too (`build/windows/*.exe`, the example also after `<windows.h>`; a tree of a
 library links the harness static), and `harness_windows` checks the example's
 undefined symbols (and the harness's object's) and the DLLs it imports, and
@@ -847,17 +847,17 @@ Python tests run the Windows builds as they run the Linux ones, and `nbench
 run` of them from WSL;
 `python` runs the runner end to end on commands, a Python suite and the example,
 checks the results packed in its pages, and runs the cases at the protocol's
-edges of `tests/protocol.cpp`.
+edges of `tests/cpp/protocol.cpp`.
 
 The development tools are pinned in `pyproject.toml` (the `dev` group; nbench
 itself needs only the standard library):
 
 ```sh
 uv sync --group dev
-uv run ruff check nbench tests && uv run ruff format nbench tests   # lint, format
+uv run ruff check python tests && uv run ruff format python tests   # lint, format
 uv run mypy                       # types: the core (store, model, analysis,
                                   # query, history) annotated throughout
-uv run coverage run -m unittest discover -s tests && uv run coverage combine \
+uv run coverage run -m unittest discover -s tests/python && uv run coverage combine \
   && uv run coverage report       # branches, nbench's own processes too; 80% at least
 uv run pre-commit install         # the same before each commit
 ```
@@ -887,21 +887,21 @@ A metric's definition is the latest run's that defines it, for every run.
 ## The explorer's source
 
 The page is an application in `web/` (TypeScript, Preact, Observable Plot),
-built by Vite into one HTML file, `nbench/report/explorer.html`, which is
+built by Vite into one HTML file, `python/nbench/report/explorer.html`, which is
 committed: nbench needs neither Node nor the network to write a page. The data
 goes in its `nbench-data` slot.
 
 ```sh
 cd web && npm ci
 npm run dev        # http://localhost:5173/?fixture=nalloc: the fixtures in public/fixtures
-npm run build      # type check, build, install into nbench/report/explorer.html
+npm run build      # type check, build, install into python/nbench/report/explorer.html
 npm test           # the analysis, on the fixtures, against test/vectors.json
 npx playwright install chromium-headless-shell && npm run e2e   # every view in a browser; screenshots in e2e/screens
 ```
 
 A fixture is `nbench export -o web/public/fixtures/NAME.b64` of a reports
-directory. `python3 tests/vectors.py` writes `web/test/vectors.json`: what
-`nbench/analysis.py` computes from each fixture (changes, explanations, noise
+directory. `python3 tests/python/vectors.py` writes `web/test/vectors.json`: what
+`python/nbench/analysis.py` computes from each fixture (changes, explanations, noise
 bands, comparisons, flags), which the page's analysis must compute too. A test
 fails when the file is not what the script writes, so a rule changed in one
 language is changed in both. `src/data` unpacks the results into suites, cases and variants,
@@ -925,7 +925,7 @@ know, and `store.fill` gives older documents what they lack (the page takes
 added fields as optional). A change of shape or meaning raises it, with a step
 in `store.STEPS` from the version before (a run's `selection`, `sizing`,
 `gate` and `calibrated` were added so: a run without them is read as
-recorded before them); `tests/schemas` keeps a document of
+recorded before them); `tests/python/schemas` keeps a document of
 every version, and each must keep loading. A run of a newer version than
 nbench reads is left out with a warning; data of another version than the page
 reads is refused, saying to write the page again with `nbench explore`.

@@ -1,22 +1,22 @@
-"""Test vectors for the explorer: what nbench/analysis.py computes from each
-fixture's data (web/public/fixtures; synthetic.b64 is tests/synthetic.py's),
+"""Test vectors for the explorer: what python/nbench/analysis.py computes from each
+fixture's data (web/public/fixtures; synthetic.b64 is tests/python/synthetic.py's),
 which web/test/vectors.test.ts requires the page's own analysis
 (web/src/analysis) to compute too.
 
-    python3 tests/vectors.py        writes web/test/vectors.json, and
-                                    web/test/scales.json: how
-                                    nbench/scale.py writes numbers
+    python3 tests/python/vectors.py    writes web/test/vectors.json, and
+                                       web/test/scales.json: how
+                                       python/nbench/scale.py writes numbers
 
-tests/test_analysis.py checks that the file is what this writes, so a rule
-changed on one side and not the other fails a test."""
+tests/python/test_analysis.py checks that the file is what this writes, so a
+rule changed on one side and not the other fails a test."""
 
 import json
 import math
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "python"))
 
 from nbench import analysis  # noqa: E402
 from nbench.model import History  # noqa: E402
@@ -253,7 +253,7 @@ SAMPLES: list[tuple[str, list[float | None]]] = [
 
 
 def scales():
-    """How nbench/scale.py writes the samples, and every metric's numbers
+    """How python/nbench/scale.py writes the samples, and every metric's numbers
     in the fixtures, each a column and each alone."""
     columns: list[tuple[str, list, int]] = [(u, xs, 3) for u, xs in SAMPLES] + [
         (u, xs, 4) for u, xs in SAMPLES

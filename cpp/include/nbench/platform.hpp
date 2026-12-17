@@ -25,8 +25,8 @@
 // Clang expect memcpy, memmove, memset and memcmp (they zero the harness's
 // tables with memset), and the start code constructs the static objects
 // (the cases) before main, which NBENCH_MAIN gives C linkage.
-// tests/freestanding.cpp is such a program, with the hooks;
-// tests/freestanding_linux.cpp one without, nor the C library.
+// tests/cpp/freestanding.cpp is such a program, with the hooks;
+// tests/cpp/freestanding_linux.cpp one without, nor the C library.
 //
 // Windows (_WIN32: MinGW-w64's GCC or Clang) by Win32 alone, not winpthreads
 // nor the C++ library, so either thread model of MinGW serves, and without
@@ -97,7 +97,7 @@
 // The forms of the harness. Header-only by default: the headers define
 // everything, the definitions of what they declare in detail/*_impl.hpp,
 // which each includes at its end. With NBENCH_LINKED, a library the program
-// links defines those, once (src/nbench.cpp: static, or shared with
+// links defines those, once (cpp/src/nbench.cpp: static, or shared with
 // NBENCH_SHARED). Either way the headers define what runs from a read of a
 // case's counters to the next (State, Policy, Counters::start and stop,
 // now_ns), so that its counts are those of every form. NBENCH_API marks

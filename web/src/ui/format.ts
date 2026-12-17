@@ -10,7 +10,7 @@ export function sig(x: number | null | undefined, d = 3): string {
   return String(Number(x.toPrecision(d)));
 }
 
-// The scale of a metric's numbers: nbench/scale.py, which says how, has the
+// The scale of a metric's numbers: python/nbench/scale.py, which says how, has the
 // same rules (test/vectors.json holds its answers).
 const FAMILIES: Record<string, [string, number][]> = {
   time: [["ns", 1], ["µs", 1e3], ["ms", 1e6], ["s", 1e9]],

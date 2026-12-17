@@ -12,14 +12,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from support import document
-
 from nbench import analysis
+from support import document
 
 
 class Schemas(unittest.TestCase):
     """Every version of results.json that nbench ever wrote keeps loading:
-    tests/schemas has a document of each."""
+    tests/python/schemas has a document of each."""
 
     SAMPLES = Path(__file__).parent / "schemas"
 
@@ -147,7 +146,7 @@ class Schemas(unittest.TestCase):
         from nbench.report import dataset
 
         ts = (
-            Path(__file__).parent.parent / "web" / "src" / "data" / "schema.ts"
+            Path(__file__).parents[2] / "web" / "src" / "data" / "schema.ts"
         ).read_text()
         self.assertIn(f"export const SCHEMA = {dataset.SCHEMA};", ts)
 

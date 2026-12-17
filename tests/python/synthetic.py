@@ -16,18 +16,18 @@ fixtures are of projects elsewhere; this one has what they lack:
     between two of every suite (the later compared with the earlier), a
     failed gate's run that the run after it is not compared with
 
-    python3 tests/synthetic.py      writes web/public/fixtures/synthetic.b64
-                                    (then python3 tests/vectors.py)
+    python3 tests/python/synthetic.py    writes web/public/fixtures/synthetic.b64
+                                         (then python3 tests/python/vectors.py)
 
-tests/test_synthetic.py checks that the file is what this writes."""
+tests/python/test_synthetic.py checks that the file is what this writes."""
 
 import statistics
 import sys
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "python"))
 
 from nbench.model import History  # noqa: E402
 from nbench.report import dataset  # noqa: E402

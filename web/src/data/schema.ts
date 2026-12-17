@@ -1,4 +1,4 @@
-// The packed dataset, as nbench/report/dataset.py writes it.
+// The packed dataset, as python/nbench/report/dataset.py writes it.
 
 /** The version of the data this page reads (dataset.py SCHEMA; a Python test
  *  checks they agree). Fields added keep it, and the page takes them as
@@ -49,7 +49,7 @@ export interface Run {
   href: string;
   /** the commit's page in its repository; "" or absent: none known */
   commit_url?: string;
-  /** what it was asked to run (nbench/model.py covers); null or absent:
+  /** what it was asked to run (python/nbench/model.py covers); null or absent:
    *  recorded before runs kept it */
   selection?: Selection | null;
   /** whether its cases ran the iterations of the run it is compared with,
@@ -77,7 +77,7 @@ export interface Entry {
   run: number;
   name: string;
   dims: Record<string, string>;
-  /** the entry it is compared with (nbench/model.py decides); absent in
+  /** the entry it is compared with (python/nbench/model.py decides); absent in
    *  data packed before it was given */
   ref?: number | null;
 }

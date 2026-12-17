@@ -1,6 +1,6 @@
 """nbench run, report, diff, import, query, mcp and jobs on a project of
 commands (NBENCH_EXAMPLE, when set, is the example harness program, run
-through a Native suite; its Windows build, and that of tests/protocol.cpp,
+through a Native suite; its Windows build, and that of tests/cpp/protocol.cpp,
 where this host runs them, run from WSL)."""
 
 import contextlib
@@ -18,10 +18,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import CONFIG, ROOT, packed_data, windows_program
-
 from nbench import analysis, cli
 from nbench.query import QueryError
+from support import CONFIG, ROOT, packed_data, windows_program
 
 
 class EndToEnd(unittest.TestCase):

@@ -23,7 +23,7 @@ export interface Change {
 }
 
 /** How far now is from was, as a fraction of was: any change from 0 is a
- *  large one (nbench/analysis.py moved). */
+ *  large one (python/nbench/analysis.py moved). */
 export function moved(was: number, now: number): number {
   return Math.abs(now - was) / Math.max(Math.abs(was), 1e-12);
 }
@@ -31,7 +31,7 @@ export function moved(was: number, now: number): number {
 /** The absolute difference of a metric of a case below which it has not
  *  moved: its abs_tol, or min_events over a run of the entries (per
  *  operation, by the fewest operations, for a count per operation):
- *  nbench/analysis.py floor. */
+ *  python/nbench/analysis.py floor. */
 export function floor(s: Suite, c: number, key: string, ...entries: (number | null)[]): number {
   const def = s.metric(key), tol = def.abs_tol || 0, events = def.min_events;
   if (!events) return tol;
@@ -41,7 +41,7 @@ export function floor(s: Suite, c: number, key: string, ...entries: (number | nu
 }
 
 /** A case that newly failed under an entry, having had a result under the
- *  entry it is compared with: worse, as nbench/analysis.py changes has it
+ *  entry it is compared with: worse, as python/nbench/analysis.py changes has it
  *  (its Change of key "error"). */
 export interface Failure {
   suite: Suite;
@@ -60,7 +60,7 @@ export const isFailure = (x: Moved): x is Failure => "error" in x;
 
 /** Where a change goes among those of its verdict: the largest first, a
  *  failure after them, and changes from 0, which have no size relative to
- *  what was, last, the largest difference first (nbench/analysis.py rank). */
+ *  what was, last, the largest difference first (python/nbench/analysis.py rank). */
 function rank(x: Moved): [number, number] {
   if (isFailure(x)) return [0, 0];
   return x.was === 0 ? [1, -Math.abs(x.now)] : [0, -moved(x.was, x.now)];
@@ -74,7 +74,7 @@ export function byRank(a: Moved, b: Moved): number {
 const VERDICTS = { worse: 0, better: 1, changed: 2 };
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The order nbench/analysis.py changes lists them in: worse first, then
+/** The order python/nbench/analysis.py changes lists them in: worse first, then
  *  better, then the rest, each by rank, then by suite, case, metric and
  *  entry. */
 export function inOrder(a: Moved, b: Moved): number {
@@ -83,7 +83,7 @@ export function inOrder(a: Moved, b: Moved): number {
 }
 
 /** (earlier entry, later entry) of two runs: by name, else the only two
- *  (nbench/analysis.py pairs). */
+ *  (python/nbench/analysis.py pairs). */
 export function pairs(m: Model, before: number, after: number): [number, number][] {
   const byName = (run: number) => new Map(m.byRun[run].map(e => [m.label(e), e]));
   const old = byName(before), now = byName(after);
@@ -99,7 +99,7 @@ function matched(m: Model, s: Suite, to: number, from: number): [number, number]
 
 /** The entries under which a case newly failed from run `from` to run
  *  `to`: it failed, and had a result under the entry it is compared with
- *  (nbench/analysis.py changes, of key "error": worse). */
+ *  (python/nbench/analysis.py changes, of key "error": worse). */
 export function failed(m: Model, s: Suite, c: number, to: number, from: number): Failure[] {
   return matched(m, s, to, from).filter(([b, a]) => s.error(c, a) !== null && s.error(c, b) === null && s.holds(c, b))
     .map(([before, entry]) => ({ suite: s, c, entry, before, key: "error", verdict: "worse", error: s.error(c, entry)! }));
@@ -107,7 +107,7 @@ export function failed(m: Model, s: Suite, c: number, to: number, from: number):
 
 /** Everything that changed from run `from` to run `to`, in order: every
  *  metric of every case that moved, and every case that newly failed
- *  (nbench/analysis.py changes of two runs). */
+ *  (python/nbench/analysis.py changes of two runs). */
 export function between(m: Model, to: number, from: number): Moved[] {
   const all: Moved[] = [];
   for (const s of m.suites) {
@@ -124,7 +124,7 @@ export function between(m: Model, to: number, from: number): Moved[] {
  *  entries, where either run kept iterations between runs; null when they
  *  are the same or either is not known. Its per-operation values hold what
  *  it does once over its iterations: of other iterations they do not
- *  compare (nbench/analysis.py resized). */
+ *  compare (python/nbench/analysis.py resized). */
 export function resized(m: Model, s: Suite, c: number, before: number, after: number): [number, number] | null {
   const kept = (e: number) => !!m.runs[m.entries[e].run].counts_kept;
   if (!kept(before) && !kept(after)) return null;
@@ -134,7 +134,7 @@ export function resized(m: Model, s: Suite, c: number, before: number, after: nu
 
 /** The metrics (of `keys`, else every one shown) of a case that moved past
  *  their noise from run `from` to run `to`, variant by variant (matched as
- *  pairs does): nbench/analysis.py changes, without failures (failed has
+ *  pairs does): python/nbench/analysis.py changes, without failures (failed has
  *  those; the page lists them apart). A case of other iterations is not
  *  compared per operation (resized). */
 export function changes(m: Model, s: Suite, c: number, to: number, from: number, keys?: string[]): Change[] {

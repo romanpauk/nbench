@@ -9,7 +9,7 @@ from pathlib import Path
 
 from nbench.metrics import Metrics
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def windows_program(name):

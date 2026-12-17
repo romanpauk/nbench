@@ -7,7 +7,7 @@ const STATISTIC = /_(noise|spread)$/;
 /** Whether a run asked for every case another asks for (the same suite
  *  and case filters, or none; full if the other is; every variant of the
  *  other's); null when either was packed without its selection
- *  (nbench/model.py covers). */
+ *  (python/nbench/model.py covers). */
 export function covers(earlier: Run, later: Run): boolean | null {
   const a = earlier.selection, b = later.selection;
   if (!a || !b) return null;
@@ -27,7 +27,7 @@ function find(sorted: Int32Array, x: number, lo = 0, hi = sorted.length): number
 }
 
 /** A suite: its cases and each case's results under each entry, compact as
- *  nbench/model.py holds them: each entry's cells (a case under the entry)
+ *  python/nbench/model.py holds them: each entry's cells (a case under the entry)
  *  consecutive and by case, each metric a sparse column of the cells that
  *  have it. */
 export class Suite {
@@ -190,7 +190,7 @@ export class Model {
   /** The run a run is compared with by default: the latest earlier one on
    *  the same machine (and branch) that shares a suite, full runs before
    *  quick, not a failed gate's; of those, the latest whose selection covers
-   *  the run's, else the latest (nbench/model.py previous_of). */
+   *  the run's, else the latest (python/nbench/model.py previous_of). */
   previous(run: number): number | null {
     const r = this.runs[run];
     let found: number | null = null;

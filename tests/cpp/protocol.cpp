@@ -1,5 +1,5 @@
-// Cases at the protocol's edges, which tests/test_limits.py and
-// tests/harness_check.py run: a line longer than Line's buffer, keys a case
+// Cases at the protocol's edges, which tests/python/test_limits.py and
+// tests/cpp/harness_check.py run: a line longer than Line's buffer, keys a case
 // may not take, values of every size, loops left early, pauses, counters
 // shared, not opened or as --counter sets them, the CPUs the process runs
 // on, a run that outlives its timeout, and a count that follows where the

@@ -20,7 +20,7 @@ GBENCH_BOOKKEEPING = {
 TIME_UNITS = {"ns": 1, "us": 1e3, "ms": 1e6, "s": 1e9}
 # The version of the nbench protocol (bench.hpp) native reads.
 PROTOCOL = 3
-REBUILD = f"rebuild it with this nbench's include/nbench (protocol {PROTOCOL})"
+REBUILD = f"rebuild it with this nbench's cpp/include/nbench (protocol {PROTOCOL})"
 
 
 def last_line(text, limit=120):
@@ -48,7 +48,7 @@ def values_of(record):
 
 def native(stdout, stderr, returncode):
     """The nbench protocol, whose specification is the comment at the top
-    of include/nbench/bench.hpp: JSON lines on stdout, of version PROTOCOL
+    of cpp/include/nbench/bench.hpp: JSON lines on stdout, of version PROTOCOL
     (a program that says another, or none, fails with an error saying so).
 
     Totals in per_op are divided by operations; values are kept as they

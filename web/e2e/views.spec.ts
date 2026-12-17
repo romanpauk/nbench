@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
-const TEMPLATE = new URL("../../nbench/report/explorer.html", import.meta.url);
+const TEMPLATE = new URL("../../python/nbench/report/explorer.html", import.meta.url);
 const FIXTURES = new URL("../public/fixtures/", import.meta.url);
 const SCREENS = new URL("./screens/", import.meta.url);
 mkdirSync(SCREENS, { recursive: true });

@@ -2,7 +2,7 @@
 set, the budget of a run, repetitions in one process, and the harness's
 calibration within the loop (NBENCH_EXAMPLE, when set, is the example
 harness program; NBENCH_PROTOCOL, else the program beside it, the program of
-tests/protocol.cpp; their Windows builds, in windows/ beside them, where
+tests/cpp/protocol.cpp; their Windows builds, in windows/ beside them, where
 this host runs them)."""
 
 import json
@@ -17,12 +17,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from support import windows_program
-
 from nbench import Command, Config, Native, parsers
 from nbench.runner import scheduled_runs
 from nbench.settings import Settings
 from nbench.suites import Case, fraction
+from support import windows_program
 
 
 def settings_of(forced=None, **config):
@@ -294,7 +293,7 @@ class WindowsHarness(Harness):
 
 @unittest.skipUnless(protocol_program(), "no nbench_protocol program")
 class Protocol(unittest.TestCase):
-    """The program of tests/protocol.cpp."""
+    """The program of tests/cpp/protocol.cpp."""
 
     program = protocol_program() or ""
     # the seconds a process takes to start, which a test of how long a run
@@ -506,7 +505,7 @@ WINDOWS_PROTOCOL, NO_WINDOWS_PROTOCOL = windows_program("nbench_protocol")
 
 @unittest.skipUnless(WINDOWS_PROTOCOL, NO_WINDOWS_PROTOCOL)
 class WindowsProtocol(Protocol):
-    """The Windows build of tests/protocol.cpp: started through WSL's
+    """The Windows build of tests/cpp/protocol.cpp: started through WSL's
     interop, a process takes some 60 ms more to start."""
 
     program = WINDOWS_PROTOCOL or ""

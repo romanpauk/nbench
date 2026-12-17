@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(nbench VERSION 0.1.0 LANGUAGES CXX)
 
-# The harness (include/nbench), linked to a program of cases; `nbench run`
+# The harness (cpp/include/nbench), linked to a program of cases; `nbench run`
 # runs it through a Native suite. nbench::nbench is it, of the form the
 # options choose: header-only (NBENCH_HEADER_ONLY, the default) or a library,
 # static or, with BUILD_SHARED_LIBS, shared; hosted or freestanding
@@ -31,7 +31,7 @@ else()
 endif()
 
 # NBENCH_FREESTANDING: the harness without the C library, one thread
-# (include/nbench/platform.hpp says what the program supplies then);
+# (cpp/include/nbench/platform.hpp says what the program supplies then);
 # header-only or a static library, as a freestanding program links no shared
 # one.
 option(NBENCH_FREESTANDING "The harness freestanding: no C library" OFF)
@@ -74,7 +74,7 @@ if(NOT NBENCH_FREESTANDING)
 endif()
 
 # nbench::nbench, of the form the options choose. A library is compiled
-# from src/nbench.cpp, without exceptions or RTTI, of which it has none; a
+# from cpp/src/nbench.cpp, without exceptions or RTTI, of which it has none; a
 # freestanding one without the stack protector, whose __stack_chk_fail the
 # program does not supply; a shared one exports what the headers declare
 # NBENCH_API, and no more, and links no C++ library, which it does not call.
@@ -83,7 +83,7 @@ if(nbench_form STREQUAL "header")
   set(scope INTERFACE)
 else()
   string(TOUPPER ${nbench_form} type)
-  add_library(nbench_nbench ${type} ${nbench_exclude} src/nbench.cpp)
+  add_library(nbench_nbench ${type} ${nbench_exclude} cpp/src/nbench.cpp)
   set(scope PUBLIC)
   set_target_properties(nbench_nbench PROPERTIES OUTPUT_NAME nbench)
   target_compile_definitions(nbench_nbench PUBLIC NBENCH_LINKED)
@@ -93,11 +93,11 @@ set_target_properties(nbench_nbench PROPERTIES EXPORT_NAME nbench)
 if(NBENCH_INSTALL)
   include(GNUInstallDirs)
   target_include_directories(nbench_nbench ${scope}
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/cpp/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 else()
   target_include_directories(nbench_nbench ${scope}
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/cpp/include>)
 endif()
 target_compile_features(nbench_nbench ${scope} cxx_std_17)
 if(nbench_form STREQUAL "shared")
@@ -128,7 +128,7 @@ endif()
 add_library(nbench::nbench ALIAS nbench_nbench)
 
 # nbench::main: main (NBENCH_MAIN), for a program of cases without one.
-add_library(nbench_main STATIC ${nbench_exclude} src/main.cpp)
+add_library(nbench_main STATIC ${nbench_exclude} cpp/src/main.cpp)
 target_link_libraries(nbench_main PUBLIC nbench_nbench)
 target_compile_options(nbench_main PRIVATE -fno-exceptions -fno-rtti)
 if(NBENCH_FREESTANDING)
@@ -140,7 +140,7 @@ add_library(nbench::main ALIAS nbench_main)
 # find_package(nbench): nbench::nbench of the form built, and nbench::main.
 if(NBENCH_INSTALL)
   include(CMakePackageConfigHelpers)
-  install(DIRECTORY include/nbench DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY cpp/include/nbench DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   install(TARGETS nbench_nbench nbench_main EXPORT nbench-targets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -169,7 +169,7 @@ if(NBENCH_BUILD_TESTS)
 
   # The tests check the form this tree builds, and no other: CI builds a
   # tree of each (.github/workflows/ci.yml). Hosted, the example and the
-  # cases at the protocol's edges; freestanding, tests/freestanding*.cpp.
+  # cases at the protocol's edges; freestanding, tests/cpp/freestanding*.cpp.
   if(NOT nbench_form STREQUAL "header")
     target_compile_options(nbench_nbench PRIVATE ${strict})
   endif()
@@ -179,13 +179,13 @@ if(NBENCH_BUILD_TESTS)
     set(library $<TARGET_FILE:nbench_nbench>)
   endif()
 
-  # The harness's C++ tested in its process (tests/unit_*.cpp), with ntest,
+  # The harness's C++ tested in its process (tests/cpp/unit_*.cpp), with ntest,
   # nbench's sibling: fetched here only, so that a project using nbench never
   # does (FETCHCONTENT_SOURCE_DIR_NTEST: a checkout of it instead),
   # freestanding as the harness is. Freestanding on Linux (x86_64, aarch64,
   # riscv64) only, where the tests capture what the harness writes by the
   # system calls it makes itself; linked with the C library there for its
-  # start, as tests/freestanding.cpp is.
+  # start, as tests/cpp/freestanding.cpp is.
   include(FetchContent)
   set(NTEST_FREESTANDING ${NBENCH_FREESTANDING})
   FetchContent_Declare(ntest
@@ -195,9 +195,9 @@ if(NBENCH_BUILD_TESTS)
   if(NOT NBENCH_FREESTANDING OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
       CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES
       "^(x86_64|AMD64|amd64|aarch64|arm64|riscv64)$"))
-    add_executable(nbench_unit tests/unit_line.cpp tests/unit_counters.cpp
-      tests/unit_histogram.cpp tests/unit_platform.cpp tests/unit_detail.cpp
-      tests/unit_harness.cpp)
+    add_executable(nbench_unit tests/cpp/unit_line.cpp tests/cpp/unit_counters.cpp
+      tests/cpp/unit_histogram.cpp tests/cpp/unit_platform.cpp tests/cpp/unit_detail.cpp
+      tests/cpp/unit_harness.cpp)
     target_link_libraries(nbench_unit PRIVATE nbench::nbench ntest::ntest)
     target_compile_options(nbench_unit PRIVATE ${strict})
     target_link_options(nbench_unit PRIVATE -nostdlib++)
@@ -205,16 +205,16 @@ if(NBENCH_BUILD_TESTS)
   endif()
 
   if(NOT NBENCH_FREESTANDING)
-    add_executable(nbench_empty tests/empty.cpp)
+    add_executable(nbench_empty tests/cpp/empty.cpp)
     target_link_options(nbench_empty PRIVATE -nostdlib++)
     target_link_libraries(nbench_empty PRIVATE Threads::Threads)
-    add_library(nbench_alloc_count SHARED tests/alloc_count.c)
+    add_library(nbench_alloc_count SHARED tests/cpp/alloc_count.c)
 
     # The example, and the cases at the protocol's edges, which the Python
     # tests run; and cases without a main, nbench::main's.
     add_executable(nbench_example examples/minimal/bench.cpp)
-    add_executable(nbench_protocol tests/protocol.cpp)
-    add_executable(nbench_main_cases tests/no_main.cpp)
+    add_executable(nbench_protocol tests/cpp/protocol.cpp)
+    add_executable(nbench_main_cases tests/cpp/no_main.cpp)
     target_link_libraries(nbench_example PRIVATE nbench::nbench)
     target_link_libraries(nbench_protocol PRIVATE nbench::nbench)
     target_link_libraries(nbench_main_cases PRIVATE nbench::main)
@@ -226,12 +226,12 @@ if(NBENCH_BUILD_TESTS)
 
     # the example's undefined symbols and the library's, and its allocations
     add_test(NAME harness COMMAND Python3::Interpreter
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/harness_check.py
       $<TARGET_FILE:nbench_example> $<TARGET_FILE:nbench_empty>
       $<TARGET_FILE:nbench_alloc_count> sum/4096 ${library})
-    # --counter, of the program of tests/protocol.cpp
+    # --counter, of the program of tests/cpp/protocol.cpp
     add_test(NAME harness_counters COMMAND Python3::Interpreter
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py --counters
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/harness_check.py --counters
       $<TARGET_FILE:nbench_protocol>)
     add_test(NAME harness_main COMMAND nbench_main_cases --run hash
       --iterations 1000)
@@ -266,14 +266,14 @@ if(NBENCH_BUILD_TESTS)
       add_test(NAME consumer COMMAND ${CMAKE_COMMAND}
         -DSOURCE=${PROJECT_SOURCE_DIR} -DBINARY=${CMAKE_BINARY_DIR}/consumer
         -DGENERATOR=${CMAKE_GENERATOR} -DCXX=${CMAKE_CXX_COMPILER}
-        -P ${PROJECT_SOURCE_DIR}/tests/consumer.cmake)
+        -P ${PROJECT_SOURCE_DIR}/tests/cpp/consumer.cmake)
     endif()
   else()
-    # A freestanding program with the hooks (tests/freestanding.cpp), which
+    # A freestanding program with the hooks (tests/cpp/freestanding.cpp), which
     # call the C library, linked here so the test runs it: it counts with
     # perf on Linux, or, without (NBENCH_PERF=OFF), by its hook nbench_cycles
     # (there is no nbench_instret).
-    add_executable(nbench_freestanding tests/freestanding.cpp)
+    add_executable(nbench_freestanding tests/cpp/freestanding.cpp)
     target_link_libraries(nbench_freestanding PRIVATE nbench::nbench)
     target_compile_options(nbench_freestanding PRIVATE ${strict})
     target_link_options(nbench_freestanding PRIVATE -nostdlib++)
@@ -291,11 +291,11 @@ if(NBENCH_BUILD_TESTS)
 
     # A freestanding program on Linux without the C library or hooks:
     # static, its own start, the harness's system calls its own (x86_64 and
-    # aarch64, which tests/freestanding_linux.cpp starts on), with perf.
+    # aarch64, which tests/cpp/freestanding_linux.cpp starts on), with perf.
     if(nbench_perf AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
         CMAKE_SIZEOF_VOID_P EQUAL 8 AND
         CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$")
-      add_executable(nbench_freestanding_linux tests/freestanding_linux.cpp)
+      add_executable(nbench_freestanding_linux tests/cpp/freestanding_linux.cpp)
       target_link_libraries(nbench_freestanding_linux PRIVATE nbench::nbench)
       target_compile_options(nbench_freestanding_linux PRIVATE ${strict}
         -fno-stack-protector)
@@ -304,10 +304,10 @@ if(NBENCH_BUILD_TESTS)
       # or why not, faults, memory, --cpus; then --counter, as
       # harness_counters
       add_test(NAME freestanding_linux COMMAND Python3::Interpreter
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py --freestanding
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/harness_check.py --freestanding
         $<TARGET_FILE:nbench_freestanding_linux>)
       add_test(NAME freestanding_linux_counters COMMAND Python3::Interpreter
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py --counters
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/harness_check.py --counters
         $<TARGET_FILE:nbench_freestanding_linux>)
     endif()
   endif()
@@ -317,7 +317,7 @@ if(NBENCH_BUILD_TESTS)
   # flags and warnings, without the C++ library, its runtime linked in, and address
   # randomization off, as setarch -R gives on Linux: header-only, or, of a
   # tree that builds a library, with the harness static (NBENCH_LINKED,
-  # src/nbench.cpp compiled to windows/nbench.obj; a DLL would be a library
+  # cpp/src/nbench.cpp compiled to windows/nbench.obj; a DLL would be a library
   # of nbench's beside the program). The example is also compiled with
   # <windows.h> before the harness (protocol.cpp includes it after).
   # harness_windows checks them, and runs them where this host runs
@@ -327,14 +327,14 @@ if(NBENCH_BUILD_TESTS)
     find_program(NBENCH_MINGW_CXX x86_64-w64-mingw32-g++)
   endif()
   if(NBENCH_MINGW_CXX AND NOT NBENCH_FREESTANDING)
-    file(GLOB headers ${CMAKE_CURRENT_SOURCE_DIR}/include/nbench/*.hpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/include/nbench/detail/*.hpp)
+    file(GLOB headers ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include/nbench/*.hpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include/nbench/detail/*.hpp)
     # the build type's flags, as the Linux programs'
     string(TOUPPER "${CMAKE_BUILD_TYPE}" type)
     separate_arguments(optimize UNIX_COMMAND
       "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${type}}")
     set(windows_flags -std=c++17 ${optimize} ${strict}
-      -I${CMAKE_CURRENT_SOURCE_DIR}/include)
+      -I${CMAKE_CURRENT_SOURCE_DIR}/cpp/include)
     set(windows ${CMAKE_CURRENT_BINARY_DIR}/windows)
     set(windows_library)
     if(NOT nbench_form STREQUAL "header")
@@ -344,9 +344,9 @@ if(NBENCH_BUILD_TESTS)
     set(windows_outputs)
     file(MAKE_DIRECTORY ${windows})
     set(sources nbench_example:examples/minimal/bench.cpp
-      nbench_protocol:tests/protocol.cpp)
+      nbench_protocol:tests/cpp/protocol.cpp)
     if(windows_library)
-      list(APPEND sources nbench:src/nbench.cpp)
+      list(APPEND sources nbench:cpp/src/nbench.cpp)
     endif()
     foreach(program ${sources})
       string(REPLACE ":" ";" program ${program})
@@ -377,7 +377,7 @@ if(NBENCH_BUILD_TESTS)
       COMMENT "Compiling the example for Windows after <windows.h>" VERBATIM)
     add_custom_target(nbench_windows ALL DEPENDS ${windows_outputs} ${included})
     add_test(NAME harness_windows COMMAND Python3::Interpreter
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_check.py --windows
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/harness_check.py --windows
       ${windows}/nbench_example.exe ${windows}/nbench_example.obj sum/4096
       ${windows_library})
     # 77: it cannot run a Windows program here
@@ -386,9 +386,9 @@ if(NBENCH_BUILD_TESTS)
 
   if(NOT NBENCH_FREESTANDING)
     add_test(NAME python COMMAND Python3::Interpreter -m unittest discover
-      -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p "test_*.py"
+      -s ${CMAKE_CURRENT_SOURCE_DIR}/tests/python -p "test_*.py"
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(python PROPERTIES ENVIRONMENT
-      "NBENCH_EXAMPLE=$<TARGET_FILE:nbench_example>;NBENCH_PROTOCOL=$<TARGET_FILE:nbench_protocol>")
+      "NBENCH_EXAMPLE=$<TARGET_FILE:nbench_example>;NBENCH_PROTOCOL=$<TARGET_FILE:nbench_protocol>;PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python")
   endif()
 endif()

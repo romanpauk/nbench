@@ -20,7 +20,7 @@
 //   NBENCH_MAIN();
 //
 // The nbench protocol, version 3 (nbench::protocol). This comment is its
-// specification: nbench (nbench/parsers.py, nbench/suites.py) reads what it
+// specification: nbench (python/nbench/parsers.py, python/nbench/suites.py) reads what it
 // says, and a program not built with this header may speak it too. nbench
 // reads this version only: a program that says another, or none, fails its
 // runs with an error that says so.

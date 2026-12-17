@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-// The built page (nbench/report/explorer.html) with each fixture's data in
+// The built page (python/nbench/report/explorer.html) with each fixture's data in
 // it, opened from a file as a report is.
 export default defineConfig({
   testDir: "e2e",

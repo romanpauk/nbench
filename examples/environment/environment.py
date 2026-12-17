@@ -4,8 +4,8 @@ a shell sets it) and of its program's path: each is on the stack above
 main's frame, so a byte more of any moves where the stack starts (address
 randomization off, as nbench runs every case).
 
-    g++ -O2 -std=c++17 -Iinclude examples/environment/stack.cpp -o stack
-    g++ -O2 -std=c++17 -Iinclude -DUNPLACED examples/environment/stack.cpp \
+    g++ -O2 -std=c++17 -Icpp/include examples/environment/stack.cpp -o stack
+    g++ -O2 -std=c++17 -Icpp/include -DUNPLACED examples/environment/stack.cpp \
         -o stack_unplaced
     python3 environment.py OUT PROGRAM@CASE@ITERATIONS...
 

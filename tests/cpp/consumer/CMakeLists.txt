@@ -1,5 +1,5 @@
 # A project that uses nbench as its benchmark harness only
-# (tests/consumer.cmake builds it): by add_subdirectory, or FetchContent from
+# (tests/cpp/consumer.cmake builds it): by add_subdirectory, or FetchContent from
 # this tree (CONSUMER_MODE), of the form NBENCH_HEADER_ONLY says. Its own
 # program is installed; its benchmarks link nbench::nbench or nbench::main
 # where CONSUMER_BENCH.

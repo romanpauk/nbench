@@ -2,7 +2,7 @@
   "name": "nbench-explorer",
   "private": true,
   "type": "module",
-  "description": "The explorer page of nbench, built into one HTML file: nbench/report/explorer.html",
+  "description": "The explorer page of nbench, built into one HTML file: python/nbench/report/explorer.html",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/install.mjs",

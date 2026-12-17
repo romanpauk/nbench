@@ -17,8 +17,6 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from support import CONFIG, document
-
 from nbench import Config, GoogleBenchmark, Native, analysis, cli, present
 from nbench.meta import relation
 from nbench.metrics import Metrics
@@ -26,6 +24,7 @@ from nbench.model import History
 from nbench.query import Query
 from nbench.settings import Settings
 from nbench.suites import Case
+from support import CONFIG, document
 
 SELECTION = {"suites": "", "filter": "", "quick": True, "variants": ["v"]}
 

@@ -1,4 +1,4 @@
-# nbench used by another project (tests/consumer), a ctest test by cmake -P:
+# nbench used by another project (tests/cpp/consumer), a ctest test by cmake -P:
 # by add_subdirectory and by FetchContent, header-only and static, it
 # installs nothing of nbench, registers none of nbench's tests, builds
 # nothing of nbench that no target of the project links, fetches nothing
@@ -24,7 +24,7 @@ foreach(mode subdirectory fetchcontent)
     if(form STREQUAL "static")
       set(header_only OFF)
     endif()
-    set(configure ${CMAKE_COMMAND} -S ${SOURCE}/tests/consumer -B ${dir}
+    set(configure ${CMAKE_COMMAND} -S ${SOURCE}/tests/cpp/consumer -B ${dir}
       -G ${GENERATOR} -DCMAKE_CXX_COMPILER=${CXX} -DCMAKE_BUILD_TYPE=Release
       -DNBENCH_SOURCE=${SOURCE} -DCONSUMER_MODE=${mode}
       -DNBENCH_HEADER_ONLY=${header_only})

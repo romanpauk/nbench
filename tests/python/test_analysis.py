@@ -3,12 +3,11 @@ page's copy of the rules (the vectors)."""
 
 import unittest
 
-from support import document, two_runs
-
 from nbench import analysis
 from nbench.aggregate import aggregate
 from nbench.metrics import Metric, Metrics
 from nbench.query import QueryError
+from support import document, two_runs
 
 
 class Gaps(unittest.TestCase):
@@ -211,12 +210,14 @@ class Analysis(unittest.TestCase):
 
 class Vectors(unittest.TestCase):
     def test_vectors_are_current(self):
-        """web/test/vectors.json is what tests/vectors.py writes from the
-        fixtures and nbench/analysis.py: the page is checked against what
+        """web/test/vectors.json is what tests/python/vectors.py writes from
+        the fixtures and python/nbench/analysis.py: the page is checked against what
         nbench computes now."""
         import vectors
 
         for path, written in vectors.files().items():
             self.assertEqual(
-                path.read_text(), written, f"{path.name}: run python3 tests/vectors.py"
+                path.read_text(),
+                written,
+                f"{path.name}: run python3 tests/python/vectors.py",
             )

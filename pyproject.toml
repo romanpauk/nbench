@@ -14,6 +14,7 @@ dependencies = []
 nbench = "nbench.cli:main"
 
 [tool.setuptools]
+package-dir = {"" = "python"}
 packages = ["nbench", "nbench.report"]
 
 [tool.setuptools.package-data]
@@ -40,16 +41,16 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # a collector's or parser's hooks take what every one is given
-"nbench/collectors.py" = ["ARG002"]
-"nbench/suites.py" = ["ARG002"]
-"nbench/variants.py" = ["ARG002"]
-"nbench/derive.py" = ["ARG001"]
+"python/nbench/collectors.py" = ["ARG002"]
+"python/nbench/suites.py" = ["ARG002"]
+"python/nbench/variants.py" = ["ARG002"]
+"python/nbench/derive.py" = ["ARG001"]
 
 [tool.mypy]
 python_version = "3.14"
-files = ["nbench", "tests"]
+files = ["python/nbench", "tests"]
 # the tests import their shared helpers (support.py) as a top-level module
-mypy_path = "tests"
+mypy_path = "tests/python"
 check_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
