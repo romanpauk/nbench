@@ -13,7 +13,7 @@ gives every number the decimals that show the median to `digits`
 significant digits.
 
 The page has the same rules (web/src/ui/format.ts), held to these by
-tests/python/vectors.py."""
+python/tests/vectors.py."""
 
 import math
 import re

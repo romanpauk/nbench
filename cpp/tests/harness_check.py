@@ -3,7 +3,7 @@
 
 symbols      it calls no allocator, no exception machinery, no RTTI and no
              C++ library out of line (nm: undefined symbols)
-allocations  under tests/cpp/alloc_count.c, --list and --run of a
+allocations  under cpp/tests/alloc_count.c, --list and --run of a
              single-thread case allocate no more than an empty program
 protocol     --list names cases and --run prints a result line
 
@@ -21,7 +21,7 @@ not counted: there is no LD_PRELOAD to count them with.
 
 harness_check.py --windows BENCH.exe BENCH.obj CASE [LIBRARY.obj]
 
-The counters --counter sets, of the program of tests/cpp/protocol.cpp: the six
+The counters --counter sets, of the program of cpp/tests/protocol.cpp: the six
 defaults without it, a subset by name, a raw event, a name given twice
 summed, the arguments it refuses (exit 2). Where the host counts nothing,
 the counters are said uncounted, why: their values are checked only where
@@ -30,7 +30,7 @@ counted.
 harness_check.py --counters PROTOCOL
 
 A freestanding build on Linux, static and without the C library or hooks
-(tests/cpp/freestanding_linux.cpp): no undefined symbol but the hooks it may
+(cpp/tests/freestanding_linux.cpp): no undefined symbol but the hooks it may
 leave out, --list and --run, the default counters counted by perf or
 uncounted with the kernel's error (not for want of perf), the thread's
 faults and CPU time, resident memory, and --cpus pinned or refused.

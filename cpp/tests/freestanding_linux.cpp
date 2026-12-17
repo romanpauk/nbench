@@ -5,8 +5,8 @@
 // without the C library gives: the start (_start: argc and argv, the static
 // objects' constructors of .init_array, which register the cases, main,
 // exit_group) and memcpy, memmove, memset and memcmp, which GCC and Clang
-// call. x86_64 and aarch64. Its cases are those of tests/cpp/protocol.cpp
-// that tests/cpp/harness_check.py --counters runs, and one that counts.
+// call. x86_64 and aarch64. Its cases are those of cpp/tests/protocol.cpp
+// that cpp/tests/harness_check.py --counters runs, and one that counts.
 #include <nbench/bench.hpp>
 
 #include <stddef.h>
@@ -101,7 +101,7 @@ asm(".text\n"
     "  bl nbench_start\n"
     "  brk #0\n");
 #else
-#error "tests/cpp/freestanding_linux.cpp starts on x86_64 and aarch64"
+#error "cpp/tests/freestanding_linux.cpp starts on x86_64 and aarch64"
 #endif
 
 static uint64_t mix(uint64_t x) {

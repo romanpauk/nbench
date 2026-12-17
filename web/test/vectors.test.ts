@@ -1,5 +1,5 @@
 // The page computes what python/nbench/analysis.py does: test/vectors.json holds
-// Python's answers on each fixture (python3 tests/python/vectors.py writes it).
+// Python's answers on each fixture (python3 python/tests/vectors.py writes it).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { unpack } from "../src/data/load";

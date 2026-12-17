@@ -18,7 +18,7 @@ from support import document
 
 class Schemas(unittest.TestCase):
     """Every version of results.json that nbench ever wrote keeps loading:
-    tests/python/schemas has a document of each."""
+    python/tests/schemas has a document of each."""
 
     SAMPLES = Path(__file__).parent / "schemas"
 

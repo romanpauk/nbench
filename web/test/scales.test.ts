@@ -1,5 +1,5 @@
 // The page writes numbers as python/nbench/scale.py does: test/scales.json holds
-// its answers (python3 tests/python/vectors.py writes it).
+// its answers (python3 python/tests/vectors.py writes it).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { num, quantity, scaleOf } from "../src/ui/format";

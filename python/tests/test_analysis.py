@@ -210,7 +210,7 @@ class Analysis(unittest.TestCase):
 
 class Vectors(unittest.TestCase):
     def test_vectors_are_current(self):
-        """web/test/vectors.json is what tests/python/vectors.py writes from
+        """web/test/vectors.json is what python/tests/vectors.py writes from
         the fixtures and python/nbench/analysis.py: the page is checked against what
         nbench computes now."""
         import vectors
@@ -219,5 +219,5 @@ class Vectors(unittest.TestCase):
             self.assertEqual(
                 path.read_text(),
                 written,
-                f"{path.name}: run python3 tests/python/vectors.py",
+                f"{path.name}: run python3 python/tests/vectors.py",
             )

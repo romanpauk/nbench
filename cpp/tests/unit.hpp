@@ -1,4 +1,4 @@
-// What nbench's unit tests (tests/cpp/unit_*.cpp, with ntest) share: the
+// What nbench's unit tests (cpp/tests/unit_*.cpp, with ntest) share: the
 // harness's output captured, and text to look into.
 //
 // A Capture puts a pipe in place of stdout and of stderr, from when it is

@@ -16,10 +16,10 @@ fixtures are of projects elsewhere; this one has what they lack:
     between two of every suite (the later compared with the earlier), a
     failed gate's run that the run after it is not compared with
 
-    python3 tests/python/synthetic.py    writes web/public/fixtures/synthetic.b64
-                                         (then python3 tests/python/vectors.py)
+    python3 python/tests/synthetic.py    writes web/public/fixtures/synthetic.b64
+                                         (then python3 python/tests/vectors.py)
 
-tests/python/test_synthetic.py checks that the file is what this writes."""
+python/tests/test_synthetic.py checks that the file is what this writes."""
 
 import statistics
 import sys

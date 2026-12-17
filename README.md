@@ -739,8 +739,8 @@ each.
   `nbench_cycles` and `nbench_instret`, which count `cycles` and
   `instructions` wherever perf does not (also with `NBENCH_NO_PERF`); there
   is no `cpu_ns`, `minor_faults`, memory or `--cpus` then.
-  `tests/cpp/freestanding.cpp` is one with the hooks, which the `freestanding`
-  test builds (with perf, or without) and runs; `tests/cpp/freestanding_linux.cpp`
+  `cpp/tests/freestanding.cpp` is one with the hooks, which the `freestanding`
+  test builds (with perf, or without) and runs; `cpp/tests/freestanding_linux.cpp`
   one with neither the C library nor hooks, its own `_start`, linked
   `-nostdlib -static`.
 - Windows, with MinGW-w64's GCC or Clang (not MSVC): Win32 alone, without
@@ -795,7 +795,7 @@ nbench passes with a hint to rebuild it.
 
 ```sh
 cmake -S . -B build && cmake --build build && ctest --test-dir build
-PYTHONPATH=python python3 -m unittest discover -s tests/python
+PYTHONPATH=python python3 -m unittest discover -s python/tests
 ```
 
 A build tree's tests check the form its options choose, and no other; CI
@@ -807,12 +807,12 @@ cmake -S . -B build/static -DNBENCH_HEADER_ONLY=OFF && cmake --build build/stati
 ctest --test-dir build/static
 ```
 
-`consumer` uses nbench as another project does (`tests/cpp/consumer`), by
+`consumer` uses nbench as another project does (`cpp/tests/consumer`), by
 `add_subdirectory` and `FetchContent`, header-only and static: it builds and
 runs, installs nothing of nbench, registers none of its tests, and builds no
 library nothing links. Only the header-only tree runs it.
 
-`unit` tests the harness's C++ in its process (`tests/cpp/unit_*.cpp`), with
+`unit` tests the harness's C++ in its process (`cpp/tests/unit_*.cpp`), with
 [ntest](https://github.com/romanpauk/ntest), nbench's sibling, which the
 tests alone fetch (pinned; `-DFETCHCONTENT_SOURCE_DIR_NTEST=PATH` takes a
 checkout instead): `Line`'s JSON (escapes, integers, reals of 15 digits,
@@ -838,7 +838,7 @@ without, by its hooks; `freestanding_linux` checks the one without the C
 library (x86_64 and aarch64 Linux, with perf): no undefined symbol, perf's
 counters, faults, memory and `--cpus`, and `freestanding_linux_counters` its
 `--counter` as `harness_counters` does. Where `x86_64-w64-mingw32-g++` is
-found, a hosted tree makes the example and `tests/cpp/protocol.cpp` for Windows
+found, a hosted tree makes the example and `cpp/tests/protocol.cpp` for Windows
 too (`build/windows/*.exe`, the example also after `<windows.h>`; a tree of a
 library links the harness static), and `harness_windows` checks the example's
 undefined symbols (and the harness's object's) and the DLLs it imports, and
@@ -847,17 +847,17 @@ Python tests run the Windows builds as they run the Linux ones, and `nbench
 run` of them from WSL;
 `python` runs the runner end to end on commands, a Python suite and the example,
 checks the results packed in its pages, and runs the cases at the protocol's
-edges of `tests/cpp/protocol.cpp`.
+edges of `cpp/tests/protocol.cpp`.
 
 The development tools are pinned in `pyproject.toml` (the `dev` group; nbench
 itself needs only the standard library):
 
 ```sh
 uv sync --group dev
-uv run ruff check python tests && uv run ruff format python tests   # lint, format
+uv run ruff check python cpp/tests && uv run ruff format python cpp/tests   # lint, format
 uv run mypy                       # types: the core (store, model, analysis,
                                   # query, history) annotated throughout
-uv run coverage run -m unittest discover -s tests/python && uv run coverage combine \
+uv run coverage run -m unittest discover -s python/tests && uv run coverage combine \
   && uv run coverage report       # branches, nbench's own processes too; 80% at least
 uv run pre-commit install         # the same before each commit
 ```
@@ -900,7 +900,7 @@ npx playwright install chromium-headless-shell && npm run e2e   # every view in 
 ```
 
 A fixture is `nbench export -o web/public/fixtures/NAME.b64` of a reports
-directory. `python3 tests/python/vectors.py` writes `web/test/vectors.json`: what
+directory. `python3 python/tests/vectors.py` writes `web/test/vectors.json`: what
 `python/nbench/analysis.py` computes from each fixture (changes, explanations, noise
 bands, comparisons, flags), which the page's analysis must compute too. A test
 fails when the file is not what the script writes, so a rule changed in one
@@ -925,7 +925,7 @@ know, and `store.fill` gives older documents what they lack (the page takes
 added fields as optional). A change of shape or meaning raises it, with a step
 in `store.STEPS` from the version before (a run's `selection`, `sizing`,
 `gate` and `calibrated` were added so: a run without them is read as
-recorded before them); `tests/python/schemas` keeps a document of
+recorded before them); `python/tests/schemas` keeps a document of
 every version, and each must keep loading. A run of a newer version than
 nbench reads is left out with a warning; data of another version than the page
 reads is refused, saying to write the page again with `nbench explore`.

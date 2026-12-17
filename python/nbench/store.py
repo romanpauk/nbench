@@ -35,7 +35,7 @@ Document = dict[str, Any]
 # (a key, a metric, a field of a definition) keeps it: readers ignore what
 # they do not know, and fill() gives older documents what they lack. A
 # change of shape or meaning raises it, with a step in STEPS that brings a
-# document of the version before to it; tests/python/schemas keeps a document of
+# document of the version before to it; python/tests/schemas keeps a document of
 # every version, which must load for good.
 SCHEMA = 1
 

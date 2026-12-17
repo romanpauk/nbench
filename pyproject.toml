@@ -48,9 +48,9 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.14"
-files = ["python/nbench", "tests"]
+files = ["python/nbench", "python/tests", "cpp/tests/harness_check.py"]
 # the tests import their shared helpers (support.py) as a top-level module
-mypy_path = "tests/python"
+mypy_path = "python/tests"
 check_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true

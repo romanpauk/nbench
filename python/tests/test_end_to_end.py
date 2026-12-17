@@ -1,6 +1,6 @@
 """nbench run, report, diff, import, query, mcp and jobs on a project of
 commands (NBENCH_EXAMPLE, when set, is the example harness program, run
-through a Native suite; its Windows build, and that of tests/cpp/protocol.cpp,
+through a Native suite; its Windows build, and that of cpp/tests/protocol.cpp,
 where this host runs them, run from WSL)."""
 
 import contextlib

@@ -33,8 +33,8 @@ jobs:
 
       - name: Lint
         run: |
-          uv run ruff check python tests
-          uv run ruff format --check python tests
+          uv run ruff check python cpp/tests
+          uv run ruff format --check python cpp/tests
 
       - name: Types
         run: uv run mypy
@@ -49,7 +49,7 @@ jobs:
         env:
           NBENCH_EXAMPLE: ${{ github.workspace }}/build/nbench_example
         run: |
-          uv run coverage run -m unittest discover -s tests/python
+          uv run coverage run -m unittest discover -s python/tests
           uv run coverage combine
           uv run coverage report
 

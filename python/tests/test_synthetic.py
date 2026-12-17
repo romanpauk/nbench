@@ -1,4 +1,4 @@
-"""The fixture made here (tests/python/synthetic.py): the page's tests read the
+"""The fixture made here (python/tests/synthetic.py): the page's tests read the
 format report/dataset.py writes now."""
 
 import base64
@@ -14,14 +14,14 @@ def unzipped(packed):
 
 class Synthetic(unittest.TestCase):
     def test_fixture_is_current(self):
-        """web/public/fixtures/synthetic.b64 is what tests/python/synthetic.py
+        """web/public/fixtures/synthetic.b64 is what python/tests/synthetic.py
         packs now, so a change of dataset.py fails until the fixture is written
         again. Compared unzipped: another zlib compresses the same bytes
         to others."""
         self.assertTrue(
             unzipped(synthetic.OUT.read_text()) == unzipped(synthetic.packed()),
             f"{synthetic.OUT.name} is not what dataset.py packs now: run "
-            "python3 tests/python/synthetic.py, then python3 tests/python/vectors.py",
+            "python3 python/tests/synthetic.py, then python3 python/tests/vectors.py",
         )
 
     def test_shapes_it_has(self):

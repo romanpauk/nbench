@@ -1,13 +1,13 @@
 """Test vectors for the explorer: what python/nbench/analysis.py computes from each
-fixture's data (web/public/fixtures; synthetic.b64 is tests/python/synthetic.py's),
+fixture's data (web/public/fixtures; synthetic.b64 is python/tests/synthetic.py's),
 which web/test/vectors.test.ts requires the page's own analysis
 (web/src/analysis) to compute too.
 
-    python3 tests/python/vectors.py    writes web/test/vectors.json, and
+    python3 python/tests/vectors.py    writes web/test/vectors.json, and
                                        web/test/scales.json: how
                                        python/nbench/scale.py writes numbers
 
-tests/python/test_analysis.py checks that the file is what this writes, so a
+python/tests/test_analysis.py checks that the file is what this writes, so a
 rule changed on one side and not the other fails a test."""
 
 import json
