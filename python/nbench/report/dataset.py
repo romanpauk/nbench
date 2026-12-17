@@ -40,7 +40,7 @@ from array import array
 from .. import analysis
 
 # the version of the packed data (explorer/src/data/schema.ts SCHEMA): fields
-# added keep it, a change of shape raises it (README, Versions)
+# added keep it, a change of shape raises it (docs/internals.md, Versions)
 SCHEMA = 3
 
 

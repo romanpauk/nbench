@@ -26,7 +26,7 @@
     nbench jobs [ID]                    the measurements it started
 
 The project's nbench_conf.py (or benchmarks/nbench_conf.py) defines what
-runs; see the README.
+runs; see docs/configuration.md and docs/running.md.
 """
 
 import argparse
