@@ -1,18 +1,17 @@
 # Querying results
 
-`nbench query` answers questions about the runs in a reports directory: what
-changed since the previous run, where the reference variant is behind,
-how one metric developed over time and why it moved. `nbench mcp` offers
-the same questions to agents. This page describes both.
+`nbench query` answers questions about the runs in a reports directory:
+which metrics changed since the previous run, where the reference variant
+is behind, how a metric developed over time and why it moved. `nbench mcp`
+exposes the same questions to agents over MCP.
 
-The examples on this page come from three runs of the
+The examples on this page are taken from three runs of the
 [minimal example](configuration.md#a-complete-example) with two builds,
 `a` and `b`. Paths in the output are shortened.
 
-## Asking a question
+## Usage
 
-After a run, the most common question is what changed since the previous
-run:
+`changes` reports the metrics that moved since the previous run:
 
 ```
 $ nbench query changes
@@ -30,19 +29,19 @@ fc795da2ae4d43cfa5c2a96da3807a2e (2026-12-17 22:28 5790131 ryzen) against 0dd2e5
 build/nbench/reports/explorer.html#run=fc795da2ae4d43cfa5c2a96da3807a2e&vs=0dd2e5b9facd4eb284a324cc14fde4cb
 ```
 
-The first line names the two runs. The second counts the changes, and the
-third says how the two runs' commits relate. Each of the following lines is
-one metric of one case under one variant, with its value in the earlier run,
-its value now and the relative change. The last line is the
-[explorer](explorer.md) page that shows the same comparison.
+The header names the two runs, counts the changes and states how the
+commits of the runs relate. Each subsequent line is one metric of one case
+under one variant, with its earlier value, its current value and the
+relative change. The last line is the [explorer](explorer.md) view of the
+same comparison.
 
-These runs were made on a busy machine, so many metrics moved without any
-change in the code. [`explain`](#explain) tells such changes apart from
-real ones.
+These runs were made on a loaded machine, so many metrics moved without a
+code change. [`explain`](#explain) distinguishes such changes from real
+ones.
 
 `nbench query` reads the reports directory of the config it finds, as
-`nbench run` does. `--dir DIR` reads another reports directory, and no
-config is needed then.
+`nbench run` does. `--dir DIR` reads another reports directory and requires
+no config.
 
 ## Naming runs
 
@@ -52,7 +51,7 @@ Every option that takes a run accepts these names:
 |---|---|
 | `latest` | The latest run. |
 | `latest-full` | The latest run that was not `--quick`. |
-| `previous` | The run that a run is compared with by default: the latest earlier run on the same machine and branch that covers the same cases. A full run is never compared with a quick run, and runs whose gate failed are skipped. |
+| `previous` | The default comparison run: the latest earlier run on the same machine and branch that covers the same cases. A full run is never compared with a quick run, and runs whose gate failed are skipped. |
 | `-1`, `-2`, ... | Runs counted back from the latest. `-1` is the latest run and `-2` the one before it. |
 | `ID` | A run's id, or a unique prefix of it. |
 | `COMMIT` | The latest run of a commit, given by a prefix of its hash. |
@@ -60,10 +59,10 @@ Every option that takes a run accepts these names:
 | `machine:NAME` | The latest run on a machine. |
 | `branch:NAME,machine:NAME` | The latest run on a branch and machine. |
 
-`-r` or `--run` chooses the run a question is about. The default is
-`latest` for `changes` and `gaps`, and the latest run that has the case for
-`case` and `explain`. `-a` or `--against` chooses the run to compare with,
-which defaults to `previous`.
+`-r` or `--run` selects the run a question is about. It defaults to
+`latest` for `changes` and `gaps`, and to the latest run that has the case
+for `case` and `explain`. `-a` or `--against` selects the comparison run
+and defaults to `previous`.
 
 ## Questions
 
@@ -79,19 +78,19 @@ fc795da2ae4d43cfa5c2a96da3807a2e  2026-12-17 22:28  5790131  master  ryzen  a, b
 37fc7b3413a94695bb6d3cae338305df  2026-12-17 22:28  5790131  master  ryzen  a, b
 ```
 
-`--machine`, `--branch` and `--last N` narrow the list. `--no-quick` leaves
-out quick runs.
+`--machine`, `--branch` and `--last N` filter the list. `--no-quick`
+excludes quick runs.
 
 ### changes
 
 `changes` lists the metrics that moved past their noise from the run
-`--against` to the run `--run`. Each change has a verdict: `worse`, `better`
-or `changed`. A metric without a better direction gets `changed`. Cases that
-failed in the later run but not in the earlier one are listed as well.
-Changes are sorted with the worse ones first and the largest first.
+`--against` to the run `--run`. Each change has the verdict `worse`,
+`better` or `changed`; a metric without a better direction gets `changed`.
+Cases that failed in the later run but not in the earlier one are listed as
+well. Changes are sorted worse first, then by magnitude.
 
-`--verdict` keeps one verdict. `--metrics` keeps the given metric keys or
-patterns, separated by commas, and leaves out failures. `-s` keeps one
+`--verdict` filters by verdict. `--metrics` filters by a comma-separated
+list of metric keys or patterns and excludes failures. `-s` filters by
 suite:
 
 ```
@@ -106,22 +105,23 @@ fc795da2ae4d43cfa5c2a96da3807a2e (2026-12-17 22:28 5790131 ryzen) against 37fc7b
 build/nbench/reports/explorer.html#run=fc795da2ae4d43cfa5c2a96da3807a2e&vs=37fc7b3413a94695bb6d3cae338305df
 ```
 
-`changes` also reports what it did not compare. A case is `new` when only
-the later run has it and `gone` when only the earlier run has it. A case is
-`resized` when the two runs ran it with different numbers of iterations, so
-its counts per operation do not compare. [Comparing runs](comparing.md)
-explains why iteration counts matter.
+`changes` also reports the cases it did not compare. A case is `new` when
+only the later run has it and `gone` when only the earlier run has it. A
+case is `resized` when the two runs ran it with different iteration counts,
+so its per-operation counts are not comparable.
+[Comparing runs](comparing.md) explains the role of iteration counts.
 
-When nbench finds the project's config, the answer has two more parts. The
-line after the summary, `relation` in JSON, says how the two runs' commits
-relate, for example `the same commit`. If the config sets `fail_metrics`,
-`judged` lists every change of those metrics, first and in full, as a
-`--fail-on regression` gate would judge them.
+When nbench finds the project's config, the answer has two additional
+parts. The line after the summary, `relation` in JSON, states how the
+commits of the two runs relate, such as `the same commit`. If the config
+sets `fail_metrics`, `judged` lists every change of those metrics, first
+and unabridged, as a `--fail-on regression` gate would judge them.
 
 ### gaps
 
 `gaps` lists the cases where the reference variant is behind the best other
-variant by more than the threshold and its noise, largest first:
+variant by more than the noise threshold and the metric's noise, largest
+first:
 
 ```
 $ nbench query gaps
@@ -134,12 +134,12 @@ build/nbench/reports/explorer.html#run=fc795da2ae4d43cfa5c2a96da3807a2e
 
 A gap is measured on the suite's primary metric. In JSON, each gap also
 lists the counters on which the reference spends more. `--min-ratio 1.1`
-keeps the gaps of at least 1.1 times.
+restricts the list to gaps of at least 1.1x.
 
 ### case
 
-`case` shows every metric of one case under every variant. Each value after
-the reference's is followed by its ratio to the reference:
+`case` shows every metric of one case under every variant. Each value other
+than the reference's is followed by its ratio to the reference:
 
 ```
 $ nbench query case -s work -c sum/4096
@@ -156,18 +156,18 @@ work/sum/4096 in fc795da2ae4d43cfa5c2a96da3807a2e (2026-12-17 22:28 5790131 ryze
 build/nbench/reports/explorer.html#tab=cases&run=fc795da2ae4d43cfa5c2a96da3807a2e&suite=work&case=sum%2F4096
 ```
 
-The second line holds the case's parameters. The words in brackets are
-flags: `gap` (the reference is behind), `worse` or `better` (the primary
-metric moved since the previous run), `noisy` (the repetitions spread
-widely), `host` (the case was off the CPU for more than a quarter of its
-time) and `error`. In JSON, each value also has the spread of its
-repetitions and the repetitions themselves.
+The second line holds the case's parameters. The bracketed words are flags:
+`gap` (the reference is behind), `worse` or `better` (the primary metric
+moved since the previous run), `noisy` (the repetitions spread widely),
+`host` (the case was off the CPU for more than a quarter of its time) and
+`error`. In JSON, each value also carries the spread of its repetitions and
+the repetitions themselves.
 
 ### trend
 
-`trend` follows one metric of one case over the runs, oldest first. By
-default, it shows the suite's primary metric under the reference variant.
-`-m` and `--variant` choose others:
+`trend` follows one metric of one case across runs, oldest first. It
+defaults to the suite's primary metric under the reference variant; `-m`
+and `--variant` select others:
 
 ```
 $ nbench query trend -s work -c hash
@@ -179,17 +179,17 @@ build/nbench/reports/explorer.html#tab=cases&run=fc795da2ae4d43cfa5c2a96da3807a2
 ```
 
 Each line is one run: its best value, the range of its repetitions and the
-noise band of the runs before it. A value outside the band is a *step*.
-The third run is slower, but its value is still within the band, because
-the second run's repetitions spread widely. `--last N`, `--machine` and
-`--branch` narrow the runs. `--quick` includes quick runs.
+noise band of the preceding runs. A value outside the band is a *step*. The
+third run is slower but remains within the band, which the wide spread of
+the second run's repetitions has widened. `--last N`, `--machine` and
+`--branch` filter the runs. `--quick` includes quick runs.
 
 ### compare
 
 `compare` shows one metric of a suite along one dimension, such as the
 variant, a matrix key, the machine, the branch, the commit or a tag. One
-value of the dimension is the base value, and every other value is shown
-as a ratio to it:
+value of the dimension is the base value, and every other value is shown as
+a ratio to it:
 
 ```
 $ nbench query compare -s work
@@ -208,21 +208,21 @@ work Time ns/op by variant against a
 build/nbench/reports/explorer.html#tab=compare&suite=work&metric=ns_per_op&dim=variant&base=a&held=-
 ```
 
-`--dim` chooses the dimension and `--base` its base value. Each row is a
+`--dim` selects the dimension and `--base` its base value. Each row is a
 case, and each cell is the value from the latest run that has that
-combination. `--held` lists the dimensions that must be equal across a
-row, separated by commas. By default, the dimensions that describe the
-variant are held and the dimensions that describe the run are not.
+combination. `--held` is a comma-separated list of the dimensions that must
+be equal across a row. By default, the dimensions that describe the variant
+are held and the dimensions that describe the run are not.
 
 Times from different runs or machines drift. `--mode norm` first divides
 each value by the value of its own run's reference variant, which cancels
-the drift. Counts and sizes compare without it. The [explorer's Compare
-tab](explorer.md#compare) shows the same table.
+the drift. Counts and sizes are comparable without normalization. The
+[explorer's Compare tab](explorer.md#compare) shows the same table.
 
 ### explain
 
-`explain` tells whether a metric of a case really changed between two runs,
-and why:
+`explain` determines whether a metric of a case changed between two runs
+beyond noise, and attributes the cause:
 
 ```
 $ nbench query explain -s work -c sum/4096
@@ -234,34 +234,35 @@ work/sum/4096 Time of a: 0.234 -> 0.384 ns/op, 0dd2e5b9facd4eb284a324cc14fde4cb 
   confirm: nbench ab -s work -c 'sum/4096' -r 8
 ```
 
-`explain` first checks whether the change is larger than the metric's
-noise, and then whether it is larger than the spread of the case's
-repetitions. If the change is past the noise, the counters tell its cause:
+`explain` first tests whether the change exceeds the metric's noise, then
+whether it exceeds the spread of the case's repetitions. If the change is
+past the noise, the counters determine its cause:
 
-- `code` means the instructions changed, so the code does more or less
+- `code`: the instruction count changed, so the code performs more or less
   work.
-- `layout` means the instructions stayed the same but the cycles changed,
+- `layout`: the instruction count is unchanged but the cycle count changed,
   which points to memory layout, caches or memory.
-- `host` means the instructions and cycles stayed the same, or the case
-  spent much more time off the CPU. The machine was slower, not the code.
-- `unknown` means the suite has no counters to tell these apart.
+- `host`: the instruction and cycle counts are unchanged, or the case spent
+  substantially more time off the CPU. The machine was slower, not the
+  code.
+- `unknown`: the suite has no counters to distinguish these causes.
 
 The last line is the `nbench ab` command that confirms the change by
 running both versions interleaved in one session. When the two runs are of
-different commits, the command builds both with `git:REF` variants. Here,
-both runs are of the same commit and the off-CPU time explains the change,
-so the code did not get slower.
+different commits, the command builds both with `git:REF` variants. In this
+example, both runs are of the same commit and the off-CPU time accounts for
+the change.
 
 ## Options
 
 | Option | Questions | Description |
 |---|---|---|
 | `-r`, `--run RUN` | `changes`, `gaps`, `case`, `explain` | The run the question is about. |
-| `-a`, `--against RUN` | `changes`, `explain` | The run to compare with. The default is `previous`. |
+| `-a`, `--against RUN` | `changes`, `explain` | The comparison run. Defaults to `previous`. |
 | `-s`, `--suite NAME` | all but `runs` | The suite. `changes` and `gaps` use it as a filter. |
 | `-c`, `--case NAME` | `case`, `trend`, `explain` | The case. |
-| `-m`, `--metric KEY` | `trend`, `compare`, `explain` | The metric. The default is the suite's primary metric. |
-| `--variant NAME` | `trend`, `explain` | The variant. The default is the reference. |
+| `-m`, `--metric KEY` | `trend`, `compare`, `explain` | The metric. Defaults to the suite's primary metric. |
+| `--variant NAME` | `trend`, `explain` | The variant. Defaults to the reference. |
 | `--verdict V` | `changes` | Only changes with the verdict `worse`, `better` or `changed`. |
 | `--metrics KEY,...` | `changes` | Only these metric keys or patterns, such as `phase/*`. |
 | `--min-ratio R` | `gaps` | Only gaps of at least `R` times. |
@@ -272,7 +273,7 @@ so the code did not get slower.
 | `--machine NAME`, `--branch NAME` | `runs`, `trend`, `compare` | Only runs of this machine or branch. |
 | `--last N` | `runs`, `trend`, `compare` | Only the last `N` runs. |
 | `--quick` | `trend`, `compare` | Includes quick runs. |
-| `--no-quick` | `runs` | Leaves out quick runs. |
+| `--no-quick` | `runs` | Excludes quick runs. |
 | `--limit N`, `--offset N` | lists | Shows `N` items starting at the given offset. The default limit is 50. |
 | `--json` | all | Prints the answer as JSON. |
 | `--dir DIR` | all | Reads this reports directory instead of the config's. |
@@ -280,8 +281,8 @@ so the code did not get slower.
 
 ## JSON answers
 
-`--json` prints the answer as one JSON object. These are the same records
-that `nbench mcp` returns to agents:
+`--json` prints the answer as one JSON object, the same record that
+`nbench mcp` returns:
 
 ```
 $ nbench query gaps --json --limit 1
@@ -329,28 +330,28 @@ $ nbench query gaps --json --limit 1
 }
 ```
 
-Every answer follows these rules:
+All answers follow these conventions:
 
-- Runs are named by id. The `runs` object describes each run once: its
-  date, commit, commit link, branch, machine and what it was asked to run.
-- Numbers are raw values in the metric's recorded unit, with `unit` and
-  `better` next to them. They are not scaled for display.
+- Runs are referenced by id. The `runs` object describes each run once:
+  its date, commit, commit URL, branch, machine and selection.
+- Numbers are raw values in the metric's recorded unit, accompanied by
+  `unit` and `better`. They are not scaled for display.
 - A change, such as `change` in `changes` and `explain`, is a fraction:
-  `0.64` means 64% more.
+  `0.64` denotes an increase of 64%.
 - A value compared with a reference or base value has a `ratio`. The
-  reference's own value has `"reference": true` instead, and the base
-  value in `compare` has `"base": true`. A ratio of `null` cannot be
-  computed, for example because the reference is 0.
-- `view` is the explorer page that shows the answer.
-- A list has `total` and `offset`, and holds at most `--limit` items.
+  reference's own value has `"reference": true` instead, and the base value
+  in `compare` has `"base": true`. A `ratio` of `null` cannot be computed,
+  as when the reference is 0.
+- `view` is the explorer URL that shows the answer.
+- A list has `total` and `offset` and holds at most `--limit` items.
 
-In `explain`, `past_noise` says whether the change exceeds the metric's
-noise. `real` says whether it also exceeds the spread of the repetitions.
-`real` is `null` when the runs kept only the best repetition, so the spread
-is unknown.
+In `explain`, `past_noise` indicates whether the change exceeds the
+metric's noise, and `real` whether it also exceeds the spread of the
+repetitions. `real` is `null` when the runs retained only the best
+repetition, so the spread is unknown.
 
-A question that cannot be answered, such as one about a case that does not
-exist, prints an error object and exits with status 2:
+A question that cannot be answered, such as one about a nonexistent case,
+prints an error object and exits with status 2:
 
 ```
 $ nbench query case -s work -c nosuch --json
@@ -359,21 +360,21 @@ $ nbench query case -s work -c nosuch --json
 
 ## Agents
 
-`nbench mcp` is a Model Context Protocol server. It offers the questions of
-`nbench query` as tools to agents such as Claude Code. It communicates over
-standard input and output and only reads the reports directory. Each
-answer reflects the directory as it is at the time of the call, including
-runs added while the server runs.
+`nbench mcp` is a Model Context Protocol (MCP) server that exposes the
+questions of `nbench query` as tools to agents such as Claude Code. It
+communicates over stdio and only reads the reports directory. Each answer
+reflects the directory at the time of the call, including runs added while
+the server is running.
 
-To register it with Claude Code, run this in the project's root:
+To register the server with Claude Code, run in the project root:
 
 ```sh
 claude mcp add nbench -- nbench mcp
 ```
 
 If nbench is installed with uv, register `uv run nbench mcp` instead. To
-register it for everyone who works on the project, add it to `.mcp.json`
-in the project's root:
+register it for all contributors to the project, add it to `.mcp.json` in
+the project root:
 
 ```json
 {"mcpServers": {"nbench": {"command": "nbench", "args": ["mcp"]}}}
@@ -381,24 +382,25 @@ in the project's root:
 
 The tools are `runs`, `changes`, `gaps`, `case`, `trend`, `compare` and
 `explain`. Their parameters have the names of the `Query` methods in
-[python/nbench/query.py](../python/nbench/query.py), which mostly match the
-long options above: `suite`, `case`, `run`, `against`, `metric` and so on.
-`metrics` and `held` are lists of strings instead of comma-separated text.
-The answers are the JSON records described above. The `relation` and
-`judged` parts of `changes` are added by the command line only.
+[python/nbench/query.py](../python/nbench/query.py), which largely match
+the long options above: `suite`, `case`, `run`, `against`, `metric` and so
+on. `metrics` and `held` are lists of strings instead of comma-separated
+text. The answers are the JSON records described above, except that the
+`relation` and `judged` parts of `changes` are added by the command line
+only.
 
 `--dir DIR` serves another reports directory.
 
 ### Measuring from an agent
 
-With `--allow-run`, an agent can also start measurements:
+`--allow-run` additionally enables tools that start measurements:
 
 ```sh
 claude mcp add nbench -- nbench mcp --allow-run
 ```
 
-These tools build and run the project's code, so they are off unless you
-allow them:
+These tools build and run the project's code and are therefore disabled by
+default:
 
 | Tool | Description |
 |---|---|
@@ -408,14 +410,14 @@ allow them:
 | `jobs` | Lists the jobs. |
 | `cancel_job` | Stops a running job. |
 
-Each measurement is a *job*. A job runs in a process of its own, so it
-continues after the agent's session ends. Only one job runs at a time,
-because two measurements at once disturb each other. Starting a second job
-while one runs is an error. A job's state is `running`, `done`, `failed`,
-`cancelled` or `lost`. A job is `lost` when its process disappeared.
+Each measurement is a *job*. A job runs in a separate process, so it
+survives the end of the agent's session. Only one job runs at a time,
+because concurrent measurements disturb each other; starting a second job
+while one is running is an error. A job's state is `running`, `done`,
+`failed`, `cancelled` or `lost`; `lost` means its process disappeared.
 
-With `--allow-run`, the server uses the reports directory of the config, and
-`--dir` must name the same directory. Jobs are kept in its `.jobs`
+With `--allow-run`, the server uses the reports directory of the config,
+and `--dir` must name the same directory. Jobs are stored in its `.jobs`
 subdirectory. `nbench jobs` lists them, `nbench jobs ID` shows one with its
 log and `nbench jobs --cancel ID` stops one:
 
