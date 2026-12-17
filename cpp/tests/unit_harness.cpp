@@ -14,7 +14,7 @@ namespace {
 
 void plain(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x = x * 3 + 1;
     nbench::keep(x);
   }
@@ -22,7 +22,7 @@ void plain(nbench::State &s) {
 
 // The case's own counts and values, of it and of two sub-cases.
 void own(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.add("hits", 6);
   s.counter("ratio", 0.25);
@@ -32,19 +32,19 @@ void own(nbench::State &s) {
 }
 
 void count_clash(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.add("cycles", 1);
 }
 
 void value_clash(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.counter("iterations", 1);
 }
 
 void both_clash(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.add("bytes", 1);
   s.counter("bytes", 1);
@@ -156,7 +156,7 @@ NTEST("state/fixed") {
     NTEST_CHECK_EQ(s.threads(), 1);
     NTEST_CHECK_EQ(s.thread_index(), 0);
     int n = 0;
-    for (auto _ : s) {
+    for ([[maybe_unused]] auto _ : s) {
       ++n;
     }
     s.complete();
@@ -176,7 +176,7 @@ NTEST("state/no_iterations") {
   nbench::Run run(&instance, 0, false);
   nbench::State s(run, 0);
   int n = 0;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     ++n;
   }
   s.complete();
@@ -204,7 +204,7 @@ NTEST("state/operations") {
   {
     nbench::Run run(&instance, 5, false);
     nbench::State s(run, 0);
-    for (auto _ : s) {
+    for ([[maybe_unused]] auto _ : s) {
     }
     s.operations(3);
     s.complete();
@@ -213,7 +213,7 @@ NTEST("state/operations") {
   {
     nbench::Run run(&instance, 5, false);
     nbench::State s(run, 0);
-    for (auto _ : s) {
+    for ([[maybe_unused]] auto _ : s) {
     }
     s.operations(3);
     s.total_operations(7);
@@ -228,7 +228,7 @@ NTEST("state/left_early") {
   nbench::Run run(&instance, 10, false);
   nbench::State s(run, 0);
   int n = 0;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     if (++n == 3) {
       break;
     }
@@ -251,7 +251,7 @@ NTEST("state/calibrates") {
   nbench::State s(run, 0);
   NTEST_CHECK_EQ(s.iterations(), 0u);
   uint64_t n = 0;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     ++n;
   }
   s.complete();
@@ -270,7 +270,7 @@ NTEST("state/min_time") {
   const nbench::Instance instance = instance_of(plain_case);
   nbench::Run run(&instance, 0, false, &policy);
   nbench::State s(run, 0);
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     nbench::clobber();
   }
   s.complete();
@@ -286,7 +286,7 @@ NTEST("state/pause") {
     NTEST_INFO("resumes ", resumes);
     nbench::Run run(&instance, 10, false);
     nbench::State s(run, 0);
-    for (auto _ : s) {
+    for ([[maybe_unused]] auto _ : s) {
       s.pause();
       s.pause();
       if (resumes) {
@@ -322,7 +322,7 @@ NTEST("state/fail") {
   s.fail("second");
   NTEST_CHECK(s.failed());
   int n = 0;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     ++n;
   }
   s.complete();
@@ -442,7 +442,7 @@ NTEST("state/counting_off") {
   const nbench::Instance instance = instance_of(plain_case);
   nbench::Run run(&instance, 3, false);
   nbench::State s(run, 0);
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.complete();
   for (int k = 0; k < nbench::Counters::N; ++k) {

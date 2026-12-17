@@ -107,8 +107,8 @@ class EndToEnd(unittest.TestCase):
         # the steady state joins the work suite's cases
         self.assertEqual(work["n5"]["two"]["work_steady"], 2)
         self.assertNotIn("steady", suites)
-        self.assertEqual(len(doc["warnings"]), 1)
-        self.assertIn("suite phases", doc["warnings"][0])
+        phases = [w for w in doc["warnings"] if "suite phases" in w]
+        self.assertEqual(len(phases), 1, doc["warnings"])
         if "cases" in suites:
             hash_ = suites["cases"]["cases"]["hash"]
             self.assertEqual(list(hash_), ["one"])

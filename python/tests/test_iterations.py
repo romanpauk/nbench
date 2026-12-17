@@ -513,6 +513,11 @@ class Gate(unittest.TestCase):
         self.assertEqual(fourth["meta"]["sizing"]["from"], "")
         self.assertTrue(fourth["meta"]["sizing"]["calibrate"])
         # a gate against a run: which run, and the commit it is of
+        metric = (
+            "instructions"
+            if "instructions" in first["suites"][0]["cases"]["hash"]["one"]
+            else "ns_per_op"
+        )
         out, _ = run(
             "--min-time",
             "3ms",
@@ -523,10 +528,10 @@ class Gate(unittest.TestCase):
             # of other iterations than the baseline's: not compared, and
             # so not failed (its time could be, by the host's load)
             "--fail-metrics",
-            "instructions",
+            metric,
         )
         self.assertIn(f"the baseline: run {first['meta']['id']}, a quick run", out)
-        self.assertIn("judged (instructions): 0 worse", out)
+        self.assertIn(f"judged ({metric}): 0 worse", out)
         self.assertIn("resized cases/hash [one]", out)
 
 

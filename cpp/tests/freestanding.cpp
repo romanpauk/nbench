@@ -42,7 +42,7 @@ extern "C" uint64_t nbench_cycles(void) { return nbench::platform::ticks(); }
 
 static void hash(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x ^= x >> 33;
     x *= 0xff51afd7ed558ccdull;
     nbench::keep(x);
@@ -53,7 +53,7 @@ NBENCH(hash, "hash");
 static void latency(nbench::State &s) {
   nbench::Histogram calls;
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     const uint64_t t0 = nbench::ticks();
     x = x * 3 + 1;
     nbench::keep(x);

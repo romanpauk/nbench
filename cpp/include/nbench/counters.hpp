@@ -34,7 +34,6 @@
 #include <linux/errno.h>
 #else
 #include <errno.h>
-#include <string.h>
 #if !defined(NBENCH_RAW_SYSCALLS)
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
@@ -124,9 +123,9 @@ public:
   // are refused, the counters left as they were. The specs are copied.
   NBENCH_API static const char *configure(const char *const *specs,
                                           int count);
-  // Counts::error in words: the C library's for an errno; freestanding,
-  // the same words for the errors perf_event_open and read give, else
-  // "error N" (in a buffer of its own, the last such).
+  // Counts::error in words: the static words for the errors perf_event_open,
+  // ioctl and read give; else "error N" (in a buffer of its own, the last
+  // such).
   NBENCH_API static const char *why(int error);
 
   NBENCH_API explicit Counters(bool enabled = true);
@@ -242,8 +241,8 @@ private:
   // or why not.
   static const char *add(Table &t, const char *spec);
 
-#if defined(NBENCH_PERF) && defined(NBENCH_FREESTANDING)
-  // glibc's strerror of the errors perf_event_open, ioctl and read give
+#if defined(NBENCH_PERF)
+  // The words for the errors perf_event_open, ioctl and read give
   // (ENOSYS: a kernel without perf events, or an emulator's).
   static const char *words(int error);
 #endif

@@ -12,7 +12,7 @@
 
 static void hash(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x ^= x >> 33;
     x *= 0xff51afd7ed558ccdull;
     nbench::keep(x);

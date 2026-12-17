@@ -219,7 +219,7 @@ NTEST("counters/why") {
                      "this build has no counter for it");
   NTEST_CHECK_STR_EQ(Counters::why(Counters::off), "counting is off");
 #if defined(NBENCH_PERF)
-  // the C library's words for an errno; freestanding, its own, the same
+  // the same words for an errno in every build
   NTEST_CHECK_STR_EQ(Counters::why(EINVAL), "Invalid argument");
   NTEST_CHECK_STR_EQ(Counters::why(EACCES), "Permission denied");
   NTEST_CHECK_STR_EQ(Counters::why(ENOENT), "No such file or directory");

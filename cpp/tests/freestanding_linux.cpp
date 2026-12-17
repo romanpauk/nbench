@@ -120,7 +120,7 @@ static uint64_t mix(uint64_t x) {
 
 static void hash(nbench::State &s) {
   uint64_t x = 1;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     x = mix(x);
     nbench::keep(x);
   }
@@ -128,14 +128,14 @@ static void hash(nbench::State &s) {
 NBENCH(hash, "counters/alone");
 
 static void count_clash(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.add("cycles", 7);
 }
 NBENCH(count_clash, "clash/count", nbench::iterations{10});
 
 static void counter_names(nbench::State &s) {
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
   }
   s.counter("named", nbench::Counters::size());
   s.counter("cycles_at", nbench::Counters::index("cycles"));
@@ -144,10 +144,10 @@ static void counter_names(nbench::State &s) {
 NBENCH(counter_names, "counters/names", nbench::iterations{1});
 
 // Pages touched afresh each iteration: minor faults, and resident memory.
-static char pages[64 * 4096];
+static volatile char pages[64 * 4096];
 static void touch(nbench::State &s) {
   size_t at = 0;
-  for (auto _ : s) {
+  for ([[maybe_unused]] auto _ : s) {
     pages[at] = 1;
     at = (at + 4096) % sizeof pages;
   }
