@@ -1,0 +1,106 @@
+# nbench's own instance of examples/github/bench.yml, which it tests on
+# GitHub-hosted runners: the history artifact, the comparison with the kept
+# branch's latest run, the gate and the explorer page. It differs from the
+# template only where nbench's own repository requires it:
+#
+# - nbench is installed from the checkout, not from GitHub.
+# - The overhead benchmark is built in Release.
+# - nbench run takes the config .github/bench/nbench_conf.py with -C. The
+#   runners count no hardware events, so the config gates the harness's page
+#   faults and peak memory and the suite `gate`, whose metric is exactly
+#   reproducible on any host.
+# - .github/bench/gate-test.sh then tests the gate with an injected
+#   regression against the run just made.
+
+name: bench
+
+on:
+  push:                     # of the kept branch only: the job's if
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read           # the artifacts of earlier builds
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bench:
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.ref_name == (vars.NBENCH_BRANCH || github.event.repository.default_branch)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      NBENCH_MACHINE: ci            # the machine runs are compared on
+      # the branch whose builds keep the history, and runs are compared with
+      NBENCH_BRANCH: ${{ vars.NBENCH_BRANCH || github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v7.0.0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"    # zstd in the standard library
+
+      - name: nbench
+        run: pip install .
+
+      - name: The overhead benchmark
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j --target nbench_overhead
+
+      - name: The history so far (the kept branch's latest build that kept one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ci
+          for id in $(gh run list --workflow "${{ github.workflow }}" \
+                --branch "$NBENCH_BRANCH" --event push --status completed --limit 20 \
+                --json databaseId --jq '.[].databaseId'); do
+            gh run download "$id" --name nbench-history --dir ci && break
+          done
+          ls -la ci
+
+      # The config's fail_metrics names the gated metrics: no times and no
+      # hardware counts, which the runner does not provide.
+      - name: Run, against the kept branch's latest run
+        run: |
+          baseline=()
+          if [ -f ci/history.tar.zst ]; then
+            baseline=(--baseline ci/history.tar.zst
+                      --baseline-run "branch:$NBENCH_BRANCH")
+          fi
+          nbench run -C .github/bench/nbench_conf.py "${baseline[@]}" --fail-on regression
+
+      - name: Gate self-test (against the run just made)
+        run: .github/bench/gate-test.sh
+
+      - name: Keep the history (the kept branch)
+        if: always() && github.event_name == 'push'
+        run: |
+          nbench history add build/nbench/reports --to ci/history.tar.zst
+          nbench history prune ci/history.tar.zst --days 365 --runs 1000
+
+      - uses: actions/upload-artifact@v7.0.1
+        if: always() && github.event_name == 'push'
+        with:
+          name: nbench-history
+          path: ci/history.tar.zst
+          retention-days: 90        # each build keeps it again
+
+      - name: The explorer page (the history and this run)
+        if: always()
+        run: |
+          nbench history add build/nbench/reports --to ci/page.tar.zst
+          [ -f ci/history.tar.zst ] && \
+            nbench history add ci/history.tar.zst --to ci/page.tar.zst
+          nbench explore --dir ci/page.tar.zst -o ci/explorer.html
+
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: nbench-explorer
+          path: ci/explorer.html

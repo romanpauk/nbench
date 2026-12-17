@@ -52,6 +52,61 @@ A failed job uploads the CMake logs and the test output as an artifact. The
 `explorer` job also uploads the screenshots and results of the browser
 tests.
 
+### The bench workflow
+
+[.github/workflows/bench.yml](../.github/workflows/bench.yml) is nbench's
+own instance of the workflow template
+[examples/github/bench.yml](../examples/github/bench.yml) and tests the
+template on GitHub-hosted runners: the history artifact, the comparison with
+the kept branch, the gate and the explorer page. It runs on pull requests
+and on pushes to `master`, the kept branch. It differs from the template in
+four points. It installs nbench from the checkout, builds `nbench_overhead`
+in a Release tree in `build`, passes the config
+[.github/bench/nbench_conf.py](../.github/bench/nbench_conf.py) with `-C`
+and runs a self-test of the gate after the run.
+
+GitHub-hosted runners provide no hardware counters, and their times vary
+with the load of the host. The config therefore gates only metrics that are
+available without `perf_event_open` and do not depend on the speed of the
+host:
+
+- `minor_faults` of the suite `harness`, which runs the cases of the
+  overhead benchmark (see [The overhead benchmark](#the-overhead-benchmark)).
+  The measured loops touch no new memory, so the count is 0 at any
+  iteration count. `min_events=1000` excludes stray faults of the host.
+- `peak_rss_mb` of the suite `harness`, about 1.6 MB. It varies by a few
+  hundred KB with the environment of the process, so `abs_tol=1` limits the
+  gate to changes of more than 1 MB.
+- `work` of the suite `gate`, a Python suite that counts a fixed amount of
+  work. The count is exactly reproducible on any host and has a noise of 0.
+  With `NBENCH_CI_REGRESS=1`, the suite reports 10% more work.
+
+The suite `raw` of the overhead benchmark reports only hardware counts and
+is not part of the config.
+
+[.github/bench/gate-test.sh](../.github/bench/gate-test.sh) tests the gate
+against the run just made, so the test does not depend on the history of
+earlier builds. It adds that run to an archive in `build/nbench/gate-test`
+and runs the suite `gate` with `--out` into the same directory. The runs of
+the test thus remain outside the reports directory and never enter the
+history. The script checks these conditions:
+
+1. A run with `NBENCH_CI_REGRESS=1` exits with status 1 and lists `work` as
+   worse.
+2. A following run without the regression exits with status 0, reports the
+   failed run as skipped and is compared with the original run.
+3. `nbench diff --fail-on regression` exits with status 1 from the clean run
+   to the regressed run and with status 0 in the opposite direction.
+
+The self-test also runs locally, after a run of the config:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target nbench_overhead
+nbench run -C .github/bench/nbench_conf.py
+.github/bench/gate-test.sh
+```
+
 ## The tests
 
 ### Unit tests
@@ -181,13 +236,13 @@ Python standard library.
 
 ```sh
 uv sync --group dev
-uv run ruff check python cpp/tests       # lint
-uv run ruff format python cpp/tests      # format
-uv run mypy                              # type-check
+uv run ruff check python cpp/tests .github/bench    # lint
+uv run ruff format python cpp/tests .github/bench   # format
+uv run mypy                                         # type-check
 uv run coverage run -m unittest discover -s python/tests
 uv run coverage combine
-uv run coverage report                   # fails below 80% branch coverage
-uv run pre-commit install                # run the checks before each commit
+uv run coverage report                              # fails below 80% branch coverage
+uv run pre-commit install                           # run the checks before each commit
 ```
 
 mypy checks the package, the tests and `cpp/tests/harness_check.py`. The
