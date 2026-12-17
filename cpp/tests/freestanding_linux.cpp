@@ -144,12 +144,11 @@ static void counter_names(nbench::State &s) {
 NBENCH(counter_names, "counters/names", nbench::iterations{1});
 
 // Pages touched afresh each iteration: minor faults, and resident memory.
-static char pages[64 * 4096];
+static volatile char pages[64 * 4096];
 static void touch(nbench::State &s) {
   size_t at = 0;
   for ([[maybe_unused]] auto _ : s) {
     pages[at] = 1;
-    nbench::keep(pages[at]);
     at = (at + 4096) % sizeof pages;
   }
 }
