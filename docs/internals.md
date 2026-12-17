@@ -114,17 +114,18 @@ in older runs as well. See [Configuration](configuration.md).
 
 ### Programs built with an older header
 
-nbench reads only version 3 of the [output
+nbench reads only version 4 of the [output
 protocol](writing-benchmarks.md#the-output-protocol). A program built with
-an older header reports an older version or none, and its runs fail with
-this error:
+an older header reports an older version or none, and its listing and runs
+fail with this error:
 
 ```
-the program says no nbench protocol version: built with an older nbench header? rebuild it with this nbench's cpp/include/nbench (protocol 3)
+the program says no nbench protocol version: built with an older nbench header? rebuild it with this nbench's cpp/include/nbench (protocol 4)
 ```
 
-A program that rejects an option passed by nbench fails with a similar
-hint.
+A program built with an older header lists only names, so `nbench list`
+and `nbench run` stop at its suite with this error. A program that rejects
+an option passed by nbench fails its runs with a similar hint.
 
 Older headers ran fixed and calibrated iterations in two separate loops,
 which differed by one or two instructions per iteration. Rebuild such a

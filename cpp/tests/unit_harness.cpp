@@ -66,20 +66,35 @@ struct LongName {
 };
 constexpr LongName long_name;
 
-// The cases, in this order: the only ones of the program.
-nbench::Case plain_case(plain, "unit/plain");
-nbench::Case args_case(plain, "unit/args", nbench::args{{1, 2}, {3}},
-                       nbench::arg_names{"size"});
-nbench::Case threads_case(plain, "unit/threads", nbench::threads{1, 2});
-nbench::Case fixed_case(plain, "unit/fixed", nbench::iterations{7});
-nbench::Case own_case(own, "unit/own");
-nbench::Case count_clash_case(count_clash, "unit/clash/count");
-nbench::Case value_clash_case(value_clash, "unit/clash/value");
-nbench::Case both_clash_case(both_clash, "unit/clash/both");
-nbench::Case fails_case(fails, "unit/fails");
-nbench::Case idle_case(idle, "unit/idle");
-nbench::Case big_case(plain, "unit/big", nbench::args{{~uint64_t{0}}});
-nbench::Case long_case(plain, long_name.text, nbench::iterations{1});
+// The cases, in this order: the only ones of the program; registered at
+// lines of a file of their own, but for those of NBENCH, at its line here.
+nbench::Case plain_case("unit.cpp", 1, plain, "unit/plain");
+nbench::Case args_case("unit.cpp", 2, plain, "unit/args",
+                       nbench::args{{1, 2}, {3}}, nbench::arg_names{"size"});
+nbench::Case threads_case("unit.cpp", 3, plain, "unit/threads",
+                          nbench::threads{1, 2});
+nbench::Case fixed_case("unit.cpp", 4, plain, "unit/fixed",
+                        nbench::iterations{7});
+nbench::Case own_case("unit.cpp", 5, own, "unit/own");
+nbench::Case count_clash_case("unit.cpp", 6, count_clash, "unit/clash/count");
+nbench::Case value_clash_case("unit.cpp", 7, value_clash, "unit/clash/value");
+nbench::Case both_clash_case("unit.cpp", 8, both_clash, "unit/clash/both");
+nbench::Case fails_case("unit.cpp", 9, fails, "unit/fails");
+nbench::Case idle_case("unit.cpp", 10, idle, "unit/idle");
+nbench::Case big_case("unit.cpp", 11, plain, "unit/big",
+                      nbench::args{{~uint64_t{0}}});
+nbench::Case long_case("unit.cpp", 12, plain, long_name.text,
+                       nbench::iterations{1});
+// a name and a file to escape
+nbench::Case quoted_case("dir\\\"x\".cpp", 13, plain, "unit/\"quoted\"\\name");
+// a template's cases of arguments and threads, of NBENCH
+template <class A, class B> void pair(nbench::State &s) {
+  plain(s);
+  nbench::keep(sizeof(A) + sizeof(B));
+}
+constexpr int pair_line = __LINE__ + 1;
+NBENCH((pair<int, long>), "unit/pair<int, long>", nbench::args{{1}, {2}},
+       nbench::threads{1, 2});
 
 // What the program says of itself; false to stop it.
 bool refuse_context = false;
@@ -450,32 +465,94 @@ NTEST("state/counting_off") {
   }
 }
 
-NTEST_F(Process, "main/list") {
-  // the case names, one per line, in order registered; nothing else
-  char expected[2048] = "unit/plain\n"
-                        "unit/args/size:1/2\n"
-                        "unit/args/size:3\n"
-                        "unit/threads/threads:1\n"
-                        "unit/threads/threads:2\n"
-                        "unit/fixed\n"
-                        "unit/own\n"
-                        "unit/clash/count\n"
-                        "unit/clash/value\n"
-                        "unit/clash/both\n"
-                        "unit/fails\n"
-                        "unit/idle\n"
-                        "unit/big/18446744073709551615\n";
-  size_t n = nbench::platform::length(expected);
-  for (size_t i = 0; i + 1 < nbench::max_name; ++i) {
-    expected[n++] = long_name.text[i];
+// Appends text to a line being made.
+struct Text {
+  char text[4096];
+  size_t n = 0;
+  Text &add(const char *part) {
+    for (; *part != '\0' && n + 1 < sizeof text; ++part) {
+      text[n++] = *part;
+    }
+    text[n] = '\0';
+    return *this;
   }
-  expected[n++] = '\n';
-  expected[n] = '\0';
+  Text &add(int64_t value) {
+    char digits[24];
+    int k = 0;
+    do {
+      digits[k++] = static_cast<char>('0' + value % 10);
+      value /= 10;
+    } while (value != 0);
+    while (k > 0) {
+      const char digit[2] = {digits[--k], '\0'};
+      add(digit);
+    }
+    return *this;
+  }
+};
+
+NTEST_F(Process, "main/list") {
+  // the protocol line, then a line of each case in order registered: its
+  // name and where it is registered, which every instance of a case has
+  // (escaped as JSON); nothing else
+  Text expected;
+  expected.add("{\"protocol\":4}\n");
+  struct Listed {
+    const char *name;
+    int line;
+  };
+  static const Listed listed[] = {
+      {"unit/plain", 1},
+      {"unit/args/size:1/2", 2},
+      {"unit/args/size:3", 2},
+      {"unit/threads/threads:1", 3},
+      {"unit/threads/threads:2", 3},
+      {"unit/fixed", 4},
+      {"unit/own", 5},
+      {"unit/clash/count", 6},
+      {"unit/clash/value", 7},
+      {"unit/clash/both", 8},
+      {"unit/fails", 9},
+      {"unit/idle", 10},
+      {"unit/big/18446744073709551615", 11},
+  };
+  for (const Listed &l : listed) {
+    expected.add("{\"case\":\"").add(l.name).add("\",\"file\":\"unit.cpp\",");
+    expected.add("\"line\":").add(l.line).add("}\n");
+  }
+  // a name of max_name - 1 bytes at most
+  char cut[nbench::max_name] = {};
+  for (size_t i = 0; i + 1 < nbench::max_name; ++i) {
+    cut[i] = long_name.text[i];
+  }
+  expected.add("{\"case\":\"").add(cut);
+  expected.add("\",\"file\":\"unit.cpp\",\"line\":12}\n");
+  expected.add("{\"case\":\"unit/"
+               "\\\"quoted\\\"\\\\name\",\"file\":\"dir\\\\\\\"x\\\".cpp\",");
+  expected.add("\"line\":13}\n");
   unit::Capture capture;
   const int status = unit::run_main(capture, {"--list"});
+  NTEST_INFO("output ", capture.out());
   NTEST_CHECK_EQ(status, 0);
-  NTEST_CHECK_STR_EQ(capture.out(), expected);
+  NTEST_CHECK(unit::begins(capture.out(), expected.text));
+  NTEST_CHECK_EQ(unit::lines(capture.out()), 20);
   NTEST_CHECK_STR_EQ(capture.err(), "");
+  // of NBENCH: this file, the line of its NBENCH (of one over two lines, the
+  // first with GCC, the last with Clang)
+  for (const char *name :
+       {"unit/pair<int, long>/1/threads:1", "unit/pair<int, long>/1/threads:2",
+        "unit/pair<int, long>/2/threads:1",
+        "unit/pair<int, long>/2/threads:2"}) {
+    bool found = false;
+    for (int line : {pair_line, pair_line + 1}) {
+      Text one;
+      one.add("{\"case\":\"").add(name).add("\",\"file\":\"").add(__FILE__);
+      one.add("\",\"line\":").add(line).add("}\n");
+      found = found || unit::has(capture.out(), one.text);
+    }
+    NTEST_INFO("case ", name);
+    NTEST_CHECK(found);
+  }
 }
 
 NTEST_F(Process, "main/context_refuses") {
@@ -489,7 +566,7 @@ NTEST_F(Process, "main/context_refuses") {
   {
     unit::Capture capture;
     NTEST_CHECK_EQ(unit::run_main(capture, {"--run", "unit/plain"}), 1);
-    NTEST_CHECK_STR_EQ(capture.out(), "{\"protocol\":3}\n");
+    NTEST_CHECK_STR_EQ(capture.out(), "{\"protocol\":4}\n");
   }
 }
 
@@ -501,8 +578,8 @@ NTEST_F(Process, "main/run") {
   NTEST_INFO("output ", capture.out());
   NTEST_CHECK_EQ(status, 0);
   const char *out = capture.out();
-  NTEST_REQUIRE(unit::begins(out, "{\"protocol\":3}\n"));
-  out += sizeof "{\"protocol\":3}\n" - 1;
+  NTEST_REQUIRE(unit::begins(out, "{\"protocol\":4}\n"));
+  out += sizeof "{\"protocol\":4}\n" - 1;
   NTEST_REQUIRE(unit::begins(out, context_line));
   out += nbench::platform::length(context_line);
   NTEST_CHECK(unit::begins(out, "{\"case\":\"unit/plain\",\"threads\":1,"
@@ -664,7 +741,7 @@ NTEST_F(Process, "main/filter") {
   NTEST_INFO("output ", capture.out());
   NTEST_CHECK_EQ(status, 0);
   NTEST_CHECK_EQ(unit::lines(capture.out()), 4);
-  NTEST_CHECK(unit::begins(capture.out(), "{\"protocol\":3}\n"));
+  NTEST_CHECK(unit::begins(capture.out(), "{\"protocol\":4}\n"));
   NTEST_CHECK(unit::has(capture.out(),
                         "}\n{\"case\":\"unit/args/size:1/2\",\"threads\":1,"));
   NTEST_CHECK(unit::has(capture.out(),
@@ -731,7 +808,8 @@ NTEST_F(Process, "main/accepted") {
                 "3", "--iterations", "9", "--no-counters", "--json", "--filter",
                 "x", "--run", "unit/plain", "--list"});
   NTEST_CHECK_EQ(status, 0);
-  NTEST_CHECK(unit::begins(capture.out(), "unit/plain\nunit/args/size:1/2\n"));
+  NTEST_CHECK(unit::begins(capture.out(), "{\"protocol\":4}\n"
+                                          "{\"case\":\"unit/plain\","));
   NTEST_CHECK_STR_EQ(capture.err(), "");
 }
 
@@ -789,7 +867,7 @@ NTEST_F(Process, "main/usage") {
     for (const char *p = u.taken; *p != '\0'; ++p) {
       line[n++] = *p;
     }
-    for (const char *p = " (protocol 3)\nusage: "; *p != '\0'; ++p) {
+    for (const char *p = " (protocol 4)\nusage: "; *p != '\0'; ++p) {
       line[n++] = *p;
     }
     line[n] = '\0';
@@ -809,7 +887,7 @@ NTEST_F(Process, "main/usage") {
     NTEST_CHECK(unit::begins(
         capture.err(),
         "nbench: cannot take --counter cycles: more than 16 events "
-        "(protocol 3)\n"));
+        "(protocol 4)\n"));
   }
 }
 

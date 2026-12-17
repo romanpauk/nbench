@@ -26,15 +26,15 @@
 //          nbench::threads{1, 4});
 //   NBENCH_MAIN();
 //
-// The nbench protocol, version 3 (nbench::protocol). This comment is its
-// specification: nbench (python/nbench/parsers.py, python/nbench/suites.py) reads what it
-// says, and a program not built with this header may speak it too. nbench
-// reads this version only: a program that says another, or none, fails its
-// runs with an error that says so.
+// The nbench protocol, version 4 (nbench::protocol). This comment is its
+// specification: nbench (python/nbench/parsers.py, python/nbench/suites.py)
+// reads what it says, and a program not built with this header may speak it
+// too. nbench reads this version only: a program that says another, or none,
+// is not listed and fails its runs, with an error that says so.
 //
 // A program answers
-//   --list              the case names, one per line, nothing else on
-//                       stdout; exit 0
+//   --list              the protocol line, then a line of each case (below),
+//                       nothing else on stdout; exit 0
 //   --run NAME          that case, as JSON lines on stdout; exit 0 when it
 //                       ran, 1 when it failed or there is no such case
 //   --min-time-ns N     a case has run enough once it ran N ns unpaused
@@ -92,9 +92,14 @@
 // Case names are NAME/ARG.../threads:N, as Google Benchmark forms them;
 // threads:N only when the case gives threads.
 //
-// Lines of --run and --json, a JSON object each:
-//   {"protocol": 3}
+// Lines of --list, --run and --json, a JSON object each:
+//   {"protocol": 4}
 //       first: the version the program speaks
+//   {"case": NAME, "file": FILE, "line": N}
+//       of --list, a case, in the order registered: the file and line of its
+//       registration, __FILE__ and __LINE__ of its NBENCH (of one over
+//       several lines, GCC's first line, Clang's last), which every
+//       instance of it has
 //   {"context": KEY, "value": TEXT}
 //       what the NBENCH_CONTEXT hooks report (the variant's identity), before
 //       any case
@@ -261,6 +266,9 @@ using Function = void (*)(State &);
 struct Case {
   Function function;
   const char *name;
+  // where it is registered: NBENCH's __FILE__ and __LINE__
+  const char *file;
+  int line;
   args arguments;
   threads thread_counts;
   arg_names names;
@@ -269,8 +277,9 @@ struct Case {
   Case *next = nullptr;
 
   template <class... Options>
-  Case(Function f, const char *n, const Options &...options)
-      : function(f), name(n) {
+  Case(const char *at, int line_at, Function f, const char *n,
+       const Options &...options)
+      : function(f), name(n), file(at), line(line_at) {
     (apply(options), ...);
     link();
   }
@@ -738,8 +747,9 @@ using platform::ticks;
 
 #define NBENCH_CONCAT2(a, b) a##b
 #define NBENCH_CONCAT(a, b) NBENCH_CONCAT2(a, b)
-// NBENCH(function, "name", options...): a template with commas goes in
-// parentheses, NBENCH((f<int, long>), "f<int, long>").
+// NBENCH(function, "name", options...): a Case of this file and line; a
+// template with commas goes in parentheses, NBENCH((f<int, long>),
+// "f<int, long>").
 namespace nbench {
 inline namespace NBENCH_ABI {
 
@@ -763,8 +773,8 @@ NBENCH_API int entry(int argc, char **argv);
 } // namespace nbench
 
 #define NBENCH(function, ...)                                                  \
-  static ::nbench::Case NBENCH_CONCAT(nbench_case_, __LINE__)(function,        \
-                                                              __VA_ARGS__)
+  static ::nbench::Case NBENCH_CONCAT(nbench_case_, __LINE__)(                 \
+      __FILE__, __LINE__, function, __VA_ARGS__)
 // NBENCH_CONTEXT(+[](nbench::Context &c) { return c.put("key", "value"); });
 #define NBENCH_CONTEXT(function)                                               \
   static ::nbench::ContextHook NBENCH_CONCAT(nbench_context_, __LINE__)(       \

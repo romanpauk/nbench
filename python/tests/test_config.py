@@ -143,8 +143,10 @@ class Configs(unittest.TestCase):
         program = self.dir / "prog"
         program.write_text(
             "#!/bin/sh\n"
-            'if [ "$1" = --list ]; then echo one; exit; fi\n'
-            "echo '{\"protocol\": 3}'\n"
+            "echo '{\"protocol\": 4}'\n"
+            'if [ "$1" = --list ]; then\n'
+            '  echo \'{"case": "one", "file": "f.cpp", "line": 1}\'; exit\n'
+            "fi\n"
             'echo \'{"case": "one", "iterations": 1, "operations": 1, "ns": 5}\'\n'
         )
         program.chmod(0o755)
@@ -240,7 +242,7 @@ class Configs(unittest.TestCase):
         self.assertEqual(own.parser(named)(out, err, 0), {"y": 8})
         self.assertEqual(command.parser(Variant("none"))(out, err, 0), {})
         # so does the protocol the harness prints
-        line = '{"protocol": 3}\n{"case": "c", "iterations": 1, "ns": 5}\n'
+        line = '{"protocol": 4}\n{"case": "c", "iterations": 1, "ns": 5}\n'
         self.assertEqual(Native("n", "b").parser(bare)(line, err, 0)["ns_per_op"], 5)
 
     def test_derive_lacking_a_key(self):
@@ -281,8 +283,12 @@ class Configs(unittest.TestCase):
         program = self.dir / "prog"
         program.write_text(
             "#!/bin/sh\n"
-            'if [ "$1" = --list ]; then printf "a\\nb\\nc\\n"; exit; fi\n'
-            "echo '{\"protocol\": 3}'\n"
+            "echo '{\"protocol\": 4}'\n"
+            'if [ "$1" = --list ]; then\n'
+            "  for c in a b c; do\n"
+            '    echo \'{"case": "\'$c\'", "file": "f.cpp", "line": 1}\'\n'
+            "  done; exit\n"
+            "fi\n"
             'if [ "$2" = c ]; then\n'
             '  echo \'{"case": "c", "operations": 1, "ns": 5}\'; exit\n'
             "fi\n"

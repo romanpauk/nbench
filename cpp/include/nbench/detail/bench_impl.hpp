@@ -381,13 +381,13 @@ struct Options {
 NBENCH_IMPL void usage(const char *argument) {
   const char take[] = "nbench: cannot take ";
   const char text[] =
-      " (protocol 3)\n"
+      " (protocol 4)\n"
       "usage: [--list] [--run NAME] [--filter TEXT] [--json]\n"
       "       [--min-time-ns N] [--max-wall-ns N] [--min-iterations N]\n"
       "       [--stable-ppm N] [--iterations N]\n"
       "       [--repetitions N] [--no-counters] [--cpus LIST]\n"
       "       [--counter NAME[=TYPE:CONFIG[:CONFIG1[:CONFIG2]][/MODES]]]...\n";
-  static_assert(protocol == 3, "the usage says the protocol");
+  static_assert(protocol == 4, "the usage says the protocol");
   platform::write_error(take, sizeof take - 1);
   platform::write_error(argument, platform::length(argument));
   platform::write_error(text, sizeof text - 1);
@@ -768,11 +768,15 @@ NBENCH_OUTLINE int main(int argc, char **argv) {
     if (!detail::context(Context::quiet)) {
       return 1;
     }
+    Line().num("protocol", protocol).emit();
     each_instance([](const Instance &instance) {
       char name[max_name];
       instance.name(name);
-      platform::write_all(name, platform::length(name));
-      platform::write_all("\n", 1);
+      Line()
+          .str("case", name)
+          .str("file", instance.c->file)
+          .num("line", instance.c->line)
+          .emit();
       return true;
     });
     return 0;

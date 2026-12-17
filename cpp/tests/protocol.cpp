@@ -9,8 +9,8 @@
 // cpp/tests/harness_check.py run: a line longer than Line's buffer, keys a case
 // may not take, values of every size, loops left early, pauses, counters
 // shared, not opened or as --counter sets them, the CPUs the process runs
-// on, a run that outlives its timeout, and a count that follows where the
-// stack is.
+// on, a run that outlives its timeout, a count that follows where the stack
+// is, and the cases python/tests/test_listing.py lists.
 #include <nbench/bench.hpp>
 
 #include <stdint.h>
@@ -210,6 +210,19 @@ static void affinity(nbench::State &s) {
   s.counter("first_cpu", first);
 }
 NBENCH(affinity, "affinity", nbench::iterations{1});
+
+// Of --list, which python/tests/test_listing.py lists: a template's cases of
+// arguments and threads, and a name to escape.
+template <class A, class B> static void sized(nbench::State &s) {
+  uint64_t x = sizeof(A) + sizeof(B);
+  for ([[maybe_unused]] auto _ : s) {
+    x = mix(x);
+    nbench::keep(x);
+  }
+}
+NBENCH((sized<int, long>), "list/sized<int, long>", nbench::args{{1}, {2}},
+       nbench::threads{1, 2});
+NBENCH(hash, "list/\"quoted\"\\name");
 
 // A minute in one iteration: a run that outlives its timeout.
 static void sleep(nbench::State &s) {

@@ -100,7 +100,8 @@ def scheduled_runs(plans, settings):
 
 class Plan:
     """One suite's part of a run: its cases, the variants it runs under, and
-    which variant has which case."""
+    which variant has which case ({variant: {name: Case}}, as it listed
+    it)."""
 
     def __init__(self, suite, cases, variants, listed):
         self.suite, self.cases, self.variants = suite, cases, variants
@@ -108,6 +109,11 @@ class Plan:
 
     def has(self, case, variant):
         return case in self.listed.get(variant.name, ())
+
+    def case_of(self, case, variant):
+        """The case as a variant listed it (where it is registered there);
+        None when it has none of that name."""
+        return self.listed.get(variant.name, {}).get(case)
 
 
 class Run:
@@ -121,6 +127,7 @@ class Run:
         *,
         specs=(),
         filter=None,
+        names=None,
         suites=None,
         serial=False,
         cpus=None,
@@ -139,7 +146,17 @@ class Run:
         # systemd-run takes --expand-environment
         self.memory_limit: str | None = None
         self.expand_environment = True
+        # the cases asked for by name, each a case's name or suite/name
+        # matched exactly; recorded as the filter of them all, which the
+        # selection holds as it holds a filter given
+        self.names = None if names is None else frozenset(names)
+        if self.names is not None:
+            if filter:
+                raise NbenchError("cases by name, or by a filter: not both")
+            filter = "^(" + "|".join(re.escape(n) for n in sorted(self.names)) + ")$"
         self.filter = re.compile(filter) if filter else None
+        # the plans of the run, once it planned
+        self.plans: list[Plan] = []
         self.suite_filter = re.compile(suites) if suites else None
         self.host = Host(cpus)
         self.cache = self.root / config.cache
@@ -403,6 +420,8 @@ class Run:
     def selected(self, suite, name):
         if self.quick and not suite.in_quick(name):
             return False
+        if self.names is not None:
+            return name in self.names or f"{suite.name}/{name}" in self.names
         return (
             self.filter is None
             or self.filter.search(name) is not None
@@ -410,7 +429,11 @@ class Run:
         )
 
     def plan(self):
+        """Each suite's plan: the cases its variants list that the run
+        selects. A name asked for that no case listed has, nor any skipped,
+        is an error."""
         plans = []
+        known: set[str] = set()
         for suite in self.config.suites:
             if self.suite_filter and not self.suite_filter.search(suite.name):
                 continue
@@ -443,13 +466,23 @@ class Run:
                     continue
                 if suite.include:
                     found = [c for c in found if suite.include.search(c.name)]
-                listed[variant.name] = {c.name for c in found}
+                listed[variant.name] = {c.name: c for c in found}
                 for case in found:
                     cases.setdefault(case.name, case)
+            known |= {n for c in cases for n in (c, f"{suite.name}/{c}")}
             chosen = [c for c in cases.values() if self.selected(suite, c.name)]
             variants = [v for v in variants if v.name in listed]
             if chosen and variants:
                 plans.append(Plan(suite, chosen, variants, listed))
+        if self.names is not None:
+            known |= {
+                n
+                for s in self.skipped
+                for n in (s["case"], f"{s['suite']}/{s['case']}")
+            }
+            unknown = sorted(self.names - known)
+            if unknown:
+                raise NbenchError(f"no such case: {', '.join(unknown)}")
         return plans
 
     def budgeted(self, plans):
@@ -782,6 +815,7 @@ class Run:
         plans = self.plan()
         if not plans:
             raise NbenchError("nothing to run")
+        self.plans = plans
         given = self.settings
         self.settings = self.budgeted(plans)
         self.size(plans, given)

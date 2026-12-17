@@ -288,6 +288,10 @@ if(NBENCH_BUILD_TESTS)
         PASS_REGULAR_EXPRESSION "\"case\":\"hash\".*\"per_op\":{\"cycles\":[0-9]+.*\"uncounted\":{\"instructions\":\"this build has no counter for it\""
         FAIL_REGULAR_EXPRESSION "\"error\"")
     endif()
+    # --list: where each case is registered
+    add_test(NAME freestanding_list COMMAND nbench_freestanding --list)
+    set_tests_properties(freestanding_list PROPERTIES PASS_REGULAR_EXPRESSION
+      "^{\"protocol\":4}\n{\"case\":\"hash\",\"file\":\"[^\"]*freestanding.cpp\",\"line\":51}\n{\"case\":\"latency\",\"file\":\"[^\"]*freestanding.cpp\",\"line\":64}\n$")
 
     # A freestanding program on Linux without the C library or hooks:
     # static, its own start, the harness's system calls its own (x86_64 and

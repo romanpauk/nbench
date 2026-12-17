@@ -9,7 +9,7 @@
 
     nbench run [-v NAME=VALUE ...]      every suite; a report directory
     nbench ab -v a=... -v b=... -c CASES   interleaved, pinned, one at a time
-    nbench list                         the cases each suite would run
+    nbench list [--json]                the cases each suite would run
     nbench report DIR                   report.md and report.html again
     nbench diff BASE NEW                what changed between two runs
     nbench explore                      explorer.html: every run on one page
@@ -147,6 +147,24 @@ def common(parser, variants=True):
         )
 
 
+def by_name(parser):
+    """The options of cases asked for by name, of nbench run and list."""
+    parser.add_argument(
+        "--case",
+        dest="names",
+        action="append",
+        metavar="NAME",
+        help="the case of this name, or suite/name, exactly; repeatable; an "
+        "unknown name is an error (not with -f)",
+    )
+    parser.add_argument(
+        "--case-stdin",
+        dest="names_stdin",
+        action="store_true",
+        help="the cases named on standard input, one a line, as --case",
+    )
+
+
 def tags(items):
     found = {}
     for item in items or []:
@@ -155,6 +173,24 @@ def tags(items):
             raise NbenchError(f"--tag KEY=VALUE, not {item!r}")
         found[key] = value
     return found
+
+
+def names_of(args):
+    """The cases asked for by name: those of --case, then those of standard
+    input with --case-stdin, one a line (a \\r before its end left out,
+    empty lines too); None when none is asked for by name."""
+    given, stdin = getattr(args, "names", None), getattr(args, "names_stdin", False)
+    if given is None and not stdin:
+        return None
+    if getattr(args, "filter", None):
+        raise NbenchError("-f, or --case and --case-stdin: not both")
+    names = list(given or [])
+    if stdin:
+        names += [n.removesuffix("\r") for n in sys.stdin.read().split("\n")]
+    names = [n for n in names if n]
+    if not names:
+        raise NbenchError("--case-stdin: no case named on standard input")
+    return names
 
 
 def run_of(args, config, repetitions=None, **fixed):
@@ -172,6 +208,7 @@ def run_of(args, config, repetitions=None, **fixed):
     options = {
         "specs": variant_specs(args.variant),
         "filter": given.get("filter"),
+        "names": names_of(args),
         "suites": args.suite,
         "serial": given.get("serial", False),
         "cpus": args.cpus,
@@ -361,6 +398,7 @@ def measure_run(args):
     failed = has_errors(document)
     worse = gone = 0
     lines = []
+    q = None
     if run.baseline is not None:
         where, before = run.baseline
         q = of_documents([(where, before), (run.out, document)])
@@ -404,24 +442,155 @@ def measure_run(args):
         }
         document = store.save(run.out / "results.json", document)
     paths = report.write(run.out, document)
+    # with --json, standard output holds the lines of each case alone
+    text = sys.stderr if getattr(args, "json", False) else sys.stdout
     for path in paths:
-        print(path)
+        print(path, file=text)
     if run.in_reports():
-        print(explorer.write_directory(run.out.parent, config.name))
+        print(explorer.write_directory(run.out.parent, config.name), file=text)
     if lines:
-        print("\n".join(lines))
+        print("\n".join(lines), file=text)
     if status:
         print(
             f"nbench: the gate failed: run {document['meta'].get('id', '')} is "
-            "not a baseline unless named (--baseline-run, or its directory)"
+            "not a baseline unless named (--baseline-run, or its directory)",
+            file=text,
         )
-    if not (args.filter or args.quick or args.suite or args.out or status):
+    if getattr(args, "json", False):
+        judged = []
+        if q is not None and args.fail_on == "regression":
+            judged = judged_worse(q, run.threshold, fail_metrics(args, config))
+        found = list(outcomes(run, document, judged))
+        ends = [x for x in found if "end" in x]
+        for line in [*found, summary_line(run, document, ends, status, gone)]:
+            print(json.dumps(line, ensure_ascii=False, separators=(",", ":")))
+    named = args.filter or args.names or args.names_stdin
+    if not (named or args.quick or args.suite or args.out or status):
         link = Path(config.root) / config.reports / "latest"
         if link.is_symlink() or not link.exists():
             if link.is_symlink():
                 link.unlink()
             link.symlink_to(os.path.relpath(run.out, link.parent))
     return Measured(status, run)
+
+
+def judged_worse(q, threshold, failing):
+    """The changes from run 0 to run 1 of q that fail a gate of
+    regressions: of the judged metrics (failing; none: every one), worse
+    past their noise."""
+    total = q.changes(1, 0, limit=0, threshold=threshold)["total"]
+    found = q.changes(
+        1,
+        0,
+        verdict="worse",
+        metrics=failing or None,
+        limit=total + 1,
+        threshold=threshold,
+    )
+    # a case that newly failed is the run's error, not a change
+    return [x for x in found["items"] if x["metric"] != "error"]
+
+
+def shown(value):
+    """A value as a line says it: a whole float as an integer."""
+    return str(int(value) if isinstance(value, float) and value.is_integer() else value)
+
+
+def place_of(plan, case, variant):
+    """Where a case is registered, as the variant of that name listed it:
+    {"file": FILE, "line": N}, or {} when it gave none."""
+    found = next((v for v in plan.variants if v.name == variant), None)
+    own = plan.case_of(case, found) if found is not None else None
+    if own is None or own.file is None:
+        return {}
+    return {"file": own.file, "line": own.line}
+
+
+def outcomes(run, document, judged):
+    """The lines of nbench run --json of each case the run planned, in
+    order: a line of each failure of it (an error of a variant, variants
+    that disagree, and of judged, the changes that fail a gate of
+    regressions, each of a judged metric), at the case's place under that
+    variant; then its end, passed or failed. A case's sub-cases are its
+    own."""
+    suites = {s["name"]: s for s in document["suites"]}
+    for plan in run.plans:
+        suite = plan.suite
+        table = suites.get(suite.name, {}).get("cases", {})
+        subs: dict[str, list[str]] = {}
+        for sub, parent in run.parents.get(suite.name, {}).items():
+            subs.setdefault(parent, []).append(sub)
+        for case in plan.cases:
+            name = f"{suite.name}/{case.name}"
+            names = [case.name, *subs.get(case.name, ())]
+            failures = []
+            for each in names:
+                for variant, result in table.get(each, {}).items():
+                    if "error" in result:
+                        failures.append(
+                            {
+                                "failure": name,
+                                "variant": variant,
+                                "text": f"{suite.name}/{each} [{variant}] "
+                                f"error: {result['error']}",
+                                **place_of(plan, case.name, variant),
+                            }
+                        )
+            for d in document["disagreements"]:
+                if d["suite"] == suite.name and d["case"] in names:
+                    seen = "; ".join(
+                        f"{v}: {', '.join(map(shown, xs))}"
+                        for v, xs in d["values"].items()
+                    )
+                    failures.append(
+                        {
+                            "failure": name,
+                            "text": f"{suite.name}/{d['case']} {d['key']}: "
+                            f"the variants disagree ({seen})",
+                            **place_of(plan, case.name, run.reference),
+                        }
+                    )
+            for x in judged:
+                if x["suite"] == suite.name and x["case"] in names:
+                    # the line of the change, without its verdict
+                    text = present.change_line(x, noise=True).split(None, 1)[1]
+                    failures.append(
+                        {
+                            "failure": name,
+                            "variant": x["variant"],
+                            "text": text,
+                            **{
+                                k: x[k]
+                                for k in ("metric", "was", "now", "change", "noise")
+                            },
+                            **place_of(plan, case.name, x["variant"]),
+                        }
+                    )
+            yield from failures
+            yield {
+                "end": name,
+                "suite": suite.name,
+                "case": case.name,
+                "outcome": "failed" if failures else "passed",
+            }
+
+
+def summary_line(run, document, ends, status, gone):
+    """The last line of nbench run --json: the run and its directory, the
+    run it was compared with, how many cases passed and failed (ends: the
+    end lines), how many of the baseline are gone, the exit status."""
+    line = {"run": document["meta"].get("id", ""), "out": str(run.out.resolve())}
+    if run.baseline is not None:
+        line["against"] = run.baseline[1]["meta"].get("id", "")
+    failed = sum(1 for x in ends if x["outcome"] == "failed")
+    return {
+        **line,
+        "cases": len(ends),
+        "passed": len(ends) - failed,
+        "failed": failed,
+        "gone": gone,
+        "status": status,
+    }
 
 
 def command_ab(args):
@@ -486,11 +655,45 @@ def measure_ab(args):
 MEASURES = {"run": measure_run, "ab": measure_ab}
 
 
+def listing(run, plans):
+    """The lines of nbench list --json: one of each case under each variant
+    that lists it, in the order of the text: its suite, its name, the name
+    --case takes, the variant, the program it runs and where it is
+    registered, where the suite gives them; then one of each case, suite or
+    variant skipped, and why."""
+    for plan in plans:
+        suite = plan.suite
+        for case in plan.cases:
+            for variant in plan.variants:
+                own = plan.case_of(case.name, variant)
+                if own is None:
+                    continue
+                line = {
+                    "suite": suite.name,
+                    "case": case.name,
+                    "name": f"{suite.name}/{case.name}",
+                    "variant": variant.name,
+                }
+                program = suite.program_of(run, variant)
+                if program:
+                    line["program"] = program
+                if own.file is not None:
+                    line["file"], line["line"] = own.file, own.line
+                yield line
+    for skipped in run.skipped:
+        yield {"skipped": skipped}
+
+
 def command_list(args):
     config = load(args.config)
     run = run_of(args, config, out=Path(config.root) / config.cache / "list")
     run.prepare()
-    for plan in run.plan():
+    plans = run.plan()
+    if args.json:
+        for line in listing(run, plans):
+            print(json.dumps(line, ensure_ascii=False, separators=(",", ":")))
+        return 0
+    for plan in plans:
         suite = plan.suite
         print(
             f"{suite.name} ({suite.kind}, {len(plan.cases)} cases, "
@@ -791,6 +994,7 @@ def parser():
     run.add_argument(
         "-f", "--filter", help="regular expression of cases (name or suite/name)"
     )
+    by_name(run)
     run.add_argument(
         "--quick",
         action="store_true",
@@ -856,6 +1060,13 @@ def parser():
         "those of the run it is compared with: its counts per operation "
         "then do not compare with that run's",
     )
+    run.add_argument(
+        "--json",
+        action="store_true",
+        help="each case's outcome as JSON lines on stdout, and what fails it: "
+        "an error, variants that disagree, with --fail-on regression a "
+        "judged metric worse; then the run's summary (the text goes to stderr)",
+    )
     run.set_defaults(handler=command_run)
 
     ab = sub.add_parser(
@@ -867,11 +1078,19 @@ def parser():
     )
     ab.set_defaults(handler=command_ab)
 
-    listing = sub.add_parser("list", help="the cases each suite would run")
-    common(listing)
-    listing.add_argument("-f", "--filter")
-    listing.add_argument("--quick", action="store_true")
-    listing.set_defaults(handler=command_list)
+    listed = sub.add_parser("list", help="the cases each suite would run")
+    common(listed)
+    listed.add_argument("-f", "--filter")
+    by_name(listed)
+    listed.add_argument("--quick", action="store_true")
+    listed.add_argument(
+        "--json",
+        action="store_true",
+        help="a JSON line of each case under each variant: suite, case, the "
+        "name --case takes, variant, and the program and the file and line "
+        "it is registered at, where the suite gives them",
+    )
+    listed.set_defaults(handler=command_list)
 
     again = sub.add_parser(
         "report", help="write report.md and report.html from results.json"

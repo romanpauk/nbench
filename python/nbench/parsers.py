@@ -26,7 +26,7 @@ GBENCH_BOOKKEEPING = {
 }
 TIME_UNITS = {"ns": 1, "us": 1e3, "ms": 1e6, "s": 1e9}
 # The version of the nbench protocol (bench.hpp) native reads.
-PROTOCOL = 3
+PROTOCOL = 4
 REBUILD = f"rebuild it with this nbench's cpp/include/nbench (protocol {PROTOCOL})"
 
 
@@ -51,6 +51,22 @@ def values_of(record):
         else:
             metrics[key] = value
     return metrics
+
+
+NO_VERSION = (
+    "the program says no nbench protocol version: built with an older nbench "
+    f"header? {REBUILD}"
+)
+
+
+def other_version(version):
+    """Why a program that speaks another version of the protocol is not
+    read."""
+    newer = isinstance(version, int) and version > PROTOCOL
+    return (
+        f"the program speaks nbench protocol {version}, this nbench reads "
+        f"{PROTOCOL}: " + ("update nbench" if newer else REBUILD)
+    )
 
 
 def native(stdout, stderr, returncode):
@@ -82,13 +98,7 @@ def native(stdout, stderr, returncode):
         if "protocol" in record and "case" not in record:
             version = record["protocol"]
             if version != PROTOCOL:
-                newer = isinstance(version, int) and version > PROTOCOL
-                return {
-                    "error": f"the program speaks nbench protocol {version}, "
-                    f"this nbench reads {PROTOCOL}: "
-                    + ("update nbench" if newer else REBUILD),
-                    "context": context,
-                }
+                return {"error": other_version(version), "context": context}
         elif "context" in record:
             context[str(record["context"])] = str(record.get("value", ""))
         elif "case" in record and "parent" in record:
@@ -109,11 +119,7 @@ def native(stdout, stderr, returncode):
             }
         return {"error": failure(stderr, returncode, "no result"), "context": context}
     if version is None:
-        return {
-            "error": "the program says no nbench protocol version: built "
-            f"with an older nbench header? {REBUILD}",
-            "context": context,
-        }
+        return {"error": NO_VERSION, "context": context}
     for result in results:
         if "error" in result:
             return {"error": str(result["error"]), "context": context}
@@ -134,6 +140,36 @@ def native(stdout, stderr, returncode):
     if len(runs) > 1:
         metrics["repeated"] = runs[1:]
     return metrics
+
+
+def listing(stdout):
+    """The cases of a program's --list (bench.hpp): [(name, file, line)], in
+    order. A program that says another version of the protocol, or none,
+    and a line that is no case, are an error (ValueError) that says so."""
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    try:
+        first = json.loads(lines[0]) if lines else None
+    except ValueError:
+        first = None
+    if not (isinstance(first, dict) and list(first) == ["protocol"]):
+        raise ValueError(NO_VERSION)
+    if first["protocol"] != PROTOCOL:
+        raise ValueError(other_version(first["protocol"]))
+    cases = []
+    for number, line in enumerate(lines[1:], 2):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            record = None
+        if not (
+            isinstance(record, dict)
+            and isinstance(record.get("case"), str)
+            and isinstance(record.get("file"), str)
+            and isinstance(record.get("line"), int)
+        ):
+            raise ValueError(f"line {number} is no case: {line[:120]}")
+        cases.append((record["case"], record["file"], record["line"]))
+    return cases
 
 
 def counter_warnings(result):

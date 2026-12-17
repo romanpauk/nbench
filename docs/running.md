@@ -49,13 +49,30 @@ nbench run --quick -f 'larson|rolling'
 nbench run -s alloc -f 'threads:4$'
 ```
 
+`--case NAME` selects the case of exactly this name, given as the case name
+or as the suite name and case name joined with `/`. It can be repeated.
+`--case-stdin` reads such names from standard input, one per line; a `\r`
+before the newline is ignored and empty lines are skipped. The names need no
+escaping. A name that matches no case of the selected suites is an error
+that names it, and no case runs. `--case` and `--case-stdin` can be
+combined with each other but not with `-f`:
+
+```sh
+nbench run --case work/hash --case 'work/sum/4096'
+printf 'work/hash\nlatency/latency\n' | nbench run --case-stdin
+```
+
+The run records the names as the case filter `^(NAME|NAME...)$` of its
+selection, with the names sorted, so two runs of the same names have the
+same selection. See [Choosing the baseline](comparing.md#choosing-the-baseline).
+
 ## Commands
 
 | Command | Description |
 |---|---|
 | `nbench run` | Runs the selected suites under each variant and writes a report. |
 | `nbench ab -c CASES` | Runs a few cases one process at a time in interleaved order and prints the results. See [Comparing](comparing.md#nbench-ab). |
-| `nbench list` | Prints the cases that each suite would run and where they would run. |
+| `nbench list` | Prints the cases that each suite would run and where they would run; with `--json`, the program and source location of each. |
 | `nbench report DIR` | Writes `report.md` and `report.html` of a run directory again from its `results.json`. |
 | `nbench diff BASE NEW` | Prints what changed between two runs. See [Comparing](comparing.md#nbench-diff). |
 | `nbench explore` | Writes `explorer.html`, a page with every run of a reports directory or history. See [The explorer](explorer.md). |
@@ -84,6 +101,8 @@ Options specific to comparisons are described in
 | `--reference NAME` | The config's `reference`, else the first variant. | The variant that the others are compared with. |
 | `-s`, `--suite REGEX` | All suites. | Run only the suites whose names match. |
 | `-f`, `--filter REGEX` | All cases. | Run only the cases whose names match. Not in `nbench ab`. |
+| `--case NAME` | All cases. | Run only the case of exactly this name or suite/name. Repeat the option for each case. Not with `-f`, not in `nbench ab`. |
+| `--case-stdin` | Off. | Also run the cases named on standard input, one per line, as with `--case`. Not in `nbench ab`. |
 | `--quick` | Off. | Run the suites' quick cases with the config's `quick_repetitions`. Not in `nbench ab`. |
 | `-r`, `--repetitions N` | The config's `repetitions`, which is 2. In `nbench ab`, 3. | Run each case `N` times under each variant. This replaces the suites' own counts. |
 | `--serial` | Off. | Run one process at a time. Only in `nbench run`. |
@@ -92,14 +111,94 @@ Options specific to comparisons are described in
 | `--threshold FRACTION` | The config's `threshold`, which is 0.03. | A gap must be larger than this fraction. It is also the noise of metrics whose definition gives none. Only in `nbench run`. |
 | `--machine NAME` | The config's `machine`, else `NBENCH_MACHINE`, else the host name. | The name of the machine in the results. Runs are compared with runs of the same machine. |
 | `--tag KEY=VALUE` | None. | Record a dimension of the run, such as `governor=performance`. Repeat the option for each tag. |
+| `--json` | Off. | Print JSON lines instead of text. See [Output for tools](#output-for-tools). Only in `nbench run` and `nbench list`. |
 
 The options in [Run limits](#run-limits) and
 [Timeouts and memory limits](#timeouts-and-memory-limits) also apply to all
 three commands.
 
 A run that `--out` writes outside the reports directory does not appear on
-the explorer page. A run with `-s`, `-f`, `--quick` or `--out` does not
-update the `latest` link, and neither does a run whose gate failed.
+the explorer page. A run with `-s`, `-f`, `--case`, `--case-stdin`,
+`--quick` or `--out` does not update the `latest` link, and neither does a
+run whose gate failed.
+
+## Output for tools
+
+A tool that runs selected cases, such as a build system or a checker, lists
+the cases with `nbench list --json`, runs some of them by name with
+`--case` or `--case-stdin` and reads each case's outcome with
+`nbench run --json`. Each prints one JSON object per line. Objects gain
+fields over time; readers ignore fields they do not know.
+
+### nbench list --json
+
+`nbench list --json` prints one line for each case under each variant that
+has it, in the order of the text listing, and then one line for each case,
+suite or variant that is skipped. The paths in this example are shortened:
+
+```
+$ nbench list -v main=build --json
+{"suite":"work","case":"hash","name":"work/hash","variant":"main","program":"/src/build/nbench_example","file":"/src/examples/minimal/bench.cpp","line":28}
+{"suite":"work","case":"sum/64","name":"work/sum/64","variant":"main","program":"/src/build/nbench_example","file":"/src/examples/minimal/bench.cpp","line":47}
+...
+{"suite":"latency","case":"latency","name":"latency/latency","variant":"main","program":"/src/build/nbench_example","file":"/src/examples/minimal/bench.cpp","line":72}
+```
+
+| Field | Description |
+|---|---|
+| `suite` | The suite. |
+| `case` | The case name. |
+| `name` | The suite and case name joined with `/`, which `--case` selects exactly. |
+| `variant` | The variant under which the case is listed. |
+| `program` | The absolute path of the program that runs the case, for `Native` and `GoogleBenchmark` suites. Absent for other suites. |
+| `file`, `line` | Where the case is registered, where the suite gives it: for a `Native` suite, the [source location](writing-benchmarks.md#source-locations) that the program's `--list` reports, as the compiler wrote `__FILE__`; for a `Python` suite, the definition of its measure function. Absent for the other suites. |
+
+A skipped case, suite or variant is a line `{"skipped": {"suite": SUITE,
+"case": CASE, "variant": VARIANT, "reason": TEXT}}`; `case` is `*` for a
+whole suite. Listing runs no case. It prepares the variants as `nbench run`
+does, which builds `git:REF` and `cmake:OPTIONS` variants.
+
+### nbench run --json
+
+`nbench run --json` prints the lines of each case of the run when the run
+has finished, followed by one summary line. The text output, including the
+report paths and the comparison with the baseline, goes to standard error.
+For each case, the run prints one line for each failure of the case, then
+one end line:
+
+```
+$ nbench run -v base=git:main -v new=cmake: --baseline previous --fail-on regression --fail-metrics instructions --json
+{"failure":"work/hash","variant":"new","text":"work/hash [new] instructions: 18 -> 22 /op (+22%), past its noise of 3%","metric":"instructions","was":18,"now":22,"change":0.222222,"noise":0.03,"file":"/src/examples/minimal/bench.cpp","line":28}
+{"end":"work/hash","suite":"work","case":"hash","outcome":"failed"}
+{"end":"work/sum/64","suite":"work","case":"sum/64","outcome":"passed"}
+...
+{"run":"0255b5c333f34f5c96cb54120a831ab5","out":"/src/build/nbench/reports/2026-12-17-222907-c786cd0","against":"0d12dab0d65040f69f6049076bd7e016","cases":9,"passed":8,"failed":1,"gone":0,"status":1}
+```
+
+A failure line has `failure`, the suite and case name, and `text`, a line
+of nbench's text output. These fail a case:
+
+- An error of the case under a variant, with `variant`. The text is
+  `SUITE/CASE [VARIANT] error: TEXT`.
+- Variants that disagree on a key of the suite's `agree`. The text names
+  the key and the values of each variant.
+- With `--fail-on regression`, a judged metric that got worse than in the
+  baseline by more than its noise, with `variant`, `metric`, `was`, `now`,
+  `change` and `noise` as in [`query changes`](querying.md#json-answers).
+  Without `--fail-on regression`, a worse metric fails no case.
+
+The errors and changes of a case's sub-cases, such as `latency/mix`, are
+failures of the case. A failure line also has `file` and `line`, the
+case's source location under its variant (under the reference for a
+disagreement), where `nbench list --json` gives one.
+
+The end line has `end`, the suite and case name, `suite`, `case` and
+`outcome`, which is `failed` if the case has a failure line and `passed`
+otherwise. The summary line has `run`, the id of the run, `out`, its
+directory, `against`, the id of the baseline when there is one, the counts
+`cases`, `passed` and `failed`, `gone`, the number of cases and suites of
+the baseline that are gone, and `status`, the exit status of `nbench run`.
+With `--fail-gone`, gone cases fail the run but no case of it.
 
 ## Execution model
 

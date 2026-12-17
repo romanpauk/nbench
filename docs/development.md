@@ -149,7 +149,8 @@ These tests run in hosted trees:
   that a shared library has no dependency on the C++ library. Using the
   allocation counter in [cpp/tests/alloc_count.c](../cpp/tests/alloc_count.c),
   it also checks that `--list` and a single-threaded `--run` allocate no
-  more than an empty program.
+  more than an empty program, and that `--list` gives the case's file and
+  line.
 - `harness_counters` checks `--counter` with the program
   [cpp/tests/protocol.cpp](../cpp/tests/protocol.cpp): the default
   counters, a subset by name, a raw event, a name given twice and the
@@ -179,13 +180,15 @@ none of its own test targets and builds only the targets the project links.
 `freestanding` builds and runs
 [cpp/tests/freestanding.cpp](../cpp/tests/freestanding.cpp), which provides
 the hooks. With perf, it counts through `perf_event_open`; without perf, it
-counts cycles through its `nbench_cycles` hook.
+counts cycles through its `nbench_cycles` hook. `freestanding_list` checks
+its `--list`.
 
 On Linux on x86_64 and aarch64 with perf, freestanding trees also build
 [cpp/tests/freestanding_linux.cpp](../cpp/tests/freestanding_linux.cpp),
 which uses neither the C library nor the hooks. `freestanding_linux` checks
-that it has no undefined symbols except the optional hooks, that it reports
-counters, faults and memory, and that it accepts `--cpus`.
+that it has no undefined symbols except the optional hooks, that it lists
+its cases with their file and line, that it reports counters, faults and
+memory, and that it accepts `--cpus`.
 `freestanding_linux_counters` checks `--counter` in the same way as
 `harness_counters`.
 
@@ -219,6 +222,10 @@ example and the protocol program of the build tree:
 - `test_iterations.py` tests iteration reuse, selections, baselines,
   exclusions from comparison and gate output.
 - `test_guard.py` tests timeouts and memory limits.
+- `test_listing.py` tests the listing of `--list` and `nbench list --json`,
+  the error for a program of another protocol version, the source
+  locations of the protocol program, cases selected by name and the case
+  outcomes of `nbench run --json`.
 - `test_analysis.py` tests gaps, changes and explanations, and checks that
   the explorer test vectors are up to date.
 - `test_store.py` tests result versions, the stored form, histories and
