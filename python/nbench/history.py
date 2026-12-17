@@ -6,7 +6,7 @@
 #
 
 """Histories: the runs kept between builds, as CI keeps them (store.py reads
-them; README, CI).
+them; docs/ci.md).
 
     a history    a directory of run files, RUN.json.zst each: a run's
                  results.json alone, kept small (store.kept); run

@@ -1,116 +1,221 @@
 # The explorer
 
-`explorer.html` is a single-page report for every run in a reports directory.
-It is regenerated after every run and by `nbench explore`.
+The explorer is a single HTML page that shows every run in a reports
+directory. This page describes what it shows and how to use it.
 
-Each result is a variant within a run and has dimensions: the run's `machine`
-(set with `--machine NAME`, the config's `machine`, `NBENCH_MACHINE`, or the
-host's short hostname), `branch`, `commit`, and tags (`--tag
-governor=performance`); the variant name (`variant`); its matrix cell (for
-example `compiler=clang++`); and any `Variant(dims={...})`. Git-based variants
-also include `ref`.
+## Opening the page
 
-The toolbar selects the run, the run to compare against (default: the previous
-run), the scope (machine, branch, last N runs, quick runs), and the display
-mode for values: absolute, relative to the comparison run, or both. Values are
-shaded green when better and red when worse, with stronger shading for larger
-differences. Clicking a column header sorts by that column; variant columns sort
-by their ratio to the reference (or baseline in Compare), independent of display
-mode.
+`nbench run` writes the page as `explorer.html` in the reports directory
+after each run, so with the default settings you open
+`build/nbench/reports/explorer.html` in a browser. The results are embedded
+in the page, which makes no network requests. You can open it from a file,
+attach it to a CI job or send it to someone.
 
-A commit links to its page in the source repository. The URL comes from the
-`origin` remote (GitHub, GitLab, Gitea, or Bitbucket, with credentials removed),
-or from `commit_url="https://git.example/p/commit/{commit}"` in the config. Runs
-recorded before this setting existed use the latest run's value. `nbench query
---json` and the agent interface expose the same value as `commit_url`.
+`nbench explore` writes the page again without running anything, and
+prints its path:
 
-Tabs:
-
-- **Overview**: summary of one run, including each suite's geometric mean
-  relative to the reference, all gaps grouped by suite and ratio, changes past
-  noise since the comparison run, unstable cases, and failures.
-- **Cases**: suite and case navigation on the left. A suite view shows one
-  metric across all cases and variants, plus a curve as a case parameter varies
-  (for example time across `threads`). A case view shows every metric with each
-  repetition, and a metric over historical runs with each run's best value, the
-  range of its repetitions, and a noise band from earlier runs with outliers
-  marked. For a selected run, it shows what changed from the previous run,
-  whether counters moved with time (code or host effects), and the `nbench ab`
-  command that can confirm the change.
-- **Compare**: one metric with columns grouped by a dimension (variant,
-  compiler, machine, branch, commit, tag, run, or case parameter such as `case
-  threads`). One value is the baseline (1×). Each row is a case; dimensions
-  selected under "Same in a row" are held equal across the row, so a row only
-  compares results that differ along the column dimension. By default, variant
-  dimensions stay fixed while run dimensions (machine, branch, commit, tags)
-  can vary; each dimension is a toggle. Values come from the latest run for that
-  row and column. When a row or column spans multiple runs or machines, values
-  can first be normalized by their own run's reference to remove drift between
-  sessions and machines.
-- **Runs**: all runs with their dimensions, variants, and failures.
-
-The active view is encoded in the URL fragment (`#tab=compare&dim=compiler&...`),
-so views can be linked directly. Results are embedded in the page as columns
-of numbers compressed with gzip and unpacked in the browser; the page makes no
-network requests.
-
-`nbench export -o FILE` writes the packed dataset alone. `nbench import
-PATH...` copies runs into the reports directory from run directories,
-`results.json` files, or another reports directory (for example another
-machine's or a CI artifact), deduplicated by run id, and regenerates the
-explorer.
-
-## Baseline comparisons and gates
-
-`nbench run --baseline latest` (or `previous`, or a report directory) lists
-metrics that changed beyond their noise relative to that baseline.
-`--fail-on error|regression` controls the exit status for CI. `nbench diff A B
-[--pair OLD=NEW]` performs the same comparison between two reports.
-
-The output lists, in order:
-
-1. How many metrics changed (`against BASELINE (...): N metrics changed past
-   their noise: ...`).
-2. The baseline identity: run id, whether it was quick, commit and relation to
-   the current commit (same commit, N commits behind, or not an ancestor), and
-   whether it requested less than the current run. Failed-gate runs skipped
-   from the baseline are listed as `skipped ID: its gate failed`.
-3. Every change for metrics selected by `--fail-on regression`, each with the
-   noise it exceeded (`judged (instructions): 3 worse, 0 better, 0 other past
-   their noise`).
-4. What was not compared, grouped by reason (`not compared: 1 new, 2 gone, 1
-   of other iterations`), followed by `new`, `gone`, and `resized` lines. A
-   resized case shows its old and new iteration counts and why it calibrated
-   again.
-5. The 60 largest changes for every metric (all changes when every metric is
-   judged).
-6. The final summary: `N worse of KEYS, which --fail-on regression judges`.
-
-A missing case or suite is reported but does not fail the command unless
-`--fail-gone` is given.
-
-## Explorer source
-
-The page source is in `explorer/` (TypeScript, Preact, Observable Plot) and is
-built by Vite into a single file, `python/nbench/report/explorer.html`, which is
-checked into the repository. nbench itself needs neither Node nor network access
-to generate reports. Report data is inserted into the `nbench-data` slot.
-
-```sh
-cd explorer && npm ci
-npm run dev        # http://localhost:5173/?fixture=nalloc: fixtures in public/fixtures
-npm run build      # type-check, build, and install python/nbench/report/explorer.html
-npm test           # analysis tests against test/vectors.json
-npx playwright install chromium-headless-shell && npm run e2e   # browser tests; screenshots in e2e/screens
+```
+$ nbench explore
+/home/user/project/build/nbench/reports/explorer.html
 ```
 
-A fixture is generated with `nbench export -o explorer/public/fixtures/NAME.b64`
-from a reports directory. `python3 python/tests/vectors.py` generates
-`explorer/test/vectors.json` and `explorer/test/scales.json` from those fixtures
-and from `python/nbench/analysis.py` and `python/nbench/scale.py`. Tests fail if
-the committed files differ, so changes to analysis or scaling rules must be
-made consistently in both Python and TypeScript.
+| Option | Default | Description |
+|---|---|---|
+| `--dir PATH` | the config's reports directory | The reports directory, history or archive to show. |
+| `--runs N` | `200` | Shows only the last `N` runs. `0` shows every run. |
+| `-o`, `--out FILE` | `explorer.html` in the directory | Where to write the page. |
+| `-C`, `--config FILE` | | Uses this config file. |
 
-`src/data` unpacks packed results into suites, cases, and variants;
-`src/analysis` implements the analysis rules; `src/state` manages URL state; and
-`src/ui` contains the tab views.
+Each run's directory also holds a `report.html`. It is the same page with
+only that run, and it links back to the reports directory's page under
+"every run".
+
+## Dimensions
+
+Every result belongs to a variant in a run. The explorer describes it with
+*dimensions*, which it uses to filter, compare and follow results:
+
+- `machine` is the machine's name. It comes from `--machine NAME`, the
+  config's `machine`, the `NBENCH_MACHINE` environment variable or the
+  host's short name, in this order.
+- `branch` and `commit` are the Git branch and commit of the run. A commit
+  with uncommitted changes ends with `+`.
+- Each tag given with `--tag KEY=VALUE`, such as `governor=performance`, is
+  a dimension named after its key.
+- `variant` is the variant's name, without its matrix cell.
+- Each key of `Config(matrix=...)`, such as `compiler`, is a dimension.
+- Each key of `Variant(dims={...})` is a dimension.
+- A `git:REF` variant has `ref`, and a `cmake:OPTIONS` variant has
+  `options`.
+
+## The toolbar
+
+The toolbar above the tabs sets what every tab shows. A control appears
+only when it has a choice to offer.
+
+| Control | Description |
+|---|---|
+| Run | The run to show. The default is the latest full run. |
+| Against | The run to compare with. The default, "previous run", is the run `nbench query changes` compares with. "nothing" turns comparisons off. |
+| Machine | Shows only the runs of one machine. It appears when there are runs of several machines. |
+| Branch | Shows only the runs of one branch. It appears when there are runs of several branches. |
+| Runs | Shows only the last 10, 30 or 100 runs. It appears when there are more than 10 runs. |
+| quick runs | Includes quick runs. It appears when some runs are quick and others are not. |
+| Values | Shows each number as an absolute value, as a ratio to what it is compared with or as both. |
+
+The machine, branch, number of runs and quick runs together form the
+*scope*. Trends and the Compare tab use only the runs in scope.
+
+Numbers that are compared with something are shaded green when they are
+better and red when they are worse, if the difference is larger than the
+metric's noise. The larger the difference, the stronger the shade. A metric
+without a better direction is not shaded.
+
+Clicking a column header sorts the table by that column, and clicking it
+again reverses the order. A variant's column sorts by its ratio to the
+reference, or to the base value on the Compare tab, whatever the Values
+setting shows.
+
+## Overview
+
+The Overview tab summarizes the selected run. It has these parts:
+
+- A tile for each suite. A tile shows how many cases the reference is the
+  best in, the geometric mean of each other variant relative to the
+  reference and how many cases have each flag. Clicking a tile opens the
+  suite on the Cases tab.
+- Gaps lists the cases where the reference is behind the best other
+  variant by more than its noise. You can filter by suite, set the smallest
+  ratio to show (1.03 by default) and sort by ratio, suite or case. The last
+  column names the counters on which the reference spends more.
+- Changes lists each metric that moved past its noise since the run under
+  Against, and each case that newly failed. It shows the worse changes by
+  default, and the better ones or all of them on request.
+- Unsteady lists the cases whose repetitions spread widely or that were off
+  the CPU for much of their time. Their times say more about the machine
+  than about the code.
+- Failures lists failed cases with their errors, and cases on whose `agree`
+  keys the variants disagree.
+
+Cases are marked with these flags:
+
+| Flag | Meaning |
+|---|---|
+| gap | The reference is behind another variant. |
+| worse | The primary metric is worse than in the run under Against, or the case newly failed. |
+| better | The primary metric is better than in the run under Against. |
+| noisy | The repetitions spread widely. |
+| host | A single-threaded case was off the CPU for more than a quarter of its time. |
+| error | The case failed. |
+
+## Cases
+
+The Cases tab has a list of suites and cases on the left. Type in the
+filter field to find cases. Press `/` to move to the filter, and `j` and `k`
+to move to the next and previous case.
+
+### A suite
+
+Selecting a suite shows one metric for all its cases and variants. The
+Metric selector chooses the metric. The table has a row for each case and a
+column for each variant, and a first row with the geometric mean of each
+column. The best value in a row is bold. Clicking a row opens the case.
+
+If a parameter of the cases varies, such as `threads`, a chart shows the
+metric along that parameter. Along chooses the parameter, and Of chooses
+which cases the curve follows.
+
+### A case
+
+Selecting a case shows its parameters and a table of all its metrics, one
+row per metric and one column per variant. Each value is the best of the
+variant's repetitions, compared with the reference. A value is bold when it
+is ahead of all other variants by more than the metric's noise. Hovering
+over a value shows the number of repetitions and their spread. Below the
+table, a strip shows each repetition of the selected metric.
+
+Below the case, a chart follows one metric over the runs in scope.
+Clicking a metric in the table selects it. Each run has a dot for
+its best value, a bar for the range of its repetitions and a tick for
+their median. The band shows the range of the earlier runs of one variant,
+widened by the metric's noise or by their spread, whichever is larger.
+Band of chooses that variant. Arrows mark the runs that step out of the
+band.
+
+Clicking a run in the chart shows its details: its repetitions, its time
+off the CPU and what changed from the run before. Like
+[`nbench query explain`](querying.md#explain), it says whether the change
+exceeds the noise and the spread, whether the code or the machine caused it
+and which `nbench ab` command confirms it. Links lead to the run's raw
+output and to the run itself.
+
+## Compare
+
+The Compare tab shows one metric of a suite with a column for each value of
+one dimension, for example one column per compiler. Suite and Metric choose
+what to show, and Columns by chooses the dimension.
+
+One column is the *base value*, and the other columns show ratios to it.
+The page labels this column "baseline". This documentation calls it the
+base value to keep it apart from a baseline run, which is an earlier run
+that a new run is compared with (see [Comparing runs](comparing.md)). The
+Baseline selector chooses the base value.
+
+Each row is a case. The buttons under "Same in a row" choose the dimensions
+that are held equal across a row, so that a row compares only results that
+differ in the column's dimension. By default, the dimensions that describe
+the variant are held equal and the dimensions that describe the run, such
+as the machine, branch, commit and tags, are not. Each cell holds the value
+of the latest run in scope that has that combination.
+
+When the values come from several runs or machines, Values offers "Each
+relative to its run's reference". It first divides each value by its own
+run's reference variant, which cancels the drift between sessions and
+machines. Use it for times. Counts and sizes compare as measured.
+
+Columns by also offers each case parameter that varies, such as
+`case threads`. The table then compares the cases of the selected run that
+differ only in that parameter, with one row per variant.
+
+## Runs
+
+The Runs tab lists every run with its date, commit, branch, machine, CPU,
+tags, variants and suites. Runs outside the scope are dimmed. Clicking a
+run selects it, and a link opens its `report.md`.
+
+Below the list, the selected run's details show the machine, the repetitions
+and minimum time, the case filter and the reference. A table lists each
+variant with its dimensions and its substitutions. For a variant with an
+artifact, it also shows the artifact's SHA-256 hash and package. Cases or
+variants the run skipped are listed with the reason.
+
+## Links
+
+The page keeps everything you select in the address, after the `#`. You
+can bookmark a view, send it as a link or use the browser's back button
+to return to the previous view:
+
+```
+explorer.html#tab=compare&suite=work&metric=ns_per_op&dim=variant&base=a&held=-
+```
+
+The most useful keys are `tab`, `run`, `vs` (the run under Against),
+`suite`, `case`, `metric`, `dim`, `base` and `show`. Each answer of
+[`nbench query`](querying.md) has a `view` field with the address of the
+page that shows it.
+
+## Commit links
+
+A commit on the page links to its page in the project's repository. nbench
+derives the address from the `origin` remote when it records a run, and
+leaves out any credentials in the remote. It forms the address the way
+GitHub, GitLab and Gitea show a commit (`/commit/HASH`), or the way
+Bitbucket does (`/commits/HASH`) for a Bitbucket remote. To use another
+address, set it in the config, with `{commit}` for the commit's hash:
+
+```python
+Config(commit_url="https://git.example.com/project/commit/{commit}")
+```
+
+`commit_url=""` turns the links off. `nbench query --json` and `nbench mcp`
+return the same link as `commit_url`.

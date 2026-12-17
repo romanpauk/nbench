@@ -20,7 +20,7 @@ config = Config(
     # -v NAME=DIR: {build} is DIR; git:REF and cmake:OPTIONS build with this
     build=[cmake(targets=["nbench_example"])],
     # hardware counters: the harness's six by default; others by perf's
-    # names, each a metric of its own (Counters in the README):
+    # names, each a metric of its own (Counters in docs/configuration.md):
     # counters=Counters({"cycles": "cycles:u", "llc_misses": "LLC-load-misses:u"}),
     suites=[
         Native(
