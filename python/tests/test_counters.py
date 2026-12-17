@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Hardware counters: Counters, where a suite's come from and what counts
 them, perf events resolved to the harness's (perf's perf_event_attr, else
 the kernel's generic events and sysfs), passes, and their metrics."""

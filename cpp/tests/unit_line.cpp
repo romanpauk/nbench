@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // Line, the JSON lines of the protocol, and Context, which writes them for
 // the context hooks: what they write, captured.
 #include "unit.hpp"

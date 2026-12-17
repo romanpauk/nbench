@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // nbench platform layer: the definitions of what platform.hpp declares, which
 // it includes (header-only) or the library compiles once (NBENCH_LINKED).
 #ifndef NBENCH_DETAIL_PLATFORM_IMPL_HPP

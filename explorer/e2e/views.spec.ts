@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 

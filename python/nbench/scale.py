@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """How a metric's numbers are written for a person: in a unit of the
 number's size (KiB to GiB, ns to s, thousands to billions), one for all
 the numbers shown side by side, so they compare at a glance.

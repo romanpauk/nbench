@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Where results live. Every reader (reports, the explorer, queries, the
 agent interface) finds and loads runs here, and nowhere else, from any of:
 

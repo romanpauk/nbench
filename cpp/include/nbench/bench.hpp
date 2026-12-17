@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // nbench harness: cases registered in static storage, run one per process by
 // `nbench run`, or all at once by hand. No heap, no exceptions, no RTTI, no
 // C++ library code out of line; C++17. Header-only, or a static or shared

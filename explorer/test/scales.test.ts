@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // The page writes numbers as python/nbench/scale.py does: test/scales.json holds
 // its answers (python3 python/tests/vectors.py writes it).
 import { readFileSync } from "node:fs";

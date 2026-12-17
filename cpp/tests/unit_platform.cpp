@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // The platform's text helpers and CPU lists, the clocks, a case's options
 // (args, threads, arg_names) and Policy, when a case has run enough.
 #include "unit.hpp"

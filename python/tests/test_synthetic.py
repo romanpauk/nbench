@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """The fixture made here (python/tests/synthetic.py): the page's tests read the
 format report/dataset.py writes now."""
 

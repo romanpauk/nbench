@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """What a report records about the run: the project's commit, the host and
 the artifacts compared."""
 

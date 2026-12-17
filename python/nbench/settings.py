@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """How a run's cases run: what the command line sets, which replaces a
 suite's, and the config's defaults, which a suite's replace."""
 

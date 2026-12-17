@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Parsers turn one run's output into metrics.
 
 A parser is a function (stdout, stderr, returncode) -> dict of metrics.

@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // Numbers of a few values: medians, spreads, geometric means, ratios.
 
 export function median(xs: ArrayLike<number>): number | null {

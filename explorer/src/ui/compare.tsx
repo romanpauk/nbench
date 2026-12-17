@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 import { along, defaultHeld, pivot, varying, type CompareMode } from "../analysis/compare";
 import { tolerance } from "../analysis/changes";
 import { gmean, ratio } from "../analysis/stats";

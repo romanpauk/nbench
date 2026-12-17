@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Measurements started for someone else (an agent, through nbench mcp
 --allow-run): nbench run or nbench ab in a process of their own, which
 outlives whoever started them, kept in the reports directory's .jobs/.

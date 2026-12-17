@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Variants: the things a run compares (allocators, builds, runners,
 compilers), as substitutions into commands, an environment and steps that
 prepare them."""

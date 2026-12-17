@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """How long a case runs: the limits the command line, a suite and the config
 set, the budget of a run, repetitions in one process, and the harness's
 calibration within the loop (NBENCH_EXAMPLE, when set, is the example

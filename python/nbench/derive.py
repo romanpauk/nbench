@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Derived metrics: expressions over one run's metrics, and derivations over
 the aggregated cases of a suite (differences of scenarios, steady state)."""
 

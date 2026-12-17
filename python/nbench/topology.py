@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """The host's CPUs: physical cores, last-level cache groups, and an order
 that takes one CPU per core before any sibling."""
 

@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """nbench run, report, diff, import, query, mcp and jobs on a project of
 commands (NBENCH_EXAMPLE, when set, is the example harness program, run
 through a Native suite; its Windows build, and that of cpp/tests/protocol.cpp,

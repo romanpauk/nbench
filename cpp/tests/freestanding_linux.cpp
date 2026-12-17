@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // A freestanding build on Linux (NBENCH_FREESTANDING, -ffreestanding,
 // linked -nostdlib -static): no C library at all, and no hooks. The harness
 // makes its system calls itself, counts with perf_event_open, and writes and

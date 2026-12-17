@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // Counters: the counters' names, the specs that configure them (perf's
 // syntax) and why one is refused, why one is not counted, and what counts
 // say of counters counted or not.

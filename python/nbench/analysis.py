@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """What is computed from results: what changed between runs and whether it
 is real, where a reference is behind, why a metric moved, a series' noise
 band, comparisons along a dimension. Pure functions over model.History;

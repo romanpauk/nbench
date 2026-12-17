@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """A fixture made here: results documents written by hand, packed by
 report/dataset.py as nbench packs a page's data, so the format the page's
 tests read (explorer/public/fixtures) is the format nbench writes now. The other

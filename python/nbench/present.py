@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """The answers of query.py as text for a terminal: the same records the
 JSON and the agent interface give, for a person to read."""
 

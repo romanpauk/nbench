@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """How a case's instructions per operation move with the size of the
 process's environment, the length of its working directory's path (PWD, as
 a shell sets it) and of its program's path: each is on the stack above

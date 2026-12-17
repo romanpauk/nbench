@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // What nbench's unit tests (cpp/tests/unit_*.cpp, with ntest) share: the
 // harness's output captured, and text to look into.
 //

@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // nbench's own overhead: cases whose work is nothing or one small operation,
 // and the same loops without the harness when built with -DOVERHEAD_RAW.
 // examples/overhead/overhead.py runs both builds and compares their counts of

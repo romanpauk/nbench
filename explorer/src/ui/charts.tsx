@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 import * as Plot from "@observablehq/plot";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Band } from "../analysis/noise";

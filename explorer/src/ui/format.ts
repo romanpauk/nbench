@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // How numbers read: a metric's values in a unit of their size, one scale
 // for all shown side by side; ratios with ×; heat by which way is better.
 

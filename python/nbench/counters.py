@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Hardware counters: what a suite counts (Counters), counted by the harness
 in the program's process (InProcess) or by perf stat around it
 (collectors.PerfStat); and the perf events they name resolved to the

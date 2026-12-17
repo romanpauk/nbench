@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """nbench mcp: the questions of query.py as tools of a Model Context Protocol
 server, for agents. It speaks JSON-RPC over stdin and stdout (the stdio
 transport), with the standard library alone, and only reads: it answers

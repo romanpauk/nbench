@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // Histogram: its buckets (eight per power of two, exact below 8), the
 // quantiles it gives of them, and the values it reports.
 #include "unit.hpp"

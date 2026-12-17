@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """The explorer: one page of one run or of every run in a reports directory.
 
 The page is built from explorer/ into explorer.html (npm run build) and carries

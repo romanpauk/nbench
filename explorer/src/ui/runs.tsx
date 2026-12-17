@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 import { navigate } from "../state/route";
 import type { View } from "../state/view";
 import { Commit, Panel, RunLabel } from "./parts";

@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """A run: variants prepared, every case of every suite run under each,
 aggregated, derived and written to a report directory."""
 

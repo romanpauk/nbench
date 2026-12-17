@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 /* Preloaded, it counts every allocation call of the process and prints the
  * count at exit: "allocations N". It serves them from a bump arena and never
  * frees, which is enough for the short programs the tests run. */

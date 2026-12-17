@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // The packed dataset, as python/nbench/report/dataset.py writes it.
 
 /** The version of the data this page reads (dataset.py SCHEMA; a Python test

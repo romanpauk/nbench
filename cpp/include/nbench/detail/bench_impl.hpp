@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // nbench harness: the definitions of what bench.hpp declares, which it
 // includes (header-only) or the library compiles once (NBENCH_LINKED): the
 // cases and context hooks registered, the runner, its arguments and its

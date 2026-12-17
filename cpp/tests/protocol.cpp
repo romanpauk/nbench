@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // Cases at the protocol's edges, which python/tests/test_limits.py and
 // cpp/tests/harness_check.py run: a line longer than Line's buffer, keys a case
 // may not take, values of every size, loops left early, pauses, counters

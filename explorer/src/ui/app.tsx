@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 import { useEffect } from "preact/hooks";
 import type { Model } from "../data/model";
 import { navigate, route, type Tab } from "../state/route";

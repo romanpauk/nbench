@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Runs that compare: a case runs the iterations of the run it is compared
 with, so that its counts per operation (which hold what it does once over
 its iterations) compare; what a run was asked to run, which run it is

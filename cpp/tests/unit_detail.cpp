@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // What only a header-only build declares (namespace detail, of the
 // definitions a library compiles once): the table's text, and the keys a
 // case may not take. Linked, none of these.

@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """A run's results, of what it recorded: each suite's table of cases under
 variants, the warnings of what the run saw, the config's derivations over
 those tables, and the run's meta (which the run gives).

@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """What the tests share: documents made by hand, a project's config
 exercising every kind of suite, the data in an explorer page, the Windows
 build of the harness's programs."""

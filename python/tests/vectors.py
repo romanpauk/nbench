@@ -1,3 +1,10 @@
+#
+# This file is part of nbench project <https://github.com/romanpauk/nbench>
+#
+# See LICENSE for license and copyright information
+# SPDX-License-Identifier: MIT
+#
+
 """Test vectors for the explorer: what python/nbench/analysis.py computes from each
 fixture's data (explorer/public/fixtures; synthetic.b64 is python/tests/synthetic.py's),
 which explorer/test/vectors.test.ts requires the page's own analysis

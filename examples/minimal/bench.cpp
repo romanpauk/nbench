@@ -1,3 +1,10 @@
+//
+// This file is part of nbench project <https://github.com/romanpauk/nbench>
+//
+// See LICENSE for license and copyright information
+// SPDX-License-Identifier: MIT
+//
+
 // A small nbench program: a loop, cases with arguments and threads, a
 // latency histogram, a count of its own, and a context line.
 #include <nbench/bench.hpp>
