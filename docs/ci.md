@@ -141,6 +141,10 @@ ci/explorer.html
 
 To use [examples/github/bench.yml](../examples/github/bench.yml), copy it
 to `.github/workflows/bench.yml` in the repository.
+nbench runs the template on its own repository in
+[.github/workflows/bench.yml](../.github/workflows/bench.yml); the
+differences are described in
+[Developing nbench](development.md#the-bench-workflow).
 
 The workflow measures every pull request and the pushes to one branch, the
 *kept branch*. The kept branch is the repository's default branch unless the
@@ -175,6 +179,9 @@ Instruction counts and other hardware event counts remain comparable,
 provided the runner exposes hardware counters at all. On a shared runner,
 judge only counts, for example with `fail_metrics=["instructions"]` in the
 config.
+GitHub-hosted runners provide no hardware counters. There, judge metrics
+that do not depend on them, such as page faults, peak memory or values that
+the benchmark reports itself.
 
 Stable times require a self-hosted runner that runs nothing else during the
 benchmark; set `runs-on` in the workflow accordingly. Assign it a fixed name
