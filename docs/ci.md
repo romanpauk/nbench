@@ -77,10 +77,11 @@ judged (instructions): 0 worse, 0 better, 0 other past their noise
 `--baseline-run` accepts the run names of `nbench query`. `branch:main` is
 the latest run of branch `main`, and `branch:main,machine:ci` additionally
 requires machine `ci`. A commit or a run id names a single run. A run named
-this way is used even if its gate failed. Without `--baseline-run`, nbench
-selects the latest run on the same machine whose selection covers the new
-run's, as described in [Comparing](comparing.md#choosing-the-baseline). The
-cases run with the baseline's iteration counts where available.
+this way is used even if its gate failed, and it is the baseline of every
+case. Without `--baseline-run`, each case is compared with the latest run on
+the same machine that holds it and whose gate did not fail, as described in
+[Comparing](comparing.md#choosing-the-baseline). The cases run with their
+baselines' iteration counts where available.
 
 `--fail-on regression` fails the job when any metric regresses.
 `--fail-metrics`, or `fail_metrics` in the config, restricts the gate to the

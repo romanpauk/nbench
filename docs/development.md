@@ -221,6 +221,10 @@ example and the protocol program of the build tree:
   calibration in the harness.
 - `test_iterations.py` tests iteration reuse, selections, baselines,
   exclusions from comparison and gate output.
+- `test_baselines.py` tests the baseline of each case under `--baseline
+  previous`: a run of some cases after a full run, runs of other cases and
+  then of all of them, a case added after the last full run, a failed gate
+  passed over per case, and a run with no earlier run.
 - `test_guard.py` tests timeouts and memory limits.
 - `test_listing.py` tests the listing of `--list` and `nbench list --json`,
   the error for a program of another protocol version, the source

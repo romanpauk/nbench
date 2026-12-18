@@ -248,6 +248,10 @@ def fill(document: Document) -> Document:
     before it was added."""
     meta = document.setdefault("meta", {})
     meta.setdefault("variant_order", list(meta.get("variants", {})))
+    sizing = meta.get("sizing")
+    if isinstance(sizing, dict) and isinstance(sizing.get("from"), str):
+        # one run's id, before the cases of a run ran their own baselines'
+        sizing["from"] = [sizing["from"]] if sizing["from"] else []
     for name, info in meta.setdefault("variants", {}).items():
         info.setdefault("base", name.split("[")[0])
         info.setdefault("cell", {})

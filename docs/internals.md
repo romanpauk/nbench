@@ -32,6 +32,7 @@ The following modules read results:
 | `model.py` | Holds runs, entries, suites, cases and metric definitions. An entry is one variant in one run, with its dimensions and its reference. |
 | `analysis.py` | Computes noise, changes, gaps, explanations, noise bands and comparisons. |
 | `query.py` | Answers queries with plain records, names runs and builds `view` links. |
+| `baselines.py` | Chooses the baseline of each case of `nbench run --baseline`: the latest earlier run that holds it, or the one run named. |
 | `cli.py`, `present.py` | Format the answers of `nbench query`, `diff` and `run --baseline` as text or JSON. |
 | `mcp.py` | Implements `nbench mcp`, which exposes the query functions as tools with schemas generated from their signatures. |
 | `jobs.py` | Runs `nbench run` or `nbench ab` in the background for agents and records the jobs under `.jobs/` in the reports directory. |
@@ -91,15 +92,18 @@ nbench reads runs recorded by older versions. Fields that those versions
 did not record take these defaults:
 
 - A run without a recorded selection has no known suite filter, case filter
-  or variant list. As the default comparison run, nbench prefers a run
-  whose selection covers the new run and falls back to a run without a
-  selection only if no such run exists. The baseline line then reads
-  `recorded before runs kept what they were asked for`. To determine which
+  or variant list. As the default comparison run of `nbench query changes`,
+  nbench prefers a run whose selection covers the new run and falls back to
+  a run without a selection only if no such run exists. Named as the
+  baseline, its line reads `recorded before runs kept what they were asked
+  for`. To determine which
   cases are gone, nbench assumes that such a run requested every case if it
   had no case filter and was a full run. Because the suite filter is
   unknown, a missing suite is not reported as gone.
 - A run without a record of how its iterations were sized is treated as
-  having calibrated every case afresh, with `counts_kept` false. A new run
+  having calibrated every case afresh, with `counts_kept` false. A run that
+  recorded one source of its iteration counts, `sizing.from` as one id, is
+  read as the list of that id. A new run
   can still reuse its iteration counts. Because the old run did not record
   its limits, nbench cannot detect a change in them and reuses the counts.
 - A run without a gate record is treated as accepted and can serve as a

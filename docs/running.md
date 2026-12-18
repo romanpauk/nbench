@@ -64,7 +64,9 @@ printf 'work/hash\nlatency/latency\n' | nbench run --case-stdin
 
 The run records the names as the case filter `^(NAME|NAME...)$` of its
 selection, with the names sorted, so two runs of the same names have the
-same selection. See [Choosing the baseline](comparing.md#choosing-the-baseline).
+same selection. With `--baseline previous`, each case is compared with the
+last run that measured it, whichever cases ran with it. See
+[Choosing the baseline](comparing.md#choosing-the-baseline).
 
 ## Commands
 
@@ -169,10 +171,10 @@ one end line:
 ```
 $ nbench run -v base=git:main -v new=cmake: --baseline previous --fail-on regression --fail-metrics instructions --json
 {"failure":"work/hash","variant":"new","text":"work/hash [new] instructions: 18 -> 22 /op (+22%), past its noise of 3%","metric":"instructions","was":18,"now":22,"change":0.222222,"noise":0.03,"file":"/src/examples/minimal/bench.cpp","line":28}
-{"end":"work/hash","suite":"work","case":"hash","outcome":"failed"}
-{"end":"work/sum/64","suite":"work","case":"sum/64","outcome":"passed"}
+{"end":"work/hash","suite":"work","case":"hash","outcome":"failed","compared":true,"against":["0d12dab0d65040f69f6049076bd7e016"]}
+{"end":"work/sum/64","suite":"work","case":"sum/64","outcome":"passed","compared":true,"against":["0d12dab0d65040f69f6049076bd7e016"]}
 ...
-{"run":"0255b5c333f34f5c96cb54120a831ab5","out":"/src/build/nbench/reports/2026-12-17-222907-c786cd0","against":"0d12dab0d65040f69f6049076bd7e016","cases":9,"passed":8,"failed":1,"gone":0,"status":1}
+{"run":"0255b5c333f34f5c96cb54120a831ab5","out":"/src/build/nbench/reports/2026-12-17-222907-c786cd0","against":["0d12dab0d65040f69f6049076bd7e016"],"cases":9,"passed":8,"failed":1,"gone":0,"status":1}
 ```
 
 A failure line has `failure`, the suite and case name, and `text`, a line
@@ -194,8 +196,13 @@ disagreement), where `nbench list --json` gives one.
 
 The end line has `end`, the suite and case name, `suite`, `case` and
 `outcome`, which is `failed` if the case has a failure line and `passed`
-otherwise. The summary line has `run`, the id of the run, `out`, its
-directory, `against`, the id of the baseline when there is one, the counts
+otherwise. With `--baseline`, it also has `against`, the ids of the runs
+that the case was compared with under its variants (its baselines, see
+[Choosing the baseline](comparing.md#choosing-the-baseline)), and
+`compared`, which is `false` when no earlier run holds the case: it was
+compared with nothing, and no regression of it can fail the gate. The
+summary line has `run`, the id of the run, `out`, its directory, `against`,
+with `--baseline`, the ids of the runs that its cases were compared with, the counts
 `cases`, `passed` and `failed`, `gone`, the number of cases and suites of
 the baseline that are gone, and `status`, the exit status of `nbench run`.
 With `--fail-gone`, gone cases fail the run but no case of it.

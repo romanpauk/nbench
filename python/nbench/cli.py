@@ -37,15 +37,16 @@ import re
 import sys
 from pathlib import Path
 
-from . import history, present, report, store
+from . import baselines, history, present, report, store
+from .baselines import Baselines
 from .config import load
 from .errors import NbenchError
 from .meta import relation
 from .model import Run as Recorded
-from .model import covers, failed_after
+from .model import covers
 from .query import Query, QueryError, of_documents
 from .report import explorer
-from .runner import Run
+from .runner import Run, keys_of
 from .scale import scale
 from .settings import LIMITS, Settings
 from .store import Store
@@ -235,55 +236,9 @@ def fail_metrics(args, config=None):
     return list(getattr(config, "fail_metrics", None) or [])
 
 
-def baseline_of(path, name, document):
-    """(directory, document) of the run a new run is compared with: the run
-    of a run directory or file; of a reports directory, history or archive,
-    the run named (as queries name runs: branch:main, a commit...), else
-    the latest of the new run's machine whose selection covers the new
-    run's (model.covers: a run of every suite and case it asks for), else
-    the latest of its machine, else the latest; a failed gate's run only
-    when named (baseline_choice). `document` is the new run's, or as much
-    of it as its meta."""
-    where, before, _ = baseline_choice(path, name, document)
-    return where, before
-
-
-def baseline_choice(path, name, document):
-    """baseline_of, and the ids of the runs of failed gates of the machine
-    that the choice left out (a run named, or a run's directory, is taken
-    as it is: that is how a failed gate's run is accepted)."""
-    path = Path(path)
-    if (path / "results.json").exists() or (
-        path.is_file() and not store.is_archive(path)
-    ):
-        before = store.load(path)
-        if before is None:
-            raise QueryError(f"{path} holds no results nbench reads")
-        return path, before, []
-    ours = document["meta"].get("id")
-    runs = [
-        (d, doc) for d, doc in history.runs_of(path) if doc["meta"].get("id") != ours
-    ]
-    q = of_documents(runs)
-    if name:
-        return (*runs[q.run(name)], [])
-    mine = Recorded(len(runs), None, {"meta": document["meta"]})
-    accepted = [r for r in q.h.runs if not r.failed_gate]
-    machine = [r for r in accepted if r.machine == mine.machine]
-    found = next((r for r in reversed(machine) if covers(r, mine)), None) or (
-        machine[-1] if machine else None
-    )
-    if found is None:
-        found = accepted[-1] if accepted else q.h.runs[q.run("latest")]
-    skipped = [r.id for r in failed_after(q.h.runs, found, mine)]
-    return (*runs[found.index], skipped)
-
-
-def baseline_line(before, after, root, skipped=()):
-    """Which run a run was compared with: its id, quick or full, its
-    commit and how that commit stands to the run's (meta.relation), and
-    whether it was asked for all that the run was (model.covers); then the
-    runs of failed gates left out, each on a line of its own."""
+def baseline_line(before, after, root):
+    """A run compared with: its id, quick or full, its commit and how that
+    commit stands to the run's (meta.relation)."""
     meta, mine = before["meta"], after["meta"]
     kind = "quick" if meta.get("quick") else "full"
     commit = meta.get("commit", "")
@@ -294,38 +249,82 @@ def baseline_line(before, after, root, skipped=()):
         if commit
         else "of no known commit"
     )
-    said = covers(Recorded(0, None, before), Recorded(1, None, after))
-    scope = (
-        ""
-        if said
-        else ", asked for less than this run (its suites, cases or variants)"
-        if said is False
-        else ", recorded before runs kept what they were asked for"
-    )
-    return "\n".join(
-        [f"the baseline: run {meta.get('id', '')}, a {kind} run {where}{scope}"]
-        + [f"skipped {ident}: its gate failed" for ident in skipped]
-    )
+    return f"run {meta.get('id', '')}, a {kind} run {where}"
 
 
-def compared(q, threshold, failing, judge, mapping=None, calibrated=(), limit=60):
-    """What changed from run 0 to run 1 of q, as lines: the changes of the
-    judged metrics first, every one, each with the noise it moved past;
-    the cases and suites not compared (new, gone, of other iterations);
-    then the `limit` largest changes of every metric (all of them when
-    every metric is judged). Returns (lines, how many judged worse, how
-    many gone)."""
-    answer = q.changes(1, 0, limit=limit, threshold=threshold, mapping=mapping)
+def baselines_lines(chosen, after, root):
+    """What a run was compared with (baselines.Baselines): the run given,
+    and whether it was asked for all that the run was (model.covers); or
+    of each case its own: the one run, the runs and how many cases each,
+    or that no earlier run holds any; then the runs of failed gates passed
+    over, each on a line of its own."""
+    ids = chosen.ids()
+    cases: dict[str, set[tuple[str, str]]] = {}
+    for (suite, case, _), (ident, _) in chosen.chosen.items():
+        cases.setdefault(ident, set()).add((suite, case))
+    if chosen.named:
+        before = chosen.runs[0][1]
+        said = covers(Recorded(0, None, before), Recorded(1, None, after))
+        scope = (
+            ""
+            if said
+            else ", asked for less than this run (its suites, cases or variants)"
+            if said is False
+            else ", recorded before runs kept what they were asked for"
+        )
+        lines = [f"the baseline: {baseline_line(before, after, root)}{scope}"]
+    elif not ids:
+        lines = ["the baselines: none, no earlier run holds a case of this run"]
+    elif len(ids) == 1:
+        lines = [f"the baseline: {baseline_line(chosen.document(ids[0]), after, root)}"]
+    else:
+        lines = [
+            f"the baselines: of each case the latest run that holds it, "
+            f"{len(ids)} runs:"
+        ] + [
+            f"  {baseline_line(chosen.document(i), after, root)}: "
+            f"{len(cases[i])} {'case' if len(cases[i]) == 1 else 'cases'}"
+            for i in ids
+        ]
+    return lines + [f"skipped {ident}: its gate failed" for ident in chosen.skipped]
+
+
+def pairing_of(h, after, chosen, parents):
+    """Of each case of run `after` in h, the entry of its baseline under
+    each of its variants (analysis.Pairing); a sub-case (parents: {suite:
+    {sub-case: case}}) is compared in its case's."""
+    runs = {r.id: r.index for r in h.runs}
+
+    def pairing(s, c):
+        name = s.cases[c]
+        case = parents.get(s.name, {}).get(name, name)
+        found = []
+        for a in h.by_run[after]:
+            got = chosen.chosen.get((s.name, case, h.label(a)))
+            b = None if got is None else h.entry_in(runs[got[0]], got[1])
+            if b is not None:
+                found.append((b, a))
+        return found
+
+    return pairing
+
+
+def compared(ask, threshold, failing, judge, calibrated=(), limit=60):
+    """What changed, as lines (ask: Query.changes of two runs, or
+    Query.changes_by of a run and its baselines, given limit, threshold
+    and metrics): the changes of the judged metrics first, every one, each
+    with the noise it moved past; the cases and suites not compared (new,
+    gone, of other iterations); then the `limit` largest changes of every
+    metric (all of them when every metric is judged). Returns (lines, how
+    many judged worse, how many gone)."""
+    answer = ask(limit=limit, threshold=threshold)
     lines = []
     worse = answer["summary"]["worse"]
     if failing or judge:
-        judged = q.changes(
-            1,
-            0,
+        judged = ask(
             metrics=failing or None,
             limit=answer["total"] + 1,
             threshold=threshold,
-            mapping=mapping,
         )
         worse = judged["summary"]["worse"]
         lines += present.judged(judged, failing)
@@ -371,54 +370,74 @@ def command_run(args):
 
 def measure_run(args):
     config = load(args.config)
-    baseline = None
+    given = None
     if args.baseline == "latest":
-        baseline = latest_of(config)
-        if baseline is None:
+        given = latest_of(config)
+        if given is None:
             print("nbench: no latest report to compare with yet", file=sys.stderr)
     elif args.baseline == "previous":
-        # the run query changes compares with: of the reports, by default
-        baseline = Path(config.root) / config.reports
-        if not baseline.is_dir():
-            raise NbenchError(f"no earlier run in {baseline} to compare with")
+        # of the reports, each case's latest run that holds it
+        given = Path(config.root) / config.reports
     elif args.baseline:
-        baseline = Path(args.baseline)
-        if not baseline.exists():
-            raise NbenchError(f"no baseline {baseline}")
+        given = Path(args.baseline)
+        if not given.exists():
+            raise NbenchError(f"no baseline {given}")
     run = run_of(args, config)
-    skipped = []
-    if baseline is not None:
-        # found before the run: its cases run the baseline's iterations
-        where, before, skipped = baseline_choice(
-            baseline, args.baseline_run, {"meta": run.own_meta()}
-        )
-        run.baseline = (where, before)
+    if args.baseline and given is None:
+        # no latest run yet: each case is compared with nothing, and says so
+        run.choose = lambda _plans: Baselines([], {}, False)
+    if given is not None:
+        where = given
+
+        # chosen once the run planned its cases, before they run: they run
+        # their baselines' iterations
+        def choose(plans):
+            if not where.exists():
+                return Baselines([], {}, False)
+            return baselines.choose(
+                where, args.baseline_run, run.own_meta(), keys_of(plans)
+            )
+
+        run.choose = choose
     document = run.execute()
     document = run.write(document)
     failed = has_errors(document)
     worse = gone = 0
     lines = []
-    q = None
-    if run.baseline is not None:
-        where, before = run.baseline
-        q = of_documents([(where, before), (run.out, document)])
-        failing = fail_metrics(args, config)
-        meta = before["meta"]
-        summary = present.summary(q.changes(1, 0, limit=0, threshold=run.threshold))
-        lines.append(
-            f"against {baseline} ({meta.get('date', '')} "
-            f"{meta.get('commit', '')} {meta.get('branch', '')} "
-            f"{meta.get('machine', '')}): {summary}"
+    ask = None
+    chosen = run.baselines
+    if chosen is not None:
+        found = [*chosen.runs, (run.out, document)]
+        q = of_documents(found)
+        after = len(found) - 1
+        whole = next(
+            (r.index for r in q.h.runs if chosen.gone and r.id == chosen.gone), None
         )
-        lines.append(baseline_line(before, document, config.root, skipped))
-        found, worse, gone = compared(
-            q,
+        pairing = pairing_of(q.h, after, chosen, run.parents)
+
+        def ask(**asked):
+            return q.changes_by(after, pairing, whole, **asked)
+
+        failing = fail_metrics(args, config)
+        summary = present.summary(ask(limit=0, threshold=run.threshold))
+        ids = chosen.ids()
+        meta = chosen.document(ids[0])["meta"] if len(ids) == 1 else None
+        about = (
+            f" ({meta.get('date', '')} {meta.get('commit', '')} "
+            f"{meta.get('branch', '')} {meta.get('machine', '')})"
+            if meta
+            else ""
+        )
+        lines.append(f"against {given}{about}: {summary}")
+        lines += baselines_lines(chosen, document, config.root)
+        found_lines, worse, gone = compared(
+            ask,
             run.threshold,
             failing,
             args.fail_on == "regression",
             calibrated=document.get("calibrated", ()),
         )
-        lines += found
+        lines += found_lines
         if failing:
             lines.append(
                 f"{worse} worse of "
@@ -438,7 +457,7 @@ def measure_run(args):
         document["meta"]["gate"] = {
             "fail_on": args.fail_on,
             "failed": bool(status),
-            "against": (run.baseline[1]["meta"].get("id", "") if run.baseline else ""),
+            "against": chosen.ids() if chosen is not None else [],
         }
         document = store.save(run.out / "results.json", document)
     paths = report.write(run.out, document)
@@ -458,8 +477,8 @@ def measure_run(args):
         )
     if getattr(args, "json", False):
         judged = []
-        if q is not None and args.fail_on == "regression":
-            judged = judged_worse(q, run.threshold, fail_metrics(args, config))
+        if ask is not None and args.fail_on == "regression":
+            judged = judged_worse(ask, run.threshold, fail_metrics(args, config))
         found = list(outcomes(run, document, judged))
         ends = [x for x in found if "end" in x]
         for line in [*found, summary_line(run, document, ends, status, gone)]:
@@ -474,14 +493,12 @@ def measure_run(args):
     return Measured(status, run)
 
 
-def judged_worse(q, threshold, failing):
-    """The changes from run 0 to run 1 of q that fail a gate of
-    regressions: of the judged metrics (failing; none: every one), worse
-    past their noise."""
-    total = q.changes(1, 0, limit=0, threshold=threshold)["total"]
-    found = q.changes(
-        1,
-        0,
+def judged_worse(ask, threshold, failing):
+    """The changes that fail a gate of regressions (ask, as compared asks):
+    of the judged metrics (failing; none: every one), worse past their
+    noise."""
+    total = ask(limit=0, threshold=threshold)["total"]
+    found = ask(
         verdict="worse",
         metrics=failing or None,
         limit=total + 1,
@@ -567,12 +584,23 @@ def outcomes(run, document, judged):
                         }
                     )
             yield from failures
-            yield {
+            end = {
                 "end": name,
                 "suite": suite.name,
                 "case": case.name,
                 "outcome": "failed" if failures else "passed",
             }
+            if run.baselines is not None:
+                # the runs its variants were compared with; none: compared
+                # with nothing, as a case new since
+                against = {
+                    run.baselines.chosen[k][0]
+                    for k in [(suite.name, case.name, v.name) for v in plan.variants]
+                    if k in run.baselines.chosen
+                }
+                ids = [i for i in run.baselines.ids() if i in against]
+                end |= {"compared": bool(ids), "against": ids}
+            yield end
 
 
 def summary_line(run, document, ends, status, gone):
@@ -580,8 +608,8 @@ def summary_line(run, document, ends, status, gone):
     run it was compared with, how many cases passed and failed (ends: the
     end lines), how many of the baseline are gone, the exit status."""
     line = {"run": document["meta"].get("id", ""), "out": str(run.out.resolve())}
-    if run.baseline is not None:
-        line["against"] = run.baseline[1]["meta"].get("id", "")
+    if run.baselines is not None:
+        line["against"] = run.baselines.ids()
     failed = sum(1 for x in ends if x["outcome"] == "failed")
     return {
         **line,
@@ -795,11 +823,10 @@ def command_diff(args):
     failing = fail_metrics(args)
     print(present.summary(answer))
     lines, worse, gone = compared(
-        q,
+        lambda **asked: q.changes(1, 0, mapping=mapping, **asked),
         args.threshold,
         failing,
         args.fail_on == "regression",
-        mapping=mapping,
         calibrated=after.get("calibrated", ()),
         limit=args.limit,
     )
@@ -1015,21 +1042,20 @@ def parser():
     run.add_argument(
         "--baseline",
         metavar="previous|latest|PATH",
-        help="compare with a previous run: previous (the run of the reports "
-        "that query changes compares with: the latest of this machine that "
-        "covers this run's selection, not a failed gate's), latest, a run's "
-        "directory or results.json, or a run of a "
-        "reports directory, history or archive (see "
-        "--baseline-run)",
+        help="compare with earlier runs: previous (of the reports, each "
+        "case's latest run on this machine that holds it, not a failed "
+        "gate's), latest, a run's directory or results.json, or the runs of a "
+        "reports directory, history or archive, each case's latest as "
+        "previous takes it (or one, --baseline-run)",
     )
     run.add_argument(
         "--baseline-run",
         metavar="RUN",
-        help="the run of a --baseline with many, as queries "
+        help="the one run of a --baseline with many, as queries "
         "name runs: branch:main, a commit, an id; a failed gate's run "
         "too, which is a baseline only when named "
-        "(default: the latest of this machine that covers this run's "
-        "selection and is no failed gate's, else the latest)",
+        "(default: each case's latest run of this machine that holds it "
+        "and is no failed gate's)",
     )
     run.add_argument(
         "--fail-metrics",

@@ -406,7 +406,7 @@ class Selected(unittest.TestCase):
             [(x["end"], x["outcome"]) for x in lines if "end" in x],
             [("work/n3", "failed"), ("work/n5", "failed"), ("same/1", "failed")],
         )
-        self.assertEqual(lines[-1]["against"], first["run"])
+        self.assertEqual(lines[-1]["against"], [first["run"]])
         self.assertEqual(lines[-1]["status"], 1)
         # without a gate of regressions, worse is no failure
         code, lines, _ = run(
