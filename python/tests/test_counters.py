@@ -535,14 +535,17 @@ class Runs(unittest.TestCase):
     names, 6 per operation, and says the flags it was given."""
 
     PROGRAM = """#!/bin/sh
-if [ "$1" = --list ]; then echo one; exit; fi
+if [ "$1" = --list ]; then
+  echo '{"protocol": 4}'
+  echo '{"case": "one", "file": "f.cpp", "line": 1}'; exit
+fi
 echo "$@" >&2
 keys=""
 while [ $# -gt 0 ]; do
   case "$1" in --counter) keys="$keys ${2%%=*}"; shift;; esac
   shift
 done
-echo '{"protocol": 3}'
+echo '{"protocol": 4}'
 per="" sep=""
 for k in $keys; do per="$per$sep\\"$k\\": 12"; sep=", "; done
 echo "{\\"case\\": \\"one\\", \\"operations\\": 2, \\"ns\\": 5, \\"per_op\\": {$per}}"

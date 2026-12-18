@@ -109,7 +109,7 @@ harness symbols reside in an inline namespace that encodes the protocol
 version and the form. The form encodes whether the harness is header-only
 or linked, whether it is hosted, freestanding or freestanding with its own
 Linux system calls, and whether it counts with perf. For example,
-`nbench::State` is `nbench::v3_linked_hosted_perf::State` in a static or
+`nbench::State` is `nbench::v4_linked_hosted_perf::State` in a static or
 shared build with perf. A program compiled for a different form therefore
 fails to link instead of failing at run time.
 
@@ -249,7 +249,7 @@ listed as uncounted:
 
 ```
 $ ./first.exe --run hash
-{"protocol":3}
+{"protocol":4}
 {"case":"hash","threads":1,"iterations":80043996,"operations":80043996,"ns":100001000,"per_op":{"cycles":429487870,"cpu_ns":99885795},"values":{"rss_kb":3624,"peak_rss_kb":3624},"uncounted":{"instructions":"not counted on Windows","branch_misses":"not counted on Windows","l1d_misses":"not counted on Windows","l2_misses":"not counted on Windows","dtlb_misses":"not counted on Windows"}}
 ```
 

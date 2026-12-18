@@ -28,7 +28,7 @@ counts move by large fractions, so noise alone cannot tell)."""
 
 import math
 import statistics
-from collections.abc import Collection, Container, Iterable, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -146,6 +146,26 @@ def pairs(
     return []
 
 
+# of a case (its suite, its index there), the (earlier entry, later entry)
+# pairs it is compared under
+Pairing = Callable[[Suite, int], list[tuple[int, int]]]
+
+
+def whole(
+    h: History,
+    before: int,
+    after: int,
+    mapping: Iterable[tuple[str, str]] | None = None,
+) -> Pairing:
+    """Every case of run `after` compared with run `before` (pairs)."""
+    matched = pairs(h, before, after, mapping)
+
+    def pairing(s: Suite, c: int) -> list[tuple[int, int]]:  # noqa: ARG001
+        return matched
+
+    return pairing
+
+
 def changes(
     h: History,
     after: int,
@@ -160,8 +180,24 @@ def changes(
     the one case named) and variant that moved past its noise from run
     `before` to run `after`, and every case that newly failed; worse first,
     then better, then the rest, the largest first (rank)."""
+    return changes_by(
+        h, after, whole(h, before, after, mapping), suites, threshold, case, keys
+    )
+
+
+def changes_by(
+    h: History,
+    after: int,
+    pairing: Pairing,
+    suites: Container[str] | None = None,
+    threshold: float | None = None,
+    case: str | None = None,
+    keys: Container[str] | None = None,
+) -> list[Change]:
+    """changes, of each case of run `after` against the entries that
+    `pairing` gives it: one run's (whole), or each case's own baseline's
+    (nbench run --baseline)."""
     found: list[Change] = []
-    matched = pairs(h, before, after, mapping)
     for s in h.suites:
         if suites is not None and s.name not in suites:
             continue
@@ -173,7 +209,7 @@ def changes(
             if s.index(case) >= 0
             else []
         ):
-            for b, a in matched:
+            for b, a in pairing(s, c):
                 if not (s.has(a) and s.has(b)):
                     continue
                 # per-operation values of other iterations hold what the
@@ -323,6 +359,43 @@ def uncompared(
                     sizes = resized(h, s, c, b, a)
                     if sizes is not None:
                         found.append(Uncompared(s, c, a, b, "resized", *sizes))
+    return found
+
+
+def uncompared_by(
+    h: History,
+    after: int,
+    pairing: Pairing,
+    gone: int | None = None,
+    suites: Container[str] | None = None,
+) -> list[Uncompared]:
+    """uncompared, of each case of run `after` against the entries that
+    `pairing` gives it: a case with none is new, compared with nothing,
+    each by name; a case of other
+    iterations than its entry's is resized; and what run `gone`, one that
+    asked for every case this run asks for, holds and this run lacks is
+    gone."""
+    found: list[Uncompared] = []
+    for s in h.suites:
+        if suites is not None and s.name not in suites:
+            continue
+        for a in h.entries_of(s, after):
+            new, rest = [], []
+            for c in range(len(s.cases)):
+                if not s.holds(c, a):
+                    continue
+                paired = [
+                    b for b, later in pairing(s, c) if later == a and s.holds(c, b)
+                ]
+                if not paired:
+                    new.append(Uncompared(s, c, a, None, "new"))
+                    continue
+                sizes = resized(h, s, c, paired[0], a)
+                if sizes is not None:
+                    rest.append(Uncompared(s, c, a, paired[0], "resized", *sizes))
+            found += new + rest
+    if gone is not None:
+        found += [x for x in uncompared(h, after, gone, suites) if x.kind == "gone"]
     return found
 
 

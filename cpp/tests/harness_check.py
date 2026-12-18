@@ -12,7 +12,8 @@ symbols      it calls no allocator, no exception machinery, no RTTI and no
              C++ library out of line (nm: undefined symbols)
 allocations  under cpp/tests/alloc_count.c, --list and --run of a
              single-thread case allocate no more than an empty program
-protocol     --list names cases and --run prints a result line
+protocol     --list says the protocol and names cases with their file and
+             line, and --run prints a result line
 
 harness_check.py BENCH EMPTY ALLOC_COUNT_SO CASE [LIBRARY]
 
@@ -97,12 +98,29 @@ def banned(symbols):
     ]
 
 
+# The version of the protocol the programs speak (bench.hpp).
+PROTOCOL = 4
+
+
+def placed(stdout, case):
+    """Whether --list says the protocol, then names the case with a file and
+    line."""
+    try:
+        lines = [json.loads(x) for x in stdout.splitlines()]
+    except ValueError:
+        return False
+    return lines[:1] == [{"protocol": PROTOCOL}] and any(
+        x.get("case") == case and x.get("file") and x.get("line", 0) > 0
+        for x in lines[1:]
+    )
+
+
 def protocol(command, case):
     """What --list and --run of the program lack."""
     failures = []
     listed = subprocess.run([*command, "--list"], capture_output=True, text=True)
-    if case not in listed.stdout.split():
-        failures.append(f"--list does not name {case}")
+    if not placed(listed.stdout, case):
+        failures.append(f"--list does not name {case} where it is: {listed.stdout}")
     run = subprocess.run(
         [*command, "--run", case, "--min-time-ns", "1000000"],
         capture_output=True,
@@ -196,7 +214,7 @@ def counters(program):
 
     def names(arguments, expected):
         first, _, per_op, uncounted = counted(program, "counters/alone", *arguments)
-        check(first == {"protocol": 3}, f"{arguments}: first line {first}")
+        check(first == {"protocol": PROTOCOL}, f"{arguments}: first line {first}")
         check(not set(per_op) & set(uncounted), f"{arguments}: {per_op} {uncounted}")
         check(
             sorted([*per_op, *uncounted]) == sorted(expected)
@@ -450,8 +468,8 @@ def main():
             result = [x for x in lines if x.get("case") == case]
             if not result or "error" in result[0] or not result[0].get("ns"):
                 failures.append(f"--run {case}: no result: {run.stdout}")
-        elif case not in run.stdout.split():
-            failures.append(f"--list does not name {case}")
+        elif not placed(run.stdout, case):
+            failures.append(f"--list does not name {case} where it is: {run.stdout}")
     for failure in failures:
         print(failure)
     print(f"{len(failures)} failures")

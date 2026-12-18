@@ -145,12 +145,12 @@
 #endif
 
 // The version of the nbench protocol (bench.hpp) the harness speaks.
-#define NBENCH_PROTOCOL 3
+#define NBENCH_PROTOCOL 4
 
 // Every name of the harness is in an inline namespace that says the protocol
 // and what changes its layout or what it does: header-only or linked;
 // hosted, freestanding, or freestanding by system calls of its own; perf or
-// not (nbench::v3_linked_hosted_perf::State, which nbench::State names). A
+// not (nbench::v4_linked_hosted_perf::State, which nbench::State names). A
 // program compiled for one does not link with a library built for another.
 #if defined(NBENCH_LINKED)
 #define NBENCH_ABI_FORM linked

@@ -301,19 +301,20 @@ class Histories(unittest.TestCase):
             self.assertEqual(ci_branch(), "")
 
     def test_baseline_and_page_of_an_archive(self):
-        from nbench import history
-        from nbench.cli import baseline_of
+        from nbench import baselines, history
         from nbench.report import explorer
 
         archive = self.dir / "ci" / "history.tar.zst"
         history.add([self.reports], archive)
-        new = {"meta": {"id": "new", "machine": "ci"}}
-        self.assertEqual(baseline_of(archive, None, new)[1]["meta"]["id"], "run2")
-        self.assertEqual(
-            baseline_of(archive, "branch:main", new)[1]["meta"]["id"], "run1"
-        )
-        whole = "aaaaaaa" + "0" * 33
-        self.assertEqual(baseline_of(archive, whole, new)[1]["meta"]["id"], "run0")
+        new = {"id": "new", "machine": "ci"}
+        keys = [("s", "x", "a")]
+
+        def chosen(name):
+            return baselines.choose(archive, name, new, keys).ids()
+
+        self.assertEqual(chosen(None), ["run2"])
+        self.assertEqual(chosen("branch:main"), ["run1"])
+        self.assertEqual(chosen("aaaaaaa" + "0" * 33), ["run0"])
         page = explorer.write_directory(archive)
         self.assertEqual(page, self.dir / "ci" / "explorer.html")
         self.assertIn("nbench-data", page.read_text())

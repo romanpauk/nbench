@@ -311,7 +311,7 @@ The suite types differ in how they enumerate and run cases:
 
 | Suite | Cases | How a case runs |
 |---|---|---|
-| `Native(name, binary)` | `binary --list` | `binary --run CASE`, parsed with the nbench protocol. |
+| `Native(name, binary)` | `binary --list`. | `binary --run CASE`, parsed with the nbench protocol. |
 | `GoogleBenchmark(name, binary)` | `binary --benchmark_list_tests` | `binary --benchmark_filter=^CASE$ --benchmark_format=json`. |
 | `Command(name, run, values=...)` | One case per combination of `values`, or one per entry when `run` is a dictionary. | `sh -c` with the command, parsed by the suite's parser and collectors. |
 | `Programs(name, {title: command})` | One case per program whose tools are installed. | The program alone on the machine, under `/usr/bin/time` and `perf stat`. |

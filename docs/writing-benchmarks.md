@@ -59,7 +59,8 @@ cycles and instructions per operation and the iteration count:
 $ ./first
 hash                                                    2.95 ns/op      7.09 cycles     14.00 instr      33847692 it
 $ ./first --list
-hash
+{"protocol":4}
+{"case":"hash","file":"first.cpp","line":12}
 ```
 
 nbench runs each case in a separate process with `--run NAME` and reads the
@@ -67,7 +68,7 @@ results as JSON lines:
 
 ```
 $ ./first --run hash
-{"protocol":3}
+{"protocol":4}
 {"case":"hash","threads":1,"iterations":52389887,"operations":52389887,"ns":100000877,"per_op":{"instructions":733465166,"cycles":369394014,"branch_misses":966,"l1d_misses":1437,"l2_misses":2629,"dtlb_misses":80,"minor_faults":0,"cpu_ns":71794491},"values":{"rss_kb":3836,"peak_rss_kb":3900}}
 ```
 
@@ -141,10 +142,10 @@ instances are listed in this order:
 ```
 $ ./cases --list
 ...
-spin/1/threads:1
-spin/1/threads:4
-spin/2/threads:1
-spin/2/threads:4
+{"case":"spin/1/threads:1","file":"cases.cpp","line":30}
+{"case":"spin/1/threads:4","file":"cases.cpp","line":30}
+{"case":"spin/2/threads:1","file":"cases.cpp","line":30}
+{"case":"spin/2/threads:4","file":"cases.cpp","line":30}
 ```
 
 The naming scheme follows Google Benchmark.
@@ -170,18 +171,29 @@ NBENCH((insert<uint32_t, uint64_t>), "insert<uint32_t, uint64_t>");
 `NBENCH` derives the name of its static object from the source line, so two
 `NBENCH` invocations on one line do not compile. A user-defined macro that
 registers several cases must therefore define `nbench::Case` objects with
-distinct names itself:
+distinct names itself. An `nbench::Case` takes the file and line of its
+registration first:
 
 ```cpp
-#define SIZES(function)                                              \
-  static nbench::Case function##_small(function, #function "/small", \
-                                       nbench::args{{64}});          \
-  static nbench::Case function##_large(function, #function "/large", \
+#define SIZES(function)                                                 \
+  static nbench::Case function##_small(__FILE__, __LINE__, function,    \
+                                       #function "/small",              \
+                                       nbench::args{{64}});             \
+  static nbench::Case function##_large(__FILE__, __LINE__, function,    \
+                                       #function "/large",              \
                                        nbench::args{{65536}})
 SIZES(sum);
 ```
 
-This registers `sum/small/64` and `sum/large/65536`.
+This registers `sum/small/64` and `sum/large/65536`, both at the line of
+`SIZES(sum)`.
+
+### Source locations
+
+`NBENCH` records the file and line of its invocation, `__FILE__` and
+`__LINE__`, which `--list` reports for every instance of the case (see
+[Listing](#listing)). For an invocation that spans several lines, GCC gives
+its first line and Clang its last.
 
 ### Registration order
 
@@ -281,7 +293,7 @@ NBENCH(sum, "sum", nbench::args{{4096}});
 
 ```
 $ ./values --run sum/4096
-{"protocol":3}
+{"protocol":4}
 {"case":"sum/4096","threads":1,"iterations":130655,"operations":535162880,"ns":100001208,"per_op":{"instructions":2141700711,"cycles":539623109,"branch_misses":143731,"l1d_misses":96425,"l2_misses":474,"dtlb_misses":42,"minor_faults":0,"cpu_ns":100023560,"words_read":535162880},"values":{"rss_kb":3740,"peak_rss_kb":3740,"block_kb":32}}
 ```
 
@@ -323,7 +335,7 @@ static void sum(nbench::State &s) {
 
 ```
 $ ./values --run sum/1048576
-{"protocol":3}
+{"protocol":4}
 {"case":"sum/1048576","error":"size is larger than the buffer"}
 ```
 
@@ -380,7 +392,7 @@ counter. `--counter NAME` selects a default counter by name, and
 
 ```
 $ ./nbench_example --run hash --counter instructions --counter retired=4:0xc0 --counter kernel_cycles=0:0/k
-{"protocol":3}
+{"protocol":4}
 {"context":"example","value":"minimal"}
 {"case":"hash","threads":1,"iterations":77150620,"operations":77150620,"ns":100000110,"per_op":{"instructions":1080114218,"retired":1080114218,"minor_faults":0,"cpu_ns":100008189},"values":{"rss_kb":1588,"peak_rss_kb":1588},"uncounted":{"kernel_cycles":"Permission denied"}}
 ```
@@ -517,7 +529,7 @@ nanoseconds. `nbench::ticks_per_ns()` measures the tick rate once, over
 
 ```
 $ ./nbench_example --run latency
-{"protocol":3}
+{"protocol":4}
 {"context":"example","value":"minimal"}
 {"case":"latency","threads":1,"iterations":200000,"operations":200000,"ns":8221867,"per_op":{"instructions":7998466,"cycles":20628649,"branch_misses":48802,"l1d_misses":142,"l2_misses":285,"dtlb_misses":13,"minor_faults":0,"cpu_ns":4005727},"values":{"rss_kb":1664,"peak_rss_kb":1664}}
 {"case":"latency/mix","parent":"latency","values":{"p50_ns":10.0002553320351,"p99_ns":10.0002553320351,"p999_ns":10.0002553320351,"p9999_ns":66.7458902393968,"max_ns":4334020.65860601}}
@@ -558,7 +570,7 @@ error as `key: value`:
 
 ```
 $ ALLOCATOR=glibc ./context --run hash
-{"protocol":3}
+{"protocol":4}
 {"context":"allocator","value":"glibc"}
 {"case":"hash","threads":1,"iterations":78883189,"operations":78883189,"ns":100000237,"per_op":{"instructions":1104370289,"cycles":552404248,"branch_misses":668,"l1d_misses":492,"l2_misses":584,"dtlb_misses":98,"minor_faults":0,"cpu_ns":100012458},"values":{"rss_kb":3848,"peak_rss_kb":3848}}
 $ ALLOCATOR=glibc ./context
@@ -589,7 +601,7 @@ printed to standard error.
 
 | Option | Description |
 |---|---|
-| `--list` | Prints the name of every case, one per line. Nothing else is printed to standard output. |
+| `--list` | Prints the protocol line and then one JSON line per case with its name and source location. Nothing else is printed to standard output. See [Listing](#listing). |
 | `--run NAME` | Runs the case with exactly this name and prints its results as JSON lines. |
 | `--filter TEXT` | Without `--run`, runs every case whose name contains `TEXT`. Without `--filter`, every case runs. |
 | `--json` | Without `--run`, prints the results as JSON lines instead of a table. |
@@ -616,7 +628,7 @@ standard error and exits with status 2:
 
 ```
 $ ./nbench_example --bogus
-nbench: cannot take --bogus (protocol 3)
+nbench: cannot take --bogus (protocol 4)
 usage: [--list] [--run NAME] [--filter TEXT] [--json]
        [--min-time-ns N] [--max-wall-ns N] [--min-iterations N]
        [--stable-ppm N] [--iterations N]
@@ -629,6 +641,31 @@ standard error and exits with status 1; with `--run`, it also prints the
 protocol line and an error line for the case. On Windows, the CPUs must
 belong to one processor group. nbench passes `--cpus` to programs that
 `taskset` cannot reach, such as a Windows program run from WSL.
+
+### Listing
+
+`--list` prints the protocol line and then one line per case, in
+registration order. Each line has the case name and the file and line of
+its [registration](#source-locations). The paths in this example are
+shortened:
+
+```
+$ ./nbench_example --list
+{"protocol":4}
+{"case":"hash","file":"/src/examples/minimal/bench.cpp","line":28}
+{"case":"sum/64","file":"/src/examples/minimal/bench.cpp","line":47}
+{"case":"sum/4096","file":"/src/examples/minimal/bench.cpp","line":47}
+...
+{"case":"own/threads:4","file":"/src/examples/minimal/bench.cpp","line":121}
+```
+
+All instances of one `NBENCH`, one per argument row and thread count, have
+the same file and line. `file` is `__FILE__` as the compiler expands it,
+which in a CMake build is usually an absolute path. Names and paths are
+JSON strings, so `"`, `\` and control characters are escaped. Context hooks
+run first and their output is suppressed. `nbench list` prints the same
+cases as text, or with `--json` as JSON lines with their programs; see
+[Running](running.md#output-for-tools).
 
 ## Calibration
 
@@ -726,33 +763,34 @@ as in [examples/overhead/nbench_conf.py](../examples/overhead/nbench_conf.py).
 ## The output protocol
 
 nbench reads the output of `--run` according to the nbench protocol,
-version 3. A program that does not use the harness can implement the
+version 4. A program that does not use the harness can implement the
 protocol and run as a `Native` suite. The comment at the top of
 [cpp/include/nbench/bench.hpp](../cpp/include/nbench/bench.hpp) is its
 specification.
 
 The program must accept `--list`, `--run NAME` and the run options listed
 under [the command line](#the-programs-command-line), and exit with status 2
-on an option it does not support. `--run` prints JSON objects, one per
-line, to standard output:
+on an option it does not support. Both print JSON objects, one per line, to
+standard output; `--list` is described under [Listing](#listing), and
+`--run` prints:
 
 ```
 $ ./nbench_example --run latency --repetitions 2
-{"protocol":3}
+{"protocol":4}
 {"context":"example","value":"minimal"}
 {"case":"latency","repetition":0,"threads":1,"iterations":200000,"operations":200000,"ns":3836937,"per_op":{"instructions":7840671,"cycles":20280098,"branch_misses":49249,"l1d_misses":45,"l2_misses":222,"dtlb_misses":10,"minor_faults":0,"cpu_ns":3848027},"values":{"rss_kb":1852,"peak_rss_kb":1916}}
 {"case":"latency/mix","parent":"latency","repetition":0,"values":{"p50_ns":10.0002656104589,"p99_ns":20.2330955374401,"p999_ns":20.2330955374401,"p9999_ns":20.2330955374401,"max_ns":38675.9109662915}}
 {"case":"latency","repetition":1,"threads":1,"iterations":200000,"operations":200000,"ns":3674078,"per_op":{"instructions":7780032,"cycles":20361636,"branch_misses":54726,"l1d_misses":39,"l2_misses":40,"dtlb_misses":0,"minor_faults":0,"cpu_ns":3680868},"values":{"rss_kb":1916,"peak_rss_kb":1916}}
 {"case":"latency/mix","parent":"latency","repetition":1,"values":{"p50_ns":10.0002656104589,"p99_ns":10.0002656104589,"p999_ns":10.0002656104589,"p9999_ns":10.0002656104589,"max_ns":23870.6340121654}}
 $ ./nbench_example --run nope
-{"protocol":3}
+{"protocol":4}
 {"context":"example","value":"minimal"}
 {"case":"nope","error":"no such case"}
 ```
 
 The line types are:
 
-- `{"protocol": 3}` is the first line and states the protocol version.
+- `{"protocol": 4}` is the first line and states the protocol version.
 - `{"context": KEY, "value": TEXT}` reports a context value. Context lines
   precede all results.
 - `{"case": NAME, ...}` with `threads`, `iterations`, `operations`, `ns`,
@@ -761,6 +799,8 @@ The line types are:
   immediately follows the result of its case.
 - `{"case": NAME, "error": TEXT}` reports that the case failed or does not
   exist.
+- `{"case": NAME, "file": FILE, "line": N}` is a case of `--list` and its
+  source location.
 
 The fields of a result are:
 
@@ -781,7 +821,7 @@ and reports `uncounted` and `scaled` counters as warnings of the run.
 Integers are written as integers. Other numbers have up to 15 significant
 digits; a value that is not a number is written as `null`.
 
-nbench accepts version 3 only. If a program reports another version or
-none, nbench fails its runs with an error that says so. If a program
+nbench accepts version 4 only. If a program reports another version or
+none, nbench fails its listing and its runs with an error that says so. If a program
 rejects an option that nbench passes, the error suggests rebuilding the
 program with the current header.

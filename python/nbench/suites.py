@@ -7,7 +7,9 @@
 
 """Suites: where cases come from, how one runs, and how its output reads."""
 
+import inspect
 import itertools
+import os
 import re
 import shutil
 import subprocess
@@ -18,6 +20,7 @@ from typing import Any
 from . import parsers
 from .collectors import PerfStat, time
 from .counters import DEFAULT, InProcess, definitions
+from .errors import NbenchError
 from .metrics import Metrics
 from .variants import Missing, expand
 
@@ -26,9 +29,16 @@ INHERIT: Any = object()
 
 
 class Case:
-    def __init__(self, name, threads=1, template=None, params=None):
+    """A case of a suite: file and line where its program or config gives
+    where it is registered (--list, a Python suite's function), else
+    None."""
+
+    def __init__(
+        self, name, threads=1, template=None, params=None, file=None, line=None
+    ):
         self.name, self.threads = name, threads
         self.template, self.params = template, dict(params or {})
+        self.file, self.line = file, line
 
 
 def threads_of(name):
@@ -83,6 +93,21 @@ def fraction(spec):
 def names(listing):
     """Case names, one per line: Google Benchmark's may hold spaces."""
     return [line.strip() for line in listing.splitlines() if line.strip()]
+
+
+def absolute(program):
+    """A program's absolute path: as found on PATH when it names no
+    directory, else of the working directory, which runs it."""
+    return os.path.abspath(shutil.which(program) or program)
+
+
+def defined_at(function):
+    """(file, line) of a Python function's definition; (None, None) of a
+    callable that is not one."""
+    code = getattr(inspect.unwrap(function), "__code__", None)
+    if code is None:
+        return None, None
+    return os.path.abspath(code.co_filename), code.co_firstlineno
 
 
 def default_group(name):
@@ -462,6 +487,11 @@ class Suite:
     def list_cases(self, run, variant):
         raise NotImplementedError
 
+    def program_of(self, run, variant):
+        """The absolute path of the program a variant's cases run, where the
+        suite has one; else None."""
+        return None
+
     def iterations_of(self, case, variant, run, limits):
         """The iterations a run of a case runs: fixed ones (iterations), else
         those the run took from the run it is compared with
@@ -491,8 +521,9 @@ class Suite:
 
 
 class Native(Suite):
-    """A program built with nbench/bench.hpp: --list names its cases,
-    --run CASE runs one and prints the nbench protocol.
+    """A program built with nbench/bench.hpp: --list names its cases and
+    where each is registered, --run CASE runs one and prints the nbench
+    protocol.
 
     binary   the program: a path with {name} substitutions, or
              binary(variant) -> path, called once for each variant before
@@ -526,6 +557,9 @@ class Native(Suite):
         )
 
     def list_cases(self, run, variant):
+        """The cases of --list, each where it is registered. A program that
+        lists in another version of the protocol, or none, stops the run:
+        none of its cases would run."""
         binary = self.program(run, variant)
         listed = subprocess.run(
             [binary, "--list"],
@@ -537,7 +571,16 @@ class Native(Suite):
             raise RuntimeError(
                 f"{binary} --list: " + parsers.failure(listed.stderr, listed.returncode)
             )
-        return [Case(n, threads_of(n)) for n in names(listed.stdout)]
+        try:
+            found = parsers.listing(listed.stdout)
+        except ValueError as error:
+            raise NbenchError(
+                f"suite {self.name} under {variant.name}: {binary} --list: {error}"
+            ) from error
+        return [Case(n, threads_of(n), file=f, line=at) for n, f, at in found]
+
+    def program_of(self, run, variant):
+        return absolute(self.program(run, variant))
 
     def foreign(self, variant, run):
         program = self.program(run, variant)
@@ -613,6 +656,9 @@ class GoogleBenchmark(Suite):
                 + parsers.failure(listed.stderr, listed.returncode)
             )
         return [Case(n, threads_of(n)) for n in names(listed.stdout)]
+
+    def program_of(self, run, variant):
+        return absolute(run.expand(self.binary, variant))
 
     def argv(self, case, variant, run, part=0, repetitions=1):
         limits = self.limits_of(case, run.settings)
@@ -765,10 +811,14 @@ class Python(Suite):
         self.cases_of, self.measure, self.jobs = cases, measure, jobs
 
     def list_cases(self, run, variant):
+        """Its cases, each where measure is defined."""
         names = self.cases_of(variant) if callable(self.cases_of) else self.cases_of
+        file, line = defined_at(self.measure)
         if isinstance(names, dict):
-            return [Case(str(n), params=p) for n, p in names.items()]
-        return [Case(str(n)) for n in names]
+            return [
+                Case(str(n), params=p, file=file, line=line) for n, p in names.items()
+            ]
+        return [Case(str(n), file=file, line=line) for n in names]
 
 
 def flatten(value, path=()):

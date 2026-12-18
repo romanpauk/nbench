@@ -24,6 +24,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from . import baselines as compared
 from . import derive as derived
 from . import document as results
 from .collectors import Time
@@ -98,9 +99,22 @@ def scheduled_runs(plans, settings):
     )
 
 
+def keys_of(plans):
+    """Each case of plans under each variant that has it: (suite, case,
+    variant), what a baseline is chosen for (baselines.Key)."""
+    return [
+        (p.suite.name, case.name, v.name)
+        for p in plans
+        for case in p.cases
+        for v in p.variants
+        if p.has(case.name, v)
+    ]
+
+
 class Plan:
     """One suite's part of a run: its cases, the variants it runs under, and
-    which variant has which case."""
+    which variant has which case ({variant: {name: Case}}, as it listed
+    it)."""
 
     def __init__(self, suite, cases, variants, listed):
         self.suite, self.cases, self.variants = suite, cases, variants
@@ -108,6 +122,11 @@ class Plan:
 
     def has(self, case, variant):
         return case in self.listed.get(variant.name, ())
+
+    def case_of(self, case, variant):
+        """The case as a variant listed it (where it is registered there);
+        None when it has none of that name."""
+        return self.listed.get(variant.name, {}).get(case)
 
 
 class Run:
@@ -121,6 +140,7 @@ class Run:
         *,
         specs=(),
         filter=None,
+        names=None,
         suites=None,
         serial=False,
         cpus=None,
@@ -139,7 +159,17 @@ class Run:
         # systemd-run takes --expand-environment
         self.memory_limit: str | None = None
         self.expand_environment = True
+        # the cases asked for by name, each a case's name or suite/name
+        # matched exactly; recorded as the filter of them all, which the
+        # selection holds as it holds a filter given
+        self.names = None if names is None else frozenset(names)
+        if self.names is not None:
+            if filter:
+                raise NbenchError("cases by name, or by a filter: not both")
+            filter = "^(" + "|".join(re.escape(n) for n in sorted(self.names)) + ")$"
         self.filter = re.compile(filter) if filter else None
+        # the plans of the run, once it planned
+        self.plans: list[Plan] = []
         self.suite_filter = re.compile(suites) if suites else None
         self.host = Host(cpus)
         self.cache = self.root / config.cache
@@ -165,17 +195,19 @@ class Run:
         # the variants asked for, before any is skipped (its selection)
         self.asked = [v.name for v in self.variants]
         self.reference_name = reference
-        # (directory, document) of the run it is compared with (--baseline),
-        # which its calibrated cases take their iterations from; else the
-        # run compared with by default, of the reports (keep_iterations)
-        self.baseline: tuple[Path | None, dict[str, Any]] | None = None
+        # what it is compared with (--baseline): of its planned cases, the
+        # baselines that `choose` gives (baselines.choose), whose iterations
+        # its calibrated cases run; without one, those of the run compared
+        # with by default, of the reports (keep_iterations)
+        self.choose: Any = None
+        self.baselines: compared.Baselines | None = None
         self.keep_iterations = keep_iterations
         # {(suite, case, variant): the iterations it runs, of that run}
         self.sized: dict[tuple[str, str, str], int] = {}
         # the cases that run had and that calibrate anew, with why
         self.calibrated: list[dict[str, str]] = []
-        # where the iterations came from: that run's id ("" for none)
-        self.sized_from = ""
+        # where the iterations came from: the ids of those runs
+        self.sized_from: list[str] = []
         # what the meta records of it (execute)
         self.sizing: dict[str, Any] | None = None
         self.runs, self.rows, self.parents = {}, [], {}
@@ -403,6 +435,8 @@ class Run:
     def selected(self, suite, name):
         if self.quick and not suite.in_quick(name):
             return False
+        if self.names is not None:
+            return name in self.names or f"{suite.name}/{name}" in self.names
         return (
             self.filter is None
             or self.filter.search(name) is not None
@@ -410,7 +444,11 @@ class Run:
         )
 
     def plan(self):
+        """Each suite's plan: the cases its variants list that the run
+        selects. A name asked for that no case listed has, nor any skipped,
+        is an error."""
         plans = []
+        known: set[str] = set()
         for suite in self.config.suites:
             if self.suite_filter and not self.suite_filter.search(suite.name):
                 continue
@@ -443,13 +481,23 @@ class Run:
                     continue
                 if suite.include:
                     found = [c for c in found if suite.include.search(c.name)]
-                listed[variant.name] = {c.name for c in found}
+                listed[variant.name] = {c.name: c for c in found}
                 for case in found:
                     cases.setdefault(case.name, case)
+            known |= {n for c in cases for n in (c, f"{suite.name}/{c}")}
             chosen = [c for c in cases.values() if self.selected(suite, c.name)]
             variants = [v for v in variants if v.name in listed]
             if chosen and variants:
                 plans.append(Plan(suite, chosen, variants, listed))
+        if self.names is not None:
+            known |= {
+                n
+                for s in self.skipped
+                for n in (s["case"], f"{s['suite']}/{s['case']}")
+            }
+            unknown = sorted(self.names - known)
+            if unknown:
+                raise NbenchError(f"no such case: {', '.join(unknown)}")
         return plans
 
     def budgeted(self, plans):
@@ -533,15 +581,15 @@ class Run:
     # ---- iterations ----
 
     def compared_with(self, plans):
-        """(directory, document) of the run this one is compared with,
-        whose iterations its calibrated cases run: the baseline, else the
-        run `nbench query changes` compares it with, of the reports (the
-        latest of the machine that covers its selection, model.previous_of);
-        None with --calibrate, or when there is none."""
+        """The baselines whose iterations its calibrated cases run: its own
+        (--baseline), else of the run `nbench query changes` compares it
+        with, of the reports (the latest of the machine that covers its
+        selection, model.previous_of); None with --calibrate, or when there
+        is none."""
         if self.settings.calibrate or not self.keep_iterations:
             return None
-        if self.baseline is not None:
-            return self.baseline
+        if self.baselines is not None:
+            return self.baselines
         reports = self.root / self.config.reports
         if not reports.is_dir():
             return None
@@ -572,44 +620,45 @@ class Run:
         directory = (
             path.parent if path is not None and path.name == "results.json" else None
         )
-        return directory, documents[q.index]
+        document = documents[q.index]
+        if document is None:
+            return None
+        return compared.one(directory, document, keys_of(plans))
 
     def size(self, plans, given):
         """The iterations of each calibrated case under each variant: those it
-        ran in the run it is compared with (compared_with), so that its
-        counts per operation, which hold what it does once over its
-        iterations, compare. A case calibrates anew where that run has none
-        of it (a case new since, or one that failed there), where its
-        suite's limits changed since (given.sizing), or where that run's
-        took less than a tenth of its minimum time now or more than its wall
-        time (its code, or the host, sped up or slowed down that much); a
-        case of fixed iterations runs those."""
+        ran in its baseline (compared_with), so that its counts per
+        operation, which hold what it does once over its iterations,
+        compare. A case calibrates anew where its baseline has none of it (a
+        case new since, or one that failed there), where its suite's limits
+        changed since (given.sizing), or where its baseline's took less than
+        a tenth of its minimum time now or more than its wall time (its
+        code, or the host, sped up or slowed down that much); a case of
+        fixed iterations runs those."""
         source = self.compared_with(plans)
         if source is None:
             return
-        _, document = source
-        self.sized_from = document["meta"].get("id", "")
-        then = (document["meta"].get("sizing") or {}).get("limits")
-        suites = {s["name"]: s for s in document["suites"]}
+        self.sized_from = source.ids()
         for plan in plans:
             suite = plan.suite
-            other = suites.get(suite.name)
-            if not suite.calibrates or other is None:
+            if not suite.calibrates:
                 continue
-            changed = then is not None and then.get(suite.name) not in (
-                None,
-                given.sizing(suite),
-            )
             for case in plan.cases:
                 limits = suite.limits_of(case, self.settings)
                 if limits["iterations"]:
                     continue
                 for variant in plan.variants:
-                    result = other["cases"].get(case.name, {}).get(variant.name)
-                    if not plan.has(case.name, variant) or not result:
+                    found = source.of((suite.name, case.name, variant.name))
+                    if not plan.has(case.name, variant) or found is None:
                         continue
-                    if "error" in result:  # it failed there: compared as failed
-                        continue
+                    document, name = found
+                    other = {s["name"]: s for s in document["suites"]}[suite.name]
+                    result = other["cases"].get(case.name, {}).get(name)
+                    then = (document["meta"].get("sizing") or {}).get("limits")
+                    changed = then is not None and then.get(suite.name) not in (
+                        None,
+                        given.sizing(suite),
+                    )
                     why = None
                     count = result.get("iterations")
                     if changed:
@@ -782,8 +831,11 @@ class Run:
         plans = self.plan()
         if not plans:
             raise NbenchError("nothing to run")
+        self.plans = plans
         given = self.settings
         self.settings = self.budgeted(plans)
+        if self.choose is not None:
+            self.baselines = self.choose(plans)
         self.size(plans, given)
         self.sizing = {
             "from": self.sized_from,
@@ -793,8 +845,10 @@ class Run:
             },
         }
         if self.sized_from:
+            runs = "run" if len(self.sized_from) == 1 else "runs"
             self.say(
-                f"{len(self.sized)} cases run the iterations of run {self.sized_from}"
+                f"{len(self.sized)} cases run the iterations of {runs} "
+                f"{', '.join(self.sized_from)}"
                 + (
                     f", {len(self.calibrated)} calibrate anew"
                     if self.calibrated

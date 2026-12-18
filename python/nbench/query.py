@@ -319,25 +319,77 @@ class Query:
             raise QueryError(
                 "the runs share no variant name; pair them (mapping OLD=NEW)"
             )
+        answer = self.changes_by(
+            after,
+            analysis.whole(h, before, after, mapping),
+            before,
+            suite,
+            verdict,
+            metrics,
+            limit,
+            offset,
+            threshold,
+        )
+        # one run's: by name, and its unpaired variants told of by none
+        answer["uncompared"] = [
+            self.uncompared(x)
+            for x in analysis.uncompared(
+                h, after, before, [suite] if suite else None, mapping
+            )
+        ]
+        b = h.runs[before]
+        answer["against"] = b.id
+        answer["runs"] = self.table(after, before)
+        answer["counts_kept"] = h.runs[after].sizing is not None or b.sizing is not None
+        answer["skipped"] = skipped
+        answer["view"] = self.view(run=h.runs[after].id, vs=b.id)
+        return answer
+
+    def changes_by(
+        self,
+        after: int,
+        pairing: analysis.Pairing,
+        gone: int | None = None,
+        suite: str | None = None,
+        verdict: str | None = None,
+        metrics: str | Iterable[str] | None = None,
+        limit: int = LIMIT,
+        offset: int = 0,
+        threshold: float | None = None,
+    ) -> dict[str, Any]:
+        """changes, of each case of run `after` against the entries that
+        `pairing` gives it (analysis.changes_by): of one run, or of each
+        case's own baseline (nbench run --baseline). `against` names the
+        runs compared with, oldest first; `gone` is the run of which a case
+        this one lacks is gone (analysis.uncompared_by)."""
+        h = self.h
         if suite:
             self.suite(suite)
-        found = analysis.changes(
-            h, after, before, [suite] if suite else None, mapping, threshold
+        suites = [suite] if suite else None
+        found = analysis.changes_by(h, after, pairing, suites, threshold)
+        befores = sorted(
+            {
+                h.entries[b].run
+                for s in h.suites
+                for c in range(len(s.cases))
+                for b, a in pairing(s, c)
+                if s.holds(c, a) and s.has(b)
+            }
         )
         if metrics:
-            found = [
-                x for x in found if x.key in self.metric_keys(metrics, after, before)
-            ]
+            keys = self.metric_keys(metrics, after, *befores)
+            found = [x for x in found if x.key in keys]
         summary = {
             v: sum(1 for x in found if x.verdict == v)
             for v in ("worse", "better", "changed")
         }
         if verdict:
             found = [x for x in found if x.verdict == verdict]
-        a, b = h.runs[after], h.runs[before]
+        a = h.runs[after]
         items = []
         for x in found[offset : offset + limit]:
             d = x.suite.metric(x.key) if x.key != "error" else {}
+            vs = h.runs[h.entries[x.before].run].id
             item = {
                 "suite": x.suite.name,
                 "case": x.suite.cases[x.case],
@@ -351,10 +403,11 @@ class Query:
                 "change": rounded(x.change),
                 "noise": rounded(x.noise),
                 "verdict": x.verdict,
+                "against": vs,
                 "view": self.view(
                     tab="cases",
                     run=a.id,
-                    vs=b.id,
+                    vs=vs,
                     suite=x.suite.name,
                     case=x.suite.cases[x.case],
                     metric=x.key if d else None,
@@ -364,25 +417,25 @@ class Query:
             if h.label(x.before) != h.label(x.entry):
                 item["was_variant"] = h.label(x.before)
             items.append(item)
+        ids = [h.runs[b].id for b in befores]
         return {
             "run": a.id,
-            "against": b.id,
-            "runs": self.table(after, before),
+            "against": ids[0] if len(ids) == 1 else ids,
+            "runs": self.table(after, *befores),
             "summary": summary,
             "total": len(found),
             "offset": offset,
             "items": items,
             "uncompared": [
                 self.uncompared(x)
-                for x in analysis.uncompared(
-                    h, after, before, [suite] if suite else None, mapping
-                )
+                for x in analysis.uncompared_by(h, after, pairing, gone, suites)
             ],
             # whether either run kept iterations between runs, so that a case
             # of other iterations is told (resized) and not compared
-            "counts_kept": a.sizing is not None or b.sizing is not None,
-            "skipped": skipped,
-            "view": self.view(run=a.id, vs=b.id),
+            "counts_kept": a.sizing is not None
+            or any(h.runs[b].sizing is not None for b in befores),
+            "skipped": [],
+            "view": self.view(run=a.id, vs=ids[0] if len(ids) == 1 else None),
         }
 
     def uncompared(self, x: analysis.Uncompared) -> dict[str, Any]:

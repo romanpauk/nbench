@@ -9,7 +9,7 @@
 
     nbench run [-v NAME=VALUE ...]      every suite; a report directory
     nbench ab -v a=... -v b=... -c CASES   interleaved, pinned, one at a time
-    nbench list                         the cases each suite would run
+    nbench list [--json]                the cases each suite would run
     nbench report DIR                   report.md and report.html again
     nbench diff BASE NEW                what changed between two runs
     nbench explore                      explorer.html: every run on one page
@@ -37,15 +37,16 @@ import re
 import sys
 from pathlib import Path
 
-from . import history, present, report, store
+from . import baselines, history, present, report, store
+from .baselines import Baselines
 from .config import load
 from .errors import NbenchError
 from .meta import relation
 from .model import Run as Recorded
-from .model import covers, failed_after
+from .model import covers
 from .query import Query, QueryError, of_documents
 from .report import explorer
-from .runner import Run
+from .runner import Run, keys_of
 from .scale import scale
 from .settings import LIMITS, Settings
 from .store import Store
@@ -147,6 +148,24 @@ def common(parser, variants=True):
         )
 
 
+def by_name(parser):
+    """The options of cases asked for by name, of nbench run and list."""
+    parser.add_argument(
+        "--case",
+        dest="names",
+        action="append",
+        metavar="NAME",
+        help="the case of this name, or suite/name, exactly; repeatable; an "
+        "unknown name is an error (not with -f)",
+    )
+    parser.add_argument(
+        "--case-stdin",
+        dest="names_stdin",
+        action="store_true",
+        help="the cases named on standard input, one a line, as --case",
+    )
+
+
 def tags(items):
     found = {}
     for item in items or []:
@@ -155,6 +174,24 @@ def tags(items):
             raise NbenchError(f"--tag KEY=VALUE, not {item!r}")
         found[key] = value
     return found
+
+
+def names_of(args):
+    """The cases asked for by name: those of --case, then those of standard
+    input with --case-stdin, one a line (a \\r before its end left out,
+    empty lines too); None when none is asked for by name."""
+    given, stdin = getattr(args, "names", None), getattr(args, "names_stdin", False)
+    if given is None and not stdin:
+        return None
+    if getattr(args, "filter", None):
+        raise NbenchError("-f, or --case and --case-stdin: not both")
+    names = list(given or [])
+    if stdin:
+        names += [n.removesuffix("\r") for n in sys.stdin.read().split("\n")]
+    names = [n for n in names if n]
+    if not names:
+        raise NbenchError("--case-stdin: no case named on standard input")
+    return names
 
 
 def run_of(args, config, repetitions=None, **fixed):
@@ -172,6 +209,7 @@ def run_of(args, config, repetitions=None, **fixed):
     options = {
         "specs": variant_specs(args.variant),
         "filter": given.get("filter"),
+        "names": names_of(args),
         "suites": args.suite,
         "serial": given.get("serial", False),
         "cpus": args.cpus,
@@ -198,55 +236,9 @@ def fail_metrics(args, config=None):
     return list(getattr(config, "fail_metrics", None) or [])
 
 
-def baseline_of(path, name, document):
-    """(directory, document) of the run a new run is compared with: the run
-    of a run directory or file; of a reports directory, history or archive,
-    the run named (as queries name runs: branch:main, a commit...), else
-    the latest of the new run's machine whose selection covers the new
-    run's (model.covers: a run of every suite and case it asks for), else
-    the latest of its machine, else the latest; a failed gate's run only
-    when named (baseline_choice). `document` is the new run's, or as much
-    of it as its meta."""
-    where, before, _ = baseline_choice(path, name, document)
-    return where, before
-
-
-def baseline_choice(path, name, document):
-    """baseline_of, and the ids of the runs of failed gates of the machine
-    that the choice left out (a run named, or a run's directory, is taken
-    as it is: that is how a failed gate's run is accepted)."""
-    path = Path(path)
-    if (path / "results.json").exists() or (
-        path.is_file() and not store.is_archive(path)
-    ):
-        before = store.load(path)
-        if before is None:
-            raise QueryError(f"{path} holds no results nbench reads")
-        return path, before, []
-    ours = document["meta"].get("id")
-    runs = [
-        (d, doc) for d, doc in history.runs_of(path) if doc["meta"].get("id") != ours
-    ]
-    q = of_documents(runs)
-    if name:
-        return (*runs[q.run(name)], [])
-    mine = Recorded(len(runs), None, {"meta": document["meta"]})
-    accepted = [r for r in q.h.runs if not r.failed_gate]
-    machine = [r for r in accepted if r.machine == mine.machine]
-    found = next((r for r in reversed(machine) if covers(r, mine)), None) or (
-        machine[-1] if machine else None
-    )
-    if found is None:
-        found = accepted[-1] if accepted else q.h.runs[q.run("latest")]
-    skipped = [r.id for r in failed_after(q.h.runs, found, mine)]
-    return (*runs[found.index], skipped)
-
-
-def baseline_line(before, after, root, skipped=()):
-    """Which run a run was compared with: its id, quick or full, its
-    commit and how that commit stands to the run's (meta.relation), and
-    whether it was asked for all that the run was (model.covers); then the
-    runs of failed gates left out, each on a line of its own."""
+def baseline_line(before, after, root):
+    """A run compared with: its id, quick or full, its commit and how that
+    commit stands to the run's (meta.relation)."""
     meta, mine = before["meta"], after["meta"]
     kind = "quick" if meta.get("quick") else "full"
     commit = meta.get("commit", "")
@@ -257,38 +249,82 @@ def baseline_line(before, after, root, skipped=()):
         if commit
         else "of no known commit"
     )
-    said = covers(Recorded(0, None, before), Recorded(1, None, after))
-    scope = (
-        ""
-        if said
-        else ", asked for less than this run (its suites, cases or variants)"
-        if said is False
-        else ", recorded before runs kept what they were asked for"
-    )
-    return "\n".join(
-        [f"the baseline: run {meta.get('id', '')}, a {kind} run {where}{scope}"]
-        + [f"skipped {ident}: its gate failed" for ident in skipped]
-    )
+    return f"run {meta.get('id', '')}, a {kind} run {where}"
 
 
-def compared(q, threshold, failing, judge, mapping=None, calibrated=(), limit=60):
-    """What changed from run 0 to run 1 of q, as lines: the changes of the
-    judged metrics first, every one, each with the noise it moved past;
-    the cases and suites not compared (new, gone, of other iterations);
-    then the `limit` largest changes of every metric (all of them when
-    every metric is judged). Returns (lines, how many judged worse, how
-    many gone)."""
-    answer = q.changes(1, 0, limit=limit, threshold=threshold, mapping=mapping)
+def baselines_lines(chosen, after, root):
+    """What a run was compared with (baselines.Baselines): the run given,
+    and whether it was asked for all that the run was (model.covers); or
+    of each case its own: the one run, the runs and how many cases each,
+    or that no earlier run holds any; then the runs of failed gates passed
+    over, each on a line of its own."""
+    ids = chosen.ids()
+    cases: dict[str, set[tuple[str, str]]] = {}
+    for (suite, case, _), (ident, _) in chosen.chosen.items():
+        cases.setdefault(ident, set()).add((suite, case))
+    if chosen.named:
+        before = chosen.runs[0][1]
+        said = covers(Recorded(0, None, before), Recorded(1, None, after))
+        scope = (
+            ""
+            if said
+            else ", asked for less than this run (its suites, cases or variants)"
+            if said is False
+            else ", recorded before runs kept what they were asked for"
+        )
+        lines = [f"the baseline: {baseline_line(before, after, root)}{scope}"]
+    elif not ids:
+        lines = ["the baselines: none, no earlier run holds a case of this run"]
+    elif len(ids) == 1:
+        lines = [f"the baseline: {baseline_line(chosen.document(ids[0]), after, root)}"]
+    else:
+        lines = [
+            f"the baselines: of each case the latest run that holds it, "
+            f"{len(ids)} runs:"
+        ] + [
+            f"  {baseline_line(chosen.document(i), after, root)}: "
+            f"{len(cases[i])} {'case' if len(cases[i]) == 1 else 'cases'}"
+            for i in ids
+        ]
+    return lines + [f"skipped {ident}: its gate failed" for ident in chosen.skipped]
+
+
+def pairing_of(h, after, chosen, parents):
+    """Of each case of run `after` in h, the entry of its baseline under
+    each of its variants (analysis.Pairing); a sub-case (parents: {suite:
+    {sub-case: case}}) is compared in its case's."""
+    runs = {r.id: r.index for r in h.runs}
+
+    def pairing(s, c):
+        name = s.cases[c]
+        case = parents.get(s.name, {}).get(name, name)
+        found = []
+        for a in h.by_run[after]:
+            got = chosen.chosen.get((s.name, case, h.label(a)))
+            b = None if got is None else h.entry_in(runs[got[0]], got[1])
+            if b is not None:
+                found.append((b, a))
+        return found
+
+    return pairing
+
+
+def compared(ask, threshold, failing, judge, calibrated=(), limit=60):
+    """What changed, as lines (ask: Query.changes of two runs, or
+    Query.changes_by of a run and its baselines, given limit, threshold
+    and metrics): the changes of the judged metrics first, every one, each
+    with the noise it moved past; the cases and suites not compared (new,
+    gone, of other iterations); then the `limit` largest changes of every
+    metric (all of them when every metric is judged). Returns (lines, how
+    many judged worse, how many gone)."""
+    answer = ask(limit=limit, threshold=threshold)
     lines = []
     worse = answer["summary"]["worse"]
     if failing or judge:
-        judged = q.changes(
-            1,
-            0,
+        judged = ask(
             metrics=failing or None,
             limit=answer["total"] + 1,
             threshold=threshold,
-            mapping=mapping,
         )
         worse = judged["summary"]["worse"]
         lines += present.judged(judged, failing)
@@ -334,53 +370,74 @@ def command_run(args):
 
 def measure_run(args):
     config = load(args.config)
-    baseline = None
+    given = None
     if args.baseline == "latest":
-        baseline = latest_of(config)
-        if baseline is None:
+        given = latest_of(config)
+        if given is None:
             print("nbench: no latest report to compare with yet", file=sys.stderr)
     elif args.baseline == "previous":
-        # the run query changes compares with: of the reports, by default
-        baseline = Path(config.root) / config.reports
-        if not baseline.is_dir():
-            raise NbenchError(f"no earlier run in {baseline} to compare with")
+        # of the reports, each case's latest run that holds it
+        given = Path(config.root) / config.reports
     elif args.baseline:
-        baseline = Path(args.baseline)
-        if not baseline.exists():
-            raise NbenchError(f"no baseline {baseline}")
+        given = Path(args.baseline)
+        if not given.exists():
+            raise NbenchError(f"no baseline {given}")
     run = run_of(args, config)
-    skipped = []
-    if baseline is not None:
-        # found before the run: its cases run the baseline's iterations
-        where, before, skipped = baseline_choice(
-            baseline, args.baseline_run, {"meta": run.own_meta()}
-        )
-        run.baseline = (where, before)
+    if args.baseline and given is None:
+        # no latest run yet: each case is compared with nothing, and says so
+        run.choose = lambda _plans: Baselines([], {}, False)
+    if given is not None:
+        where = given
+
+        # chosen once the run planned its cases, before they run: they run
+        # their baselines' iterations
+        def choose(plans):
+            if not where.exists():
+                return Baselines([], {}, False)
+            return baselines.choose(
+                where, args.baseline_run, run.own_meta(), keys_of(plans)
+            )
+
+        run.choose = choose
     document = run.execute()
     document = run.write(document)
     failed = has_errors(document)
     worse = gone = 0
     lines = []
-    if run.baseline is not None:
-        where, before = run.baseline
-        q = of_documents([(where, before), (run.out, document)])
-        failing = fail_metrics(args, config)
-        meta = before["meta"]
-        summary = present.summary(q.changes(1, 0, limit=0, threshold=run.threshold))
-        lines.append(
-            f"against {baseline} ({meta.get('date', '')} "
-            f"{meta.get('commit', '')} {meta.get('branch', '')} "
-            f"{meta.get('machine', '')}): {summary}"
+    ask = None
+    chosen = run.baselines
+    if chosen is not None:
+        found = [*chosen.runs, (run.out, document)]
+        q = of_documents(found)
+        after = len(found) - 1
+        whole = next(
+            (r.index for r in q.h.runs if chosen.gone and r.id == chosen.gone), None
         )
-        lines.append(baseline_line(before, document, config.root, skipped))
-        found, worse, gone = compared(
-            q,
+        pairing = pairing_of(q.h, after, chosen, run.parents)
+
+        def ask(**asked):
+            return q.changes_by(after, pairing, whole, **asked)
+
+        failing = fail_metrics(args, config)
+        summary = present.summary(ask(limit=0, threshold=run.threshold))
+        ids = chosen.ids()
+        meta = chosen.document(ids[0])["meta"] if len(ids) == 1 else None
+        about = (
+            f" ({meta.get('date', '')} {meta.get('commit', '')} "
+            f"{meta.get('branch', '')} {meta.get('machine', '')})"
+            if meta
+            else ""
+        )
+        lines.append(f"against {given}{about}: {summary}")
+        lines += baselines_lines(chosen, document, config.root)
+        found_lines, worse, gone = compared(
+            ask,
             run.threshold,
             failing,
             args.fail_on == "regression",
             calibrated=document.get("calibrated", ()),
         )
-        lines += found
+        lines += found_lines
         if failing:
             lines.append(
                 f"{worse} worse of "
@@ -400,28 +457,168 @@ def measure_run(args):
         document["meta"]["gate"] = {
             "fail_on": args.fail_on,
             "failed": bool(status),
-            "against": (run.baseline[1]["meta"].get("id", "") if run.baseline else ""),
+            "against": chosen.ids() if chosen is not None else [],
         }
         document = store.save(run.out / "results.json", document)
     paths = report.write(run.out, document)
+    # with --json, standard output holds the lines of each case alone
+    text = sys.stderr if getattr(args, "json", False) else sys.stdout
     for path in paths:
-        print(path)
+        print(path, file=text)
     if run.in_reports():
-        print(explorer.write_directory(run.out.parent, config.name))
+        print(explorer.write_directory(run.out.parent, config.name), file=text)
     if lines:
-        print("\n".join(lines))
+        print("\n".join(lines), file=text)
     if status:
         print(
             f"nbench: the gate failed: run {document['meta'].get('id', '')} is "
-            "not a baseline unless named (--baseline-run, or its directory)"
+            "not a baseline unless named (--baseline-run, or its directory)",
+            file=text,
         )
-    if not (args.filter or args.quick or args.suite or args.out or status):
+    if getattr(args, "json", False):
+        judged = []
+        if ask is not None and args.fail_on == "regression":
+            judged = judged_worse(ask, run.threshold, fail_metrics(args, config))
+        found = list(outcomes(run, document, judged))
+        ends = [x for x in found if "end" in x]
+        for line in [*found, summary_line(run, document, ends, status, gone)]:
+            print(json.dumps(line, ensure_ascii=False, separators=(",", ":")))
+    named = args.filter or args.names or args.names_stdin
+    if not (named or args.quick or args.suite or args.out or status):
         link = Path(config.root) / config.reports / "latest"
         if link.is_symlink() or not link.exists():
             if link.is_symlink():
                 link.unlink()
             link.symlink_to(os.path.relpath(run.out, link.parent))
     return Measured(status, run)
+
+
+def judged_worse(ask, threshold, failing):
+    """The changes that fail a gate of regressions (ask, as compared asks):
+    of the judged metrics (failing; none: every one), worse past their
+    noise."""
+    total = ask(limit=0, threshold=threshold)["total"]
+    found = ask(
+        verdict="worse",
+        metrics=failing or None,
+        limit=total + 1,
+        threshold=threshold,
+    )
+    # a case that newly failed is the run's error, not a change
+    return [x for x in found["items"] if x["metric"] != "error"]
+
+
+def shown(value):
+    """A value as a line says it: a whole float as an integer."""
+    return str(int(value) if isinstance(value, float) and value.is_integer() else value)
+
+
+def place_of(plan, case, variant):
+    """Where a case is registered, as the variant of that name listed it:
+    {"file": FILE, "line": N}, or {} when it gave none."""
+    found = next((v for v in plan.variants if v.name == variant), None)
+    own = plan.case_of(case, found) if found is not None else None
+    if own is None or own.file is None:
+        return {}
+    return {"file": own.file, "line": own.line}
+
+
+def outcomes(run, document, judged):
+    """The lines of nbench run --json of each case the run planned, in
+    order: a line of each failure of it (an error of a variant, variants
+    that disagree, and of judged, the changes that fail a gate of
+    regressions, each of a judged metric), at the case's place under that
+    variant; then its end, passed or failed. A case's sub-cases are its
+    own."""
+    suites = {s["name"]: s for s in document["suites"]}
+    for plan in run.plans:
+        suite = plan.suite
+        table = suites.get(suite.name, {}).get("cases", {})
+        subs: dict[str, list[str]] = {}
+        for sub, parent in run.parents.get(suite.name, {}).items():
+            subs.setdefault(parent, []).append(sub)
+        for case in plan.cases:
+            name = f"{suite.name}/{case.name}"
+            names = [case.name, *subs.get(case.name, ())]
+            failures = []
+            for each in names:
+                for variant, result in table.get(each, {}).items():
+                    if "error" in result:
+                        failures.append(
+                            {
+                                "failure": name,
+                                "variant": variant,
+                                "text": f"{suite.name}/{each} [{variant}] "
+                                f"error: {result['error']}",
+                                **place_of(plan, case.name, variant),
+                            }
+                        )
+            for d in document["disagreements"]:
+                if d["suite"] == suite.name and d["case"] in names:
+                    seen = "; ".join(
+                        f"{v}: {', '.join(map(shown, xs))}"
+                        for v, xs in d["values"].items()
+                    )
+                    failures.append(
+                        {
+                            "failure": name,
+                            "text": f"{suite.name}/{d['case']} {d['key']}: "
+                            f"the variants disagree ({seen})",
+                            **place_of(plan, case.name, run.reference),
+                        }
+                    )
+            for x in judged:
+                if x["suite"] == suite.name and x["case"] in names:
+                    # the line of the change, without its verdict
+                    text = present.change_line(x, noise=True).split(None, 1)[1]
+                    failures.append(
+                        {
+                            "failure": name,
+                            "variant": x["variant"],
+                            "text": text,
+                            **{
+                                k: x[k]
+                                for k in ("metric", "was", "now", "change", "noise")
+                            },
+                            **place_of(plan, case.name, x["variant"]),
+                        }
+                    )
+            yield from failures
+            end = {
+                "end": name,
+                "suite": suite.name,
+                "case": case.name,
+                "outcome": "failed" if failures else "passed",
+            }
+            if run.baselines is not None:
+                # the runs its variants were compared with; none: compared
+                # with nothing, as a case new since
+                against = {
+                    run.baselines.chosen[k][0]
+                    for k in [(suite.name, case.name, v.name) for v in plan.variants]
+                    if k in run.baselines.chosen
+                }
+                ids = [i for i in run.baselines.ids() if i in against]
+                end |= {"compared": bool(ids), "against": ids}
+            yield end
+
+
+def summary_line(run, document, ends, status, gone):
+    """The last line of nbench run --json: the run and its directory, the
+    run it was compared with, how many cases passed and failed (ends: the
+    end lines), how many of the baseline are gone, the exit status."""
+    line = {"run": document["meta"].get("id", ""), "out": str(run.out.resolve())}
+    if run.baselines is not None:
+        line["against"] = run.baselines.ids()
+    failed = sum(1 for x in ends if x["outcome"] == "failed")
+    return {
+        **line,
+        "cases": len(ends),
+        "passed": len(ends) - failed,
+        "failed": failed,
+        "gone": gone,
+        "status": status,
+    }
 
 
 def command_ab(args):
@@ -486,11 +683,45 @@ def measure_ab(args):
 MEASURES = {"run": measure_run, "ab": measure_ab}
 
 
+def listing(run, plans):
+    """The lines of nbench list --json: one of each case under each variant
+    that lists it, in the order of the text: its suite, its name, the name
+    --case takes, the variant, the program it runs and where it is
+    registered, where the suite gives them; then one of each case, suite or
+    variant skipped, and why."""
+    for plan in plans:
+        suite = plan.suite
+        for case in plan.cases:
+            for variant in plan.variants:
+                own = plan.case_of(case.name, variant)
+                if own is None:
+                    continue
+                line = {
+                    "suite": suite.name,
+                    "case": case.name,
+                    "name": f"{suite.name}/{case.name}",
+                    "variant": variant.name,
+                }
+                program = suite.program_of(run, variant)
+                if program:
+                    line["program"] = program
+                if own.file is not None:
+                    line["file"], line["line"] = own.file, own.line
+                yield line
+    for skipped in run.skipped:
+        yield {"skipped": skipped}
+
+
 def command_list(args):
     config = load(args.config)
     run = run_of(args, config, out=Path(config.root) / config.cache / "list")
     run.prepare()
-    for plan in run.plan():
+    plans = run.plan()
+    if args.json:
+        for line in listing(run, plans):
+            print(json.dumps(line, ensure_ascii=False, separators=(",", ":")))
+        return 0
+    for plan in plans:
         suite = plan.suite
         print(
             f"{suite.name} ({suite.kind}, {len(plan.cases)} cases, "
@@ -592,11 +823,10 @@ def command_diff(args):
     failing = fail_metrics(args)
     print(present.summary(answer))
     lines, worse, gone = compared(
-        q,
+        lambda **asked: q.changes(1, 0, mapping=mapping, **asked),
         args.threshold,
         failing,
         args.fail_on == "regression",
-        mapping=mapping,
         calibrated=after.get("calibrated", ()),
         limit=args.limit,
     )
@@ -791,6 +1021,7 @@ def parser():
     run.add_argument(
         "-f", "--filter", help="regular expression of cases (name or suite/name)"
     )
+    by_name(run)
     run.add_argument(
         "--quick",
         action="store_true",
@@ -811,21 +1042,20 @@ def parser():
     run.add_argument(
         "--baseline",
         metavar="previous|latest|PATH",
-        help="compare with a previous run: previous (the run of the reports "
-        "that query changes compares with: the latest of this machine that "
-        "covers this run's selection, not a failed gate's), latest, a run's "
-        "directory or results.json, or a run of a "
-        "reports directory, history or archive (see "
-        "--baseline-run)",
+        help="compare with earlier runs: previous (of the reports, each "
+        "case's latest run on this machine that holds it, not a failed "
+        "gate's), latest, a run's directory or results.json, or the runs of a "
+        "reports directory, history or archive, each case's latest as "
+        "previous takes it (or one, --baseline-run)",
     )
     run.add_argument(
         "--baseline-run",
         metavar="RUN",
-        help="the run of a --baseline with many, as queries "
+        help="the one run of a --baseline with many, as queries "
         "name runs: branch:main, a commit, an id; a failed gate's run "
         "too, which is a baseline only when named "
-        "(default: the latest of this machine that covers this run's "
-        "selection and is no failed gate's, else the latest)",
+        "(default: each case's latest run of this machine that holds it "
+        "and is no failed gate's)",
     )
     run.add_argument(
         "--fail-metrics",
@@ -856,6 +1086,13 @@ def parser():
         "those of the run it is compared with: its counts per operation "
         "then do not compare with that run's",
     )
+    run.add_argument(
+        "--json",
+        action="store_true",
+        help="each case's outcome as JSON lines on stdout, and what fails it: "
+        "an error, variants that disagree, with --fail-on regression a "
+        "judged metric worse; then the run's summary (the text goes to stderr)",
+    )
     run.set_defaults(handler=command_run)
 
     ab = sub.add_parser(
@@ -867,11 +1104,19 @@ def parser():
     )
     ab.set_defaults(handler=command_ab)
 
-    listing = sub.add_parser("list", help="the cases each suite would run")
-    common(listing)
-    listing.add_argument("-f", "--filter")
-    listing.add_argument("--quick", action="store_true")
-    listing.set_defaults(handler=command_list)
+    listed = sub.add_parser("list", help="the cases each suite would run")
+    common(listed)
+    listed.add_argument("-f", "--filter")
+    by_name(listed)
+    listed.add_argument("--quick", action="store_true")
+    listed.add_argument(
+        "--json",
+        action="store_true",
+        help="a JSON line of each case under each variant: suite, case, the "
+        "name --case takes, variant, and the program and the file and line "
+        "it is registered at, where the suite gives them",
+    )
+    listed.set_defaults(handler=command_list)
 
     again = sub.add_parser(
         "report", help="write report.md and report.html from results.json"

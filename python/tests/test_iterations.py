@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from nbench import Config, GoogleBenchmark, Native, analysis, cli, present
+from nbench import Config, GoogleBenchmark, Native, analysis, baselines, cli, present
 from nbench.meta import relation
 from nbench.metrics import Metrics
 from nbench.model import History
@@ -268,21 +268,41 @@ class Previous(unittest.TestCase):
         h.runs[0].failed_gate = True
         self.assertEqual(Query(h).changes(3, "previous")["skipped"], [])
 
-    def test_the_baseline_of_a_reports_directory(self):
+    def test_the_baselines_of_a_reports_directory(self):
         work = Path(tempfile.mkdtemp(prefix="nbench-test-"))
         self.addCleanup(shutil.rmtree, work)
         full = dict(SELECTION, quick=False)
-        for i, selection in enumerate([full, dict(full, filter="hash")]):
-            doc = run_document(f"r{i}", {"s": {"c": result(1, 1)}}, selection=selection)
+        for i, (selection, cases) in enumerate(
+            [
+                (full, {"c": result(1, 1), "d": result(1, 1)}),
+                (dict(full, filter="c"), {"c": result(1, 1)}),
+            ]
+        ):
+            doc = run_document(f"r{i}", {"s": cases}, selection=selection)
             doc["meta"]["started"] = f"2026-01-01-00000{i}"
             (work / f"r{i}").mkdir()
             (work / f"r{i}" / "results.json").write_text(json.dumps(doc))
-        new = {"meta": {"id": "new", "machine": "box", "selection": full}}
-        self.assertEqual(cli.baseline_of(work, None, new)[1]["meta"]["id"], "r0")
-        chosen = {"meta": {**new["meta"], "selection": dict(full, filter="hash")}}
-        self.assertEqual(cli.baseline_of(work, None, chosen)[1]["meta"]["id"], "r1")
-        old = {"meta": {"id": "new", "machine": "box"}}
-        self.assertEqual(cli.baseline_of(work, None, old)[1]["meta"]["id"], "r1")
+        keys = [("s", "c", "v"), ("s", "d", "v"), ("s", "e", "v")]
+        # each case its latest run that holds it, whatever it was asked for;
+        # what is gone, of the latest that asked for all this run asks for
+        new = {"id": "new", "machine": "box", "quick": True, "selection": full}
+        found = baselines.choose(work, None, new, keys)
+        self.assertEqual(
+            found.chosen, {("s", "c", "v"): ("r1", "v"), ("s", "d", "v"): ("r0", "v")}
+        )
+        self.assertEqual((found.ids(), found.gone), (["r0", "r1"], "r0"))
+        chosen = {**new, "selection": dict(full, filter="c")}
+        self.assertEqual(baselines.choose(work, None, chosen, keys).gone, "r1")
+        # recorded before runs kept their selection: no run covers it
+        old = {"id": "new", "machine": "box", "quick": True}
+        self.assertIsNone(baselines.choose(work, None, old, keys).gone)
+        # a full run is not compared with quick runs
+        whole = {**new, "quick": False}
+        self.assertEqual(baselines.choose(work, None, whole, keys).chosen, {})
+        # one named: of every case it holds
+        named = baselines.choose(work, "r0", new, keys)
+        self.assertEqual(set(named.chosen.values()), {("r0", "v")})
+        self.assertTrue(named.named)
 
     def test_how_a_commit_stands_to_another(self):
         repo = Path(tempfile.mkdtemp(prefix="nbench-test-"))
@@ -424,15 +444,15 @@ class Gate(unittest.TestCase):
         code, out, failed = run("--fail-on", "error")
         self.assertEqual(code, 1)
         self.assertEqual(
-            failed["gate"], {"fail_on": "error", "failed": True, "against": ""}
+            failed["gate"], {"fail_on": "error", "failed": True, "against": []}
         )
         self.assertIn("the gate failed", out)
         # the next one is compared with the run before the failed one
         code, out, after = run("--baseline", "previous")
         self.assertEqual(code, 0)
-        self.assertIn(f"the baseline: run {plain['id']}", out)
+        self.assertIn(f"the baseline: run {plain['id']}, a quick run", out)
         self.assertIn(f"skipped {failed['id']}: its gate failed", out)
-        self.assertEqual(after["sizing"]["from"], plain["id"])
+        self.assertEqual(after["sizing"]["from"], [plain["id"]])
         # named, it is the baseline
         code, out, _ = run("--baseline", "previous", "--baseline-run", failed["id"])
         self.assertIn(f"the baseline: run {failed['id']}", out)
@@ -472,7 +492,7 @@ class Gate(unittest.TestCase):
             return out, json.loads(latest.read_text())
 
         _, first = run("--min-time", "2ms", "--max-wall", "1s")
-        self.assertEqual(first["meta"]["sizing"]["from"], "")
+        self.assertEqual(first["meta"]["sizing"]["from"], [])
         self.assertEqual(
             first["meta"]["selection"],
             {
@@ -484,7 +504,7 @@ class Gate(unittest.TestCase):
         )
         iterations = first["suites"][0]["cases"]["hash"]["one"]["iterations"]
         _, second = run("--min-time", "2ms", "--max-wall", "1s")
-        self.assertEqual(second["meta"]["sizing"]["from"], first["meta"]["id"])
+        self.assertEqual(second["meta"]["sizing"]["from"], [first["meta"]["id"]])
         hashed = second["suites"][0]["cases"]["hash"]["one"]
         self.assertEqual(hashed["iterations"], iterations)
         self.assertEqual(second["calibrated"], [])
@@ -510,7 +530,7 @@ class Gate(unittest.TestCase):
         )
         # --calibrate: every case anew, from no run
         _, fourth = run("--min-time", "3ms", "--calibrate")
-        self.assertEqual(fourth["meta"]["sizing"]["from"], "")
+        self.assertEqual(fourth["meta"]["sizing"]["from"], [])
         self.assertTrue(fourth["meta"]["sizing"]["calibrate"])
         # a gate against a run: which run, and the commit it is of
         metric = (
